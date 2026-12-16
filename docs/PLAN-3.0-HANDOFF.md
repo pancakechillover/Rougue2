@@ -1,0 +1,54 @@
+# 3.0 UI Polish Handoff (`v1.1.3` -> Google AI Studio)
+
+> Baseline in `Rougue2` (`main`): **`v1.1.3`** (2026-12-16)
+> Core 3.0 architecture & specs: see [`docs/PLAN.md`](./PLAN.md)
+> Economy v1.0.0 migration reference: see [`docs/CHANGELOG-1.0.0.md`](./CHANGELOG-1.0.0.md)
+
+---
+
+## 1. What Has Already Landed (`v1.1.0` – `v1.1.3`)
+
+- **`v1.1.0`**: Lyubishev Time Ledger (`/ledger`), `HeaderTimerBar`, dual-mode `Explore` (`Stopwatch` + `Countdown`), `1 focus min = 1 coin` Expedition boundary, `>= 1m` Pause entry logging, 7 editable Categories + bidirectional Tag linkage, in-browser `.xlsx` workbook import (`jszip`), and `Start/End of the Day` wake/sleep anchors.
+- **`v1.1.1`**:
+  - Full-width `LedgerView` (`w-full p-4 sm:p-6 lg:p-8`) with shared `<DatePicker>`, `<PopoverPortal>`, `<TagBadge>`, `<DurationText>`, and 24h Day Timeline bar (zero native `<select>` or `<input type="date">`).
+  - SVG Category Donut + Tag drill-down and theme-aware tooltips in `LedgerAnalyticsPanel`.
+  - Unwrapped `StopwatchPanel` (single outer card) + `Quick Switch` Favorites in `ExploreView` right column when in `Stopwatch` mode.
+  - Collapsible 1-at-a-time `Ledger Settlement` card in `DailySummaryView`.
+- **`v1.1.2`**: Fixed horizontal overflow/collision at 1280x800 between `HeaderTimerBar`, `WorkstationStatusChip`, and the `LV/XP` stats bar; expanded `Quick Switch` list height (`max-h-80`).
+- **`v1.1.3` (Item 1 Complete)**: Calibrated light-theme icon & Gold Coin colors (`text-amber-500` Gold `<Coins>` across `HeaderTimerBar`, `StopwatchPanel`, and `ExploreView` Reward Chest; refined `.ld-*` tokens and dark-mode pastel `-400` text/icon overrides for `daylight`, `warm`, and `candy` in `src/index.css`).
+
+---
+
+## 2. Active 4-Part UI Polish Roadmap (Proceed One Item at a Time)
+
+The user explicitly asked to refine UI aesthetics **one area at a time** — confirm each item with the user before moving to the next:
+
+- [x] **Item 1 — Light-Theme Icon & Coin Color Fixes** (`v1.1.3`, done; keep `.ld-*` + `text-amber-500` Coin parity and `[data-theme="daylight/warm/candy"]` icon rules in `src/index.css` unless further user tweaks are requested).
+- [ ] **Item 2 — Top Header Bar Refinement** (`src/components/ledger/HeaderTimerBar.tsx`, `src/App.tsx` `<header>`, `src/components/workstation/WorkstationStatusChip.tsx`):
+  - Next item to discuss and redesign per user feedback.
+- [ ] **Item 3 — `Explore` Page Refinement** (`src/components/expedition/ExploreView.tsx`, `src/components/ledger/StopwatchPanel.tsx`):
+  - Visual & layout polish for Stopwatch mode, top toolbar, Favorites `Quick Switch`, and visual alignment with Countdown (`Timer.tsx`).
+- [ ] **Item 4 — `Ledger` Page Refinement** (`src/components/ledger/LedgerView.tsx`, `src/components/ledger/LedgerAnalyticsPanel.tsx`, `src/components/ledger/CategoryTagManagerModal.tsx`, `src/components/ledger/LedgerImportModal.tsx`):
+  - Visual, typography, hierarchy, and interaction polish across `Point Chain`, `24h` ribbons, KPI strip, and `Analytics`.
+
+---
+
+## 3. Hard Technical & Visual Guardrails (Must Follow)
+
+1. **Languages**: All app UI strings, labels, placeholders, and tooltips MUST be **pure English**; converse with the user in **Chinese**.
+2. **All 6 Themes Compatibility** (`indigo/default`, `night`, `forest`, `ocean`, `daylight`, `warm`, `candy`):
+   - `src/index.css` inverts `--color-slate-*` and remaps `--color-indigo-*` (orange in `warm`, magenta in `candy`), and forces `color: #ffffff !important` on solid `.bg-*-500/600` buttons.
+   - **NEVER** use pale `text-*-200/300` on tinted/light backgrounds; test visual legibility in `daylight` AND `warm` AND `candy`, as well as dark themes.
+   - Keep Gold `<Coins>` icons bright gold (`text-amber-500` in Daylight/Candy; `#d97706` in Warm via CSS rule — never muddy `#b45309`).
+3. **Shared UI Primitives (No Native Form Controls)**:
+   - Use `<PopoverPortal>`, `<DatePicker>`, `<DateTime24Picker>`, `<TagBadge>`, `<DurationText>` instead of `<select>` or `<input type="date">`.
+   - Full-screen modals MUST use `createPortal(..., document.body)`.
+   - Critical actions (delete, edit, pause/stop) must be visible/tappable without relying on hover-only (`touch devices`).
+4. **Data & Repo Boundaries**:
+   - Preserve `1 focus min = 1 coin` economy strictly for Expedition-bound focus only; misc stopwatch tracking stays 0 coins / 0 XP / 0 chest popups.
+   - `tsconfig.json` has `strictNullChecks: false` — narrow discriminated unions with explicit tag checks rather than truthiness alone.
+   - Keep `api/` <= 12 `.ts` serverless functions, shared backend modules in `api/_shared/`, and `.js` extensions on relative imports in `api/`.
+   - **Never delete legacy Talents/Quest removals** (do not re-add `TalentsView` or `QuestManager`).
+5. **Versioning & CI**:
+   - Bump version on **every code edit** across `package.json` and `src/version.ts` (`APP_VERSION`, `LAST_UPDATE_DATE`, `LAST_UPDATE_TIME`, prepend `RELEASE_HISTORY[0]`). `public/version.json` is auto-generated by `pnpm build`.
+   - Verify `pnpm typecheck`, `pnpm lint` (0 errors), `pnpm exec tsx --test tests/ledgerUtils.test.ts`, and `pnpm build` before committing.
