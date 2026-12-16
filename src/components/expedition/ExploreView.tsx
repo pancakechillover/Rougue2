@@ -3,14 +3,11 @@ import { motion, AnimatePresence } from 'motion/react';
 import { 
   Timer as TimerIcon, 
   Sword, 
-  Target, 
-  Trophy, 
   History, 
   Package, 
   PictureInPicture, 
   Maximize,
   Minimize,
-  Sparkles,
   Layers,
   HelpCircle,
   Zap,
@@ -19,26 +16,36 @@ import {
   X,
   Settings as SettingsIcon,
   Calendar,
-  Sun
+  Sun,
+  Check,
+  ChevronDown,
+  Play,
+  Trash2,
+  ArrowRightLeft
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { useScrollLock } from '../../hooks/useScrollLock';
-import { generateRewardChoicesForSession } from '../../lib/rewardLogic';
 import { PageHeader } from '../common/PageHeader';
 import { Timer } from '../dashboard/Timer';
 import { TimerSettings } from '../dashboard/TimerSettings';
 import { useTimerStore } from '../../hooks/useTimerStore';
 import { RecentSessions } from '../dashboard/RecentSessions';
-import { TalentIcon } from '../talents/TalentIcon';
 import { RewardChestModal } from '../modals/RewardChestModal';
 import { TreasureChestIcon } from '../icons/TreasureChestIcon';
-import { useAnchoredPopover } from '../../hooks/useAnchoredPopover';
-import { PopoverPortal } from '../common/PopoverPortal';
 import { WorkstationView } from '../workstation/WorkstationView';
-import { TALENTS } from '../../constants';
-import { cn, getSessionEffectiveMinutes, getSessionSettlementDate, getSettlementDay, getDayStartHour } from '../../lib/utils';
+import { LocationIcon } from '../workstation/LocationIcon';
+import { ManageLocationsModal } from '../workstation/ManageLocationsModal';
+import { useWorkstation } from '../../hooks/useWorkstation';
+import { getWorkstationLocations, getEffectiveDungeonLocation } from '../../lib/workstationUtils';
+import { getEffectiveTimerLocation } from '../../lib/timeBreakdownUtils';
+import { cn, getSessionEffectiveMinutes, getSessionSettlementDate, getSettlementDay, getDayStartHour, getDungeonProgress, getSessionEndTime } from '../../lib/utils';
 import { playSound } from '../../lib/sound';
 import { AppState, Dungeon, MajorDungeon } from '../../types';
+import type { BulkCreatePayload } from '../../lib/bulkSessions';
+import { DurationText } from '../common/DurationText';
+import { StopwatchPanel } from '../ledger/StopwatchPanel';
+import { getActiveLedgerCategories } from '../../lib/ledgerUtils';
+import { TAG_COLOR_STYLES } from '../../lib/tags';
 
 interface ExploreViewProps {
   state: AppState;
@@ -73,21 +80,19 @@ interface ExploreViewProps {
   handleTimerCustomChange: (focus: number, rest: number) => void;
   activeTab: string;
   setActiveTab: (tab: any) => void;
-  setDungeonSubTab: (tab: any) => void;
   isFullscreenExplore: boolean;
   setIsFullscreenExplore: (full: boolean) => void;
   _showCoinRain: boolean;
   setShowCoinRain: (show: boolean) => void;
   showBuildDetails: boolean;
   setShowBuildDetails: (show: boolean) => void;
-  completeSession: (dungeonId: string | null, duration: number, fDur?: number, rDur?: number, customTimestamp?: number, distractions?: { internal: number; external: number; unavoidable: number }) => any;
+  completeSession: (dungeonId: string | null, duration: number, fDur?: number, rDur?: number, customTimestamp?: number, distractions?: { internal: number; external: number; unavoidable: number }, assignedDateStr?: string, startTimeMs?: number, location?: string) => any;
   selectReward: (reward: any, sessionId: string) => void;
   setState: React.Dispatch<React.SetStateAction<AppState>>;
   syncToCloud: (forceOverwrite?: boolean, specificState?: AppState, syncMethod?: 'Manual' | 'Immediate' | 'Interval polling' | 'Visibility API Active') => void;
   updateSession: (id: string, updates: any) => void;
   deleteSession: (id: string) => void;
-  claimDailyTalentReward: (talentId: string) => void;
-  bulkCreateSessions: (data: { count: number, objectiveId: string, startTime: string, endTime: string, focusDuration?: number, restDuration?: number }) => void;
+  bulkCreateSessions: (data: BulkCreatePayload) => void;
   bulkDeleteSessions: (data: { startTime?: string, endTime?: string, sessionIds?: string[] }) => void;
   bulkUpdateSessions?: (sessionIds: string[], updates: any) => void;
   setPipVictorySummary: (val: { xp: number, coins: number, ts: number } | null) => void;
@@ -96,11 +101,22 @@ interface ExploreViewProps {
   canPip: boolean;
   _isPWA: boolean;
   _isDesktop: boolean;
-  unclaimedQuestsCount: number;
-  unclaimedAchievementsCount: number;
   openTimerSettings: () => void;
   setShowDailySummary: (show: boolean) => void;
   setShowStartOfDayModal: (val: string | boolean) => void;
+  onStartStopwatch?: () => void;
+  onPauseStopwatch?: () => void;
+  onResumeStopwatch?: () => void;
+  onStopStopwatch?: () => void;
+  onSwitchStopwatch?: (next: {
+    event: string;
+    categoryId: string | null;
+    tagId?: string;
+    expeditionId?: string | null;
+  }) => void;
+  onResolveStopwatchIdle?: (action: 'keep' | 'split' | 'discard', idleStartMs: number) => void;
+  onLogPauseSegment?: (pauseStartMs: number, pauseEndMs: number, label?: string) => void;
+  onLogCountdownSessionToLedger?: (session: any) => void;
 }
 
 export const ExploreView: React.FC<ExploreViewProps> = ({
@@ -136,7 +152,6 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   handleTimerCustomChange,
   activeTab,
   setActiveTab,
-  setDungeonSubTab,
   isFullscreenExplore,
   setIsFullscreenExplore,
   _showCoinRain: __showCoinRain,
@@ -149,7 +164,6 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   syncToCloud,
   updateSession,
   deleteSession,
-  claimDailyTalentReward,
   bulkCreateSessions,
   bulkDeleteSessions,
   bulkUpdateSessions,
@@ -159,16 +173,108 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   canPip,
   _isPWA: __isPWA,
   _isDesktop: __isDesktop,
-  unclaimedQuestsCount,
-  unclaimedAchievementsCount,
   openTimerSettings,
   setShowDailySummary,
-  setShowStartOfDayModal
+  setShowStartOfDayModal,
+  onStartStopwatch,
+  onPauseStopwatch,
+  onResumeStopwatch,
+  onStopStopwatch,
+  onSwitchStopwatch,
+  onResolveStopwatchIdle,
+  onLogPauseSegment,
+  onLogCountdownSessionToLedger,
 }) => {
+  const { timerMode, setTimerMode } = useTimerStore();
+  const ledgerCategories = React.useMemo(() => getActiveLedgerCategories(state), [state.ledgerCategories]);
   const [showChestModal, setShowChestModal] = React.useState(false);
+  const [showLocationMenu, setShowLocationMenu] = React.useState(false);
+  const [showManageLocations, setShowManageLocations] = React.useState(false);
+  const locPillRef = React.useRef<HTMLDivElement>(null);
+  const locMenuRef = React.useRef<HTMLDivElement>(null);
+  const [locMenuPos, setLocMenuPos] = React.useState<{ top: number; left: number } | null>(null);
+
+  const workstationLocations = React.useMemo(
+    () => getWorkstationLocations(state),
+    [state.workstationLocations]
+  );
+  const taskBoundLocation = React.useMemo(
+    () => getEffectiveDungeonLocation(state.currentDungeonId, dungeons, majorDungeons),
+    [state.currentDungeonId, dungeons, majorDungeons]
+  );
+  const effectiveTimerLocation = React.useMemo(
+    () => getEffectiveTimerLocation(state, taskBoundLocation),
+    [
+      state.activeWorkstationSession,
+      state.lastSessionLocation,
+      state.lastSessionLocationAt,
+      state.workstationLocations,
+      state.timeSettings,
+      taskBoundLocation,
+    ]
+  );
+  const { switchLocation } = useWorkstation({
+    state,
+    setState,
+    syncToCloud,
+    defaultLocation: workstationLocations[0] || 'Home',
+  });
+
+  const handleSelectTimerLocation = React.useCallback(
+    (loc: string | undefined) => {
+      setState((prev) => ({
+        ...prev,
+        lastSessionLocation: loc,
+        lastSessionLocationAt: loc ? new Date().toISOString() : undefined,
+      }));
+      if (loc && state.activeWorkstationSession && state.activeWorkstationSession.location !== loc) {
+        switchLocation(loc);
+      } else {
+        playSound('click', state.soundVolume, state.soundEnabled);
+      }
+      setShowLocationMenu(false);
+    },
+    [setState, state.activeWorkstationSession, state.soundEnabled, state.soundVolume, switchLocation]
+  );
+
+  React.useEffect(() => {
+    if (!showLocationMenu) return;
+    const updatePos = () => {
+      if (!locPillRef.current) return;
+      const rect = locPillRef.current.getBoundingClientRect();
+      const menuW = Math.min(248, window.innerWidth - 24);
+      let left = rect.right - menuW;
+      if (left < 12) left = 12;
+      if (left + menuW > window.innerWidth - 12) left = window.innerWidth - 12 - menuW;
+      const top = rect.bottom + 8;
+      setLocMenuPos({ top, left });
+    };
+    updatePos();
+    const handleOutside = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as Node;
+      if (
+        locPillRef.current &&
+        !locPillRef.current.contains(target) &&
+        locMenuRef.current &&
+        !locMenuRef.current.contains(target)
+      ) {
+        setShowLocationMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside, true);
+    document.addEventListener('touchstart', handleOutside, true);
+    window.addEventListener('resize', updatePos);
+    window.addEventListener('scroll', updatePos, true);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside, true);
+      document.removeEventListener('touchstart', handleOutside, true);
+      window.removeEventListener('resize', updatePos);
+      window.removeEventListener('scroll', updatePos, true);
+    };
+  }, [showLocationMenu]);
+
   // Hover opens after a short dwell, the pointer may travel onto the card, and
   // a click pins it. Same contract as every other card on the stats page.
-  const talentTip = useAnchoredPopover({ openDelay: 120 });
   const [showWorkstationLogView, setShowWorkstationLogView] = React.useState<boolean>(() => {
     try {
       return localStorage.getItem('explore_showWorkstationLogView') === 'true';
@@ -183,18 +289,29 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
     } catch {}
   }, [showWorkstationLogView]);
 
+  const liveRunStartTime = useTimerStore((s) => s.runStartTime);
+
   const todayEffectiveMinutes = React.useMemo(() => {
     if (!state.history) return 0;
     const now = new Date();
     const todayStr = getSettlementDay(now, state.timeSettings);
     let sum = 0;
     state.history.forEach(s => {
-      if (s.timestamp && getSessionSettlementDate(s, state.timeSettings) === todayStr) {
-        sum += getSessionEffectiveMinutes(s, !!state.includeRestTimeInTasks);
+      if (getSessionEndTime(s) && getSessionSettlementDate(s, state.timeSettings) === todayStr) {
+        sum += getSessionEffectiveMinutes(s);
       }
     });
     return Math.floor(sum);
-  }, [state.history, state.timeSettings, state.includeRestTimeInTasks]);
+  }, [state.history, state.timeSettings]);
+
+  // Same figures the header widget and the floating timer show.
+  const currentDungeonProgress = React.useMemo(
+    () => getDungeonProgress(currentDungeon, dungeons),
+    [
+      currentDungeon,
+      dungeons,
+    ]
+  );
 
   useScrollLock(showBuildDetails || showChestModal || isFullscreenExplore);
 
@@ -232,57 +349,12 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
     };
   }, [isFullscreenExplore]);
 
-  // Handle jump to recent sessions from Stats
-  const handleSaveNote = React.useCallback((sessionId: string, timestamp: number, duration: number, dungeonName: string, noteText: string) => {
-    const trimmed = noteText.trim();
-
-    // 1. Update the session with the note
-    updateSession(sessionId, { note: trimmed });
-
-    // 2. Update or remove line in daily reflection (idempotent for real-time WYSIWYG sync)
-    const studyDate = new Date(timestamp);
-    const dateStr = getSettlementDay(studyDate, state.timeSettings);
-    const timeStr = studyDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const linePrefix = `- ${timeStr} - ${duration}m - ${dungeonName} - `;
-    
-    setState(prev => {
-      const existingLog = prev.dailyLogs?.[dateStr];
-      const existingReflection = existingLog?.reflection || '';
-      const lines = existingReflection ? existingReflection.split('\n') : [];
-      const lineIdx = lines.findIndex(l => l.startsWith(linePrefix));
-
-      let nextLines: string[];
-      if (trimmed) {
-        const newLine = `${linePrefix}${trimmed}`;
-        if (lineIdx !== -1) {
-          nextLines = [...lines];
-          nextLines[lineIdx] = newLine;
-        } else {
-          nextLines = [...lines, newLine];
-        }
-      } else {
-        if (lineIdx !== -1) {
-          nextLines = lines.filter((_, idx) => idx !== lineIdx);
-        } else {
-          return prev;
-        }
-      }
-
-      const newReflection = nextLines.join('\n');
-      
-      return {
-        ...prev,
-        dailyLogs: {
-          ...(prev.dailyLogs || {}),
-          [dateStr]: {
-            ...(existingLog || {}),
-            rating: existingLog?.rating || 3,
-            reflection: newReflection
-          }
-        }
-      };
-    });
-  }, [state.timeSettings, updateSession, setState]);
+  // Jump to recent sessions from Stats
+  const handleSaveNote = React.useCallback((sessionId: string, _timestamp: number, _duration: number, _dungeonName: string, noteText: string) => {
+    // `updateSession` owns the session ↔ journal mirror (lib/sessionJournalSync),
+    // so writing the note here is enough for the Daily Record to follow.
+    updateSession(sessionId, { note: noteText.trim() });
+  }, [updateSession]);
 
   React.useEffect(() => {
     const handleJump = (e: any) => {
@@ -326,10 +398,10 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
     }
     const day = now.getDay();
     const dailyGoal = state.useSameDailyProgressGoalEveryDay ?? true 
-      ? (state.dailyProgressGoal ?? 8) 
-      : (state.dailyProgressGoalConfig?.[day] ?? 8);
+      ? (state.dailyProgressGoal ?? 200) 
+      : (state.dailyProgressGoalConfig?.[day] ?? 200);
     
-    return state.dailySessions >= dailyGoal;
+    return state.dailyFocusMinutes >= dailyGoal;
   }, [state]);
 
   const renderTimerContent = () => {
@@ -400,17 +472,20 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
       <Timer 
         currentDungeon={currentDungeon || null}
         rewardPool={state.rewardPool || []}
-        activeTalents={state.activeTalents}
         timerSkipVictoryMode={state.timerSkipVictoryMode}
         _dailyRerollUsed={state.dailyRerollUsed}
         _history={state.history}
-        standardSessionMinutes={state.standardSessionMinutes}
         pendingRewardChest={state.pendingRewardChest}
-        critChance={state.devModeEnabled ? (state.devCritChance ?? 0.05) : 0.05}
-        critMultiplier={state.devModeEnabled ? (state.devCritMultiplier ?? 5) : 5}
+        rewardChestIntervalMinutes={state.rewardChestIntervalMinutes}
         onTimerStart={handleTimerStart}
-        onComplete={(duration, fDur, rDur, distractions) => {
-          const result = completeSession(state.currentDungeonId || null, duration, fDur, rDur, undefined, distractions);
+        onPauseSegmentClosed={(pauseStartMs, pauseEndMs) => {
+          onLogPauseSegment?.(pauseStartMs, pauseEndMs, 'Paused');
+        }}
+        onComplete={(duration, fDur, rDur, distractions, startTimeMs) => {
+          const result = completeSession(state.currentDungeonId || null, duration, fDur, rDur, undefined, distractions, undefined, startTimeMs, effectiveTimerLocation);
+          if (result) {
+            onLogCountdownSessionToLedger?.(result);
+          }
           playSound('success', state.soundVolume, state.soundEnabled);
           if (result && (state.account?.token || state.secretCode)) {
             syncToCloud(false, undefined, 'Manual');
@@ -427,6 +502,8 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
           return result;
         }}
         onRestComplete={() => {
+          // Rest is not part of the recorded focus block; keep the session's
+          // endTime at startTime + focusDuration instead of extending it here.
           playSound('success', state.soundVolume, state.soundEnabled);
         }}
         onInventoryAdd={(id) => setState(prev => ({ ...prev, inventory: [...prev.inventory, id] }))}
@@ -448,14 +525,6 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
           setState(prev => ({
             ...prev,
             pendingRewardChest: [...(prev.pendingRewardChest || []), { session, choices }]
-          }));
-        }}
-        onUpdateChestItem={(sessionId, newChoices) => {
-          setState(prev => ({
-            ...prev,
-            pendingRewardChest: prev.pendingRewardChest?.map(item => 
-              item.session.id === sessionId ? { ...item, choices: newChoices } : item
-            ) || []
           }));
         }}
         onSaveNote={handleSaveNote}
@@ -517,22 +586,22 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                   <span className="text-xs sm:text-sm font-black text-indigo-400 uppercase tracking-[0.15em] truncate max-w-[220px]">
                     {currentDungeon.name}
                   </span>
-                  {currentDungeon.isOpenEnded ? (
+                  {currentDungeonProgress.isOpenEnded ? (
                     <span className="text-xs sm:text-sm font-bold text-slate-400 tabular-nums">
-                      {currentDungeon.totalFocusTime || 0}<span className="text-[10px] opacity-70 ml-[1px]">m</span> Focused
+                      <DurationText minutes={currentDungeonProgress.completedMinutes} /> Focused
                     </span>
                   ) : (
                     <span className="text-xs sm:text-sm font-bold text-slate-400 tabular-nums">
-                      {Math.floor(currentDungeon.completedSessions * (state.standardSessionMinutes || 25))}<span className="text-[10px] opacity-70 ml-[1px]">m</span> <span className="opacity-50 text-[10px] mx-[1px]">/</span> {currentDungeon.totalSessions * (state.standardSessionMinutes || 25)}<span className="text-[10px] opacity-70 ml-[1px]">m</span>
+                      <DurationText minutes={currentDungeonProgress.completedMinutes} /> <span className="opacity-50 text-[10px] mx-[1px]">/</span> <DurationText minutes={currentDungeonProgress.targetMinutes} />
                     </span>
                   )}
                 </div>
-                {!currentDungeon.isOpenEnded && (
+                {!currentDungeonProgress.isOpenEnded && (
                   <div className="h-2 flex w-full bg-slate-900 rounded-full border border-slate-800 overflow-hidden">
                     <motion.div 
                       initial={{ width: 0 }}
-                      animate={{ width: `${Math.min(100, (currentDungeon.completedSessions / currentDungeon.totalSessions) * 100)}%` }}
-                      className={cn("h-full", currentDungeon.status === 'completed' ? "bg-emerald-500" : "bg-indigo-500")}
+                      animate={{ width: `${currentDungeonProgress.percent}%` }}
+                      className={cn("h-full", currentDungeonProgress.isComplete ? "bg-emerald-500" : "bg-indigo-500")}
                     />
                   </div>
                 )}
@@ -602,38 +671,14 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                         <div className="w-[1px] h-6 bg-slate-800 mx-1"></div>
                         {(!state.timerBannerShortcuts || state.timerBannerShortcuts.includes('dungeons')) && (
                         <button
-                          onClick={() => { setActiveTab('dungeons'); setDungeonSubTab('list'); }}
+                          onClick={() => { setActiveTab('dungeons'); }}
                           className="p-2 bg-slate-800/80 hover:bg-indigo-600/30 text-slate-400 hover:text-indigo-400 rounded-xl transition-all border border-slate-700/50 hover:border-indigo-500/30 group"
                           title="Dungeons"
                         >
                           <Sword size={16} className="group-hover:scale-110 transition-transform" />
                         </button>
                       )}
-                      {(!state.timerBannerShortcuts || state.timerBannerShortcuts.includes('quests')) && (
-                        <button
-                          onClick={() => { setActiveTab('dungeons'); setDungeonSubTab('quests'); }}
-                          className="p-2 bg-slate-800/80 hover:bg-indigo-600/30 text-slate-400 hover:text-indigo-400 rounded-xl transition-all border border-slate-700/50 hover:border-indigo-500/30 group relative"
-                          title="Quests"
-                        >
-                          <Target size={16} className="group-hover:scale-110 transition-transform" />
-                          {unclaimedQuestsCount > 0 && state.questNotificationStyle === 'red_dot' && (
-                            <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-indigo-500 rounded-full border border-slate-900" />
-                          )}
-                        </button>
-                      )}
-                      {(!state.timerBannerShortcuts || state.timerBannerShortcuts.includes('achievements')) && (
-                        <button
-                          onClick={() => { setActiveTab('dungeons'); setDungeonSubTab('achievements'); }}
-                          className="p-2 bg-slate-800/80 hover:bg-indigo-600/30 text-slate-400 hover:text-indigo-400 rounded-xl transition-all border border-slate-700/50 hover:border-indigo-500/30 group relative"
-                          title="Achievements"
-                        >
-                          <Trophy size={16} className="group-hover:scale-110 transition-transform" />
-                          {unclaimedAchievementsCount > 0 && state.questNotificationStyle === 'red_dot' && (
-                            <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 bg-indigo-500 rounded-full border border-slate-900" />
-                          )}
-                        </button>
-                      )}
-                      {(!state.timerBannerShortcuts || (state.timerBannerShortcuts.includes('dungeons') || state.timerBannerShortcuts.includes('quests') || state.timerBannerShortcuts.includes('achievements')) && (state.timerBannerShortcuts.includes('recent') || state.timerBannerShortcuts.includes('vault'))) && (
+                      {(!state.timerBannerShortcuts || state.timerBannerShortcuts.includes('dungeons') && (state.timerBannerShortcuts.includes('recent') || state.timerBannerShortcuts.includes('vault'))) && (
                         <div className="w-[1px] h-6 bg-slate-800 mx-1"></div>
                       )}
                       {(!state.timerBannerShortcuts || state.timerBannerShortcuts.includes('recent')) && (
@@ -667,10 +712,115 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                   </div>
 
                   <div className="flex items-center gap-1.5 sm:gap-2">
+                    {/* Lightweight Session Location Pill (defaults to active check-in or last used; 0 clicks when staying put) */}
+                    <div ref={locPillRef} className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setShowLocationMenu((v) => !v)}
+                        title={
+                          state.activeWorkstationSession
+                            ? `Active check-in at ${effectiveTimerLocation} — click to switch location`
+                            : effectiveTimerLocation
+                              ? `Session location: ${effectiveTimerLocation} — click to switch`
+                              : 'No location selected — click to choose a location'
+                        }
+                        className={cn(
+                          'h-8 sm:h-9 px-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer max-w-[140px] sm:max-w-[172px]',
+                          showLocationMenu || state.activeWorkstationSession
+                            ? 'bg-indigo-500/15 border-indigo-500/35 text-slate-100'
+                            : effectiveTimerLocation
+                              ? 'bg-slate-800/80 border-slate-700/50 text-slate-300 hover:border-indigo-500/30 hover:text-slate-100'
+                              : 'bg-slate-800/60 border-slate-700/40 text-slate-400 hover:border-indigo-500/30 hover:text-slate-200'
+                        )}
+                      >
+                        <LocationIcon
+                          locName={effectiveTimerLocation || 'Other'}
+                          customIcons={state.workstationLocationIcons}
+                          size={13}
+                          className={!effectiveTimerLocation ? 'text-slate-500' : undefined}
+                        />
+                        <span className="truncate">{effectiveTimerLocation || 'No Location'}</span>
+                        {state.activeWorkstationSession && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 shrink-0 animate-pulse" />
+                        )}
+                        <ChevronDown size={11} className="opacity-60 shrink-0" />
+                      </button>
+
+                      {showLocationMenu && locMenuPos && typeof document !== 'undefined' && createPortal(
+                        <div
+                          ref={locMenuRef}
+                          style={{ top: locMenuPos.top, left: locMenuPos.left, width: Math.min(248, window.innerWidth - 24) }}
+                          className="fixed z-[9990] rounded-2xl border border-slate-700/80 bg-slate-900 text-slate-100 shadow-2xl p-2.5 space-y-2 tb-pop-enter"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="flex items-center justify-between px-1">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                              Session Location
+                            </span>
+                            {state.activeWorkstationSession && (
+                              <span className="text-[9px] font-mono font-bold text-indigo-400 uppercase">
+                                Live Check-In
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto custom-scrollbar">
+                            {workstationLocations.map((loc) => {
+                              const active = loc === effectiveTimerLocation;
+                              return (
+                                <button
+                                  key={loc}
+                                  type="button"
+                                  onClick={() => handleSelectTimerLocation(loc)}
+                                  className={cn(
+                                    'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer whitespace-nowrap',
+                                    active
+                                      ? 'bg-indigo-500/20 border-indigo-500/60 text-slate-100'
+                                      : 'bg-slate-800/60 border-slate-700/50 text-slate-300 hover:bg-slate-800 hover:text-slate-100'
+                                  )}
+                                >
+                                  <LocationIcon
+                                    locName={loc}
+                                    customIcons={state.workstationLocationIcons}
+                                    size={12}
+                                  />
+                                  <span>{loc}</span>
+                                  {active && <Check size={11} className="text-indigo-400 shrink-0" />}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <div className="pt-1.5 border-t border-slate-800 flex items-center justify-between gap-2">
+                            {!state.activeWorkstationSession && effectiveTimerLocation && !taskBoundLocation ? (
+                              <button
+                                type="button"
+                                onClick={() => handleSelectTimerLocation(undefined)}
+                                className="text-[11px] font-semibold text-slate-400 hover:text-slate-200 px-1 cursor-pointer"
+                              >
+                                Clear
+                              </button>
+                            ) : (
+                              <span />
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowLocationMenu(false);
+                                setShowManageLocations(true);
+                              }}
+                              className="text-[11px] font-bold text-indigo-400 hover:underline px-1 cursor-pointer"
+                            >
+                              + Manage Locations
+                            </button>
+                          </div>
+                        </div>,
+                        document.body
+                      )}
+                    </div>
+
                     {state.pendingRewardChest && state.pendingRewardChest.length > 0 && (
                       <button 
                         onClick={() => setShowChestModal(true)}
-                        className="relative p-2 bg-slate-800/80 hover:bg-slate-700/80 text-amber-400 hover:text-amber-300 rounded-xl transition-all border border-slate-700/50 hover:border-amber-500/30 group"
+                        className="relative p-2 bg-slate-800/80 hover:bg-slate-700/80 text-amber-500 hover:text-amber-400 rounded-xl transition-all border border-slate-700/50 hover:border-amber-500/30 group"
                         title="Reward Chest"
                       >
                         <TreasureChestIcon size={20} className="group-hover:scale-110 transition-transform" />
@@ -701,194 +851,168 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                   </div>
                 </div>
 
-                <div className="flex-1 relative py-2 sm:py-6 flex flex-col items-center justify-center min-h-0 w-full h-full">
-                  {!isFullscreenExplore && renderTimerContent()}
+                <div className="flex-1 relative py-2 sm:py-6 flex flex-col items-center justify-center min-h-0 w-full h-full gap-5">
+                  {!isFullscreenExplore && (
+                    <div className="inline-flex rounded-xl bg-slate-800/60 border border-slate-700/60 p-1 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setTimerMode('stopwatch')}
+                        className={cn(
+                          'px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer',
+                          timerMode === 'stopwatch'
+                            ? 'bg-indigo-600 text-white shadow-sm'
+                            : 'text-slate-400 hover:text-slate-100'
+                        )}
+                      >
+                        Stopwatch (Count-Up)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTimerMode('countdown')}
+                        className={cn(
+                          'px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer',
+                          timerMode === 'countdown'
+                            ? 'bg-indigo-600 text-white shadow-sm'
+                            : 'text-slate-400 hover:text-slate-100'
+                        )}
+                      >
+                        Countdown (Pomodoro)
+                      </button>
+                    </div>
+                  )}
+                  {!isFullscreenExplore &&
+                    (timerMode === 'stopwatch' ? (
+                      <div className="w-full px-2 sm:px-4">
+                        <StopwatchPanel
+                          categories={ledgerCategories}
+                          tags={state.tags || []}
+                          dungeons={dungeons}
+                          majorDungeons={majorDungeons}
+                          favorites={state.ledgerFavorites || []}
+                          onUpdateFavorites={(nextFavs) =>
+                            setState((prev) => ({
+                              ...prev,
+                              ledgerFavorites: nextFavs,
+                              lastUpdated: new Date().toISOString(),
+                            }))
+                          }
+                          onStart={() => onStartStopwatch?.()}
+                          onPause={() => onPauseStopwatch?.()}
+                          onResume={() => onResumeStopwatch?.()}
+                          onStop={() => onStopStopwatch?.()}
+                          onSelectExpedition={(dungeonId) =>
+                            setState((prev) => ({ ...prev, currentDungeonId: dungeonId }))
+                          }
+                          onResolveIdle={onResolveStopwatchIdle}
+                        />
+                      </div>
+                    ) : (
+                      renderTimerContent()
+                    ))}
                 </div>
               </div>
             </div>
 
             {/* Right Column: Active Talents & Current Build */}
             <div className="w-full h-full flex flex-col gap-6 min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar pr-1">
-              {/* Timer Settings (Moved Here for Wide Screens) */}
-              <TimerSettings 
-                focusDuration={focusDuration}
-                _setFocusDuration={setFocusDuration}
-                restDuration={restDuration}
-                _setRestDuration={setRestDuration}
-                enableRest={enableRest}
-                setEnableRest={setEnableRest}
-                isLooping={isLooping}
-                setIsLooping={setIsLooping}
-                loopTarget={loopTarget}
-                setLoopTarget={setLoopTarget}
-                _loopCount={loopCount}
-                setLoopCount={setLoopCount}
-                _isActive={isTimerActive}
-                _isResting={isResting}
-                applyPreset={applyTimerPreset}
-                handleCustomChange={handleTimerCustomChange}
-                presets={timerPresets}
-                addPreset={addTimerPreset}
-                removePreset={removeTimerPreset}
-              />
-
-              {/* Active Talents */}
-              <div className="bg-slate-900/50 rounded-3xl border border-slate-800 p-6 backdrop-blur-sm shrink-0">
-                <h3 className="text-sm font-bold text-slate-500 uppercase tracking-widest flex items-center gap-2 mb-6">
-                  <Sparkles size={14} className="text-indigo-400" />
-                  Active Talents
-                </h3>
-                
-                <div className="flex flex-wrap gap-4 justify-start">
-                  {state.activeTalents.length === 0 ? (
-                    <p className="text-xs text-slate-600 italic">No talents active...</p>
+              {timerMode === 'stopwatch' ? (
+                <div className="bg-slate-900/50 rounded-3xl border border-slate-800 p-6 backdrop-blur-sm space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-slate-400 uppercase tracking-widest flex items-center gap-2">
+                      <ArrowRightLeft size={14} className="text-indigo-500" />
+                      Quick Switch
+                    </h3>
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      One-tap log & switch
+                    </span>
+                  </div>
+                  {(state.ledgerFavorites || []).length === 0 ? (
+                    <div className="p-4 rounded-2xl bg-slate-950/50 border border-dashed border-slate-800 text-xs text-slate-400 text-center">
+                      Type an activity and click Pin to add quick-switch shortcuts here.
+                    </div>
                   ) : (
-                    state.activeTalents
-                      .map(id => TALENTS.find(t => t.id === id))
-                      .filter((t): t is typeof TALENTS[0] => !!t)
-                      .sort((a, b) => {
-                        if (a.branch !== b.branch) {
-                          return a.branch.localeCompare(b.branch);
-                        }
-                        return a.tier - b.tier;
-                      })
-                      .map(talent => {
-                        const branchColors: Record<string, string> = {
-                          'A': 'text-indigo-400 bg-indigo-500/10 border-indigo-500/20',
-                          'B': 'text-amber-400 bg-amber-500/10 border-amber-500/20',
-                          'C': 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20'
-                        };
-                        const colorClass = branchColors[talent.branch] || 'text-slate-400 bg-slate-800 border-slate-700';
-                        const isSelected = talentTip.target?.key === talent.id;
-                        
+                    <div className="space-y-2 max-h-80 overflow-y-auto custom-scrollbar pr-1">
+                      {(state.ledgerFavorites || []).map((fav) => {
+                        const cat = ledgerCategories.find((c) => c.id === fav.categoryId);
+                        const st = cat ? TAG_COLOR_STYLES[cat.color] : null;
                         return (
-                          <div 
-                            key={talent.id} 
-                            className="group relative hover:z-[100] talent-icon-container"
-                            onMouseEnter={(e) => talentTip.hoverAt({ key: talent.id, point: { x: 0, y: 0 }, element: e.currentTarget })}
-                            onMouseLeave={() => talentTip.leave()}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              talentTip.pressAt({ key: talent.id, point: { x: 0, y: 0 }, element: e.currentTarget });
-                            }}
+                          <div
+                            key={fav.id}
+                            className="flex items-center justify-between gap-2 p-2.5 rounded-2xl bg-slate-950/55 border border-slate-800/80 hover:border-indigo-500/45 transition-colors"
                           >
-                            <div className={cn(
-                              "w-12 h-12 flex items-center justify-center rounded-xl border transition-all hover:scale-110 cursor-pointer",
-                              colorClass,
-                              isSelected && "ring-2 ring-indigo-500 scale-110 bg-indigo-500/20 border-indigo-500/40"
-                            )}>
-                              <TalentIcon iconName={talent.icon || 'Scroll'} size={24} />
-                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onSwitchStopwatch?.({
+                                  event: fav.event,
+                                  categoryId: fav.categoryId,
+                                  tagId: fav.tagId,
+                                  expeditionId: fav.dungeonId || null,
+                                })
+                              }
+                              className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer group"
+                            >
+                              <span
+                                className={cn(
+                                  'w-2.5 h-2.5 rounded-full shrink-0',
+                                  st ? st.dot : 'bg-slate-500'
+                                )}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="text-xs font-bold text-slate-100 group-hover:text-indigo-400 truncate">
+                                  {fav.event}
+                                </div>
+                                {cat && (
+                                  <div className="text-[10px] font-semibold text-slate-400 truncate">
+                                    {cat.name}
+                                  </div>
+                                )}
+                              </div>
+                              <Play size={13} className="text-indigo-500 shrink-0 opacity-80 group-hover:opacity-100" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setState((prev) => ({
+                                  ...prev,
+                                  ledgerFavorites: (prev.ledgerFavorites || []).filter((f) => f.id !== fav.id),
+                                  lastUpdated: new Date().toISOString(),
+                                }))
+                              }
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-rose-500 transition-colors cursor-pointer shrink-0"
+                              aria-label={`Remove ${fav.event}`}
+                            >
+                              <Trash2 size={13} />
+                            </button>
                           </div>
                         );
-                      })
+                      })}
+                    </div>
                   )}
                 </div>
-
-                <PopoverPortal
-                  anchorElement={talentTip.target?.element || null}
-                  offsetY={12}
-                  onRequestClose={talentTip.close}
-                >
-                  {talentTip.target && (() => {
-                    const talent = TALENTS.find(t => t.id === talentTip.target!.key);
-                    if (!talent) return null;
-
-                    const branchColors: Record<string, string> = {
-                      'A': 'text-indigo-400 bg-indigo-500/10 border-indigo-500/20',
-                      'B': 'text-amber-400 bg-amber-500/10 border-amber-500/20',
-                      'C': 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20'
-                    };
-
-                    return (
-                      <div 
-                        className={`talent-popover-content bg-slate-900/95 backdrop-blur-md border border-slate-700 p-4 rounded-2xl shadow-2xl w-[260px] sm:w-[280px] animate-popover-enter ${talentTip.skipEnterClass || ''}`}
-                        onMouseEnter={talentTip.cardHandlers.onMouseEnter}
-                        onMouseLeave={talentTip.cardHandlers.onMouseLeave}
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <div className={cn("text-sm font-black mb-1", branchColors[talent.branch]?.split(' ')[0] || 'text-indigo-400')}>
-                          {talent.name}
-                        </div>
-                        <p className="text-xs text-slate-400 leading-relaxed">
-                          {talent.description}
-                        </p>
-                        
-                        {['a2', 'a3', 'b2', 'b3'].includes(talent.id) && (() => {
-                          let requiredMinutes = 480;
-                          if (talent.id === 'a3' || talent.id === 'b3') requiredMinutes = 240;
-                          const currentMinutes = todayEffectiveMinutes;
-                          const canClaim = currentMinutes >= requiredMinutes;
-                          const hasClaimed = state.claimedDailyTalents?.includes(talent.id);
-
-                          return (
-                            <div className="mt-3 bg-slate-950/80 rounded-xl p-3 border border-slate-800 flex flex-col items-center gap-2">
-                              <div className="w-full flex justify-between items-center text-[10px] font-bold uppercase text-slate-400">
-                                <span>Daily Time Required</span>
-                                <span>{Math.floor(currentMinutes)} / {requiredMinutes}m</span>
-                              </div>
-                              <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
-                                <div 
-                                  className={cn("h-full transition-all duration-300", 
-                                    canClaim && !hasClaimed ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.5)]" : "bg-indigo-500/50"
-                                  )}
-                                  style={{ width: `${Math.min(100, (currentMinutes / requiredMinutes) * 100)}%` }}
-                                />
-                              </div>
-                              
-                              <button 
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  if (canClaim && !hasClaimed) {
-                                    claimDailyTalentReward(talent.id);
-                                  }
-                                }}
-                                disabled={!canClaim || hasClaimed}
-                                className={cn(
-                                  "w-full mt-2 py-1.5 rounded-lg text-xs font-bold uppercase transition-all",
-                                  hasClaimed 
-                                    ? "bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed"
-                                    : canClaim 
-                                      ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 hover:bg-emerald-500 hover:text-emerald-950 cursor-pointer shadow-[0_0_10px_rgba(52,211,153,0.2)] hover:shadow-[0_0_15px_rgba(52,211,153,0.4)]"
-                                      : "bg-slate-800/50 text-slate-500 border border-slate-700/50 cursor-not-allowed"
-                                )}
-                              >
-                                {hasClaimed ? 'Claimed Today' : canClaim ? 'Claim Reward' : 'Not Reached'}
-                              </button>
-
-                              {(talent.id === 'a3' || talent.id === 'b3') && (
-                                <div className="w-full mt-1 pt-2 border-t border-slate-800 flex flex-col gap-1 text-[10px] text-slate-400">
-                                  <div className="flex justify-between">
-                                    <span>Current Streak:</span>
-                                    <span className="font-bold text-orange-400">{state.streak > 10 ? 'Max (≥10)' : `${Math.max(0, state.streak)} Days`}</span>
-                                  </div>
-                                  <div className="flex justify-between">
-                                    <span>Yield:</span>
-                                    <span className="font-bold">{talent.id === 'a3' ? `${20 * Math.min(10, Math.max(state.streak, 0))} XP` : `${10 * Math.min(10, Math.max(state.streak, 0))} Coins`}</span>
-                                  </div>
-                                  {state.streak >= 10 && (
-                                    <div className="flex justify-between text-rose-400 font-bold">
-                                      <span>Day 10 Bonus:</span>
-                                      <span>+{talent.id === 'a3' ? '1000 XP' : '100 Coins'}</span>
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })()}
-
-                        <div className="mt-3 pt-3 border-t border-slate-800 flex items-center gap-2">
-                          <div className={cn("w-1.5 h-1.5 rounded-full", branchColors[talent.branch]?.split(' ')[1] || 'bg-indigo-400')} />
-                          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">
-                            Branch {talent.branch} • Tier {talent.tier}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })()}
-                </PopoverPortal>
-              </div>
+              ) : (
+                <TimerSettings
+                  focusDuration={focusDuration}
+                  _setFocusDuration={setFocusDuration}
+                  restDuration={restDuration}
+                  _setRestDuration={setRestDuration}
+                  enableRest={enableRest}
+                  setEnableRest={setEnableRest}
+                  isLooping={isLooping}
+                  setIsLooping={setIsLooping}
+                  loopTarget={loopTarget}
+                  setLoopTarget={setLoopTarget}
+                  _loopCount={loopCount}
+                  setLoopCount={setLoopCount}
+                  _isActive={isTimerActive}
+                  _isResting={isResting}
+                  applyPreset={applyTimerPreset}
+                  handleCustomChange={handleTimerCustomChange}
+                  presets={timerPresets}
+                  addPreset={addTimerPreset}
+                  removePreset={removeTimerPreset}
+                />
+              )}
 
               {/* Current Build */}
               <div className="bg-slate-900/50 rounded-3xl border border-slate-800 p-6 backdrop-blur-sm shrink-0 lg:shrink lg:flex-1 min-h-0 flex flex-col justify-between">
@@ -924,9 +1048,9 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                 </div>
                 <div className="space-y-4 mt-6">
                   <div className="flex justify-between items-center">
-                    <span className="text-xs text-slate-400">Daily Sessions</span>
-                    <span className="text-sm font-bold text-white">
-                      {Math.floor(todayEffectiveMinutes)}m
+                    <span className="text-xs text-slate-400">Focus Today</span>
+                    <span className="text-sm text-white">
+                      <DurationText minutes={todayEffectiveMinutes} />
                     </span>
                   </div>
                   <div className="flex justify-between items-center">
@@ -939,9 +1063,15 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
           </div>
         </div>
 
-        <div id="recent-sessions-anchor" className="mt-8 shrink-0 w-full px-4 sm:px-6 lg:px-8">
+        <div id="recent-sessions-anchor" className="mt-8 shrink-0 w-full">
           <RecentSessions 
             history={state.history}
+            liveSession={!isResting && liveRunStartTime ? {
+              startTime: liveRunStartTime,
+              focusDuration,
+              restDuration: enableRest ? restDuration : 0,
+              dungeonId: state.currentDungeonId || null,
+            } : null}
             dungeons={dungeons}
             majorDungeons={majorDungeons}
             updateSession={updateSession}
@@ -951,7 +1081,8 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
             bulkUpdateSessions={bulkUpdateSessions}
             rewardPool={state.rewardPool}
             timeSettings={state.timeSettings}
-            includeRestTimeInTasks={!!state.includeRestTimeInTasks}
+            locations={workstationLocations}
+            locationIcons={state.workstationLocationIcons}
           />
         </div>
 
@@ -1023,31 +1154,13 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
       {showChestModal && state.pendingRewardChest && (
         <RewardChestModal
           chest={state.pendingRewardChest}
-          activeTalents={state.activeTalents}
-          onRerollItem={(index) => {
-            if (state.pendingRewardChest) {
-              const newChest = [...state.pendingRewardChest];
-              const session = newChest[index].session;
-              const generated = generateRewardChoicesForSession(session, {
-                rewardPool: state.rewardPool || [],
-                activeTalents: state.activeTalents,
-                pendingRewardChest: newChest,
-                standardSessionMinutes: state.standardSessionMinutes
-              });
-              if (generated.length > 0) {
-                newChest[index] = { ...newChest[index], choices: generated[0].choices };
-                setState(prev => ({ ...prev, pendingRewardChest: newChest }));
-                playSound('gacha', state.soundVolume, state.soundEnabled);
-              }
-            }
-          }}
           getDungeonName={(dlId) => {
              return dungeons.find(d => d.id === dlId)?.name || 'Free Study';
           }}
           onSelect={(reward, sessionId, isAutoPick) => {
             if (reward) {
               selectReward(reward, sessionId);
-              if (reward.type === 'item' && reward.itemType !== 'talent_shard' && reward.itemType !== 'death_defying_medal') {
+              if (reward.type === 'item' && reward.itemType !== 'death_defying_medal') {
                 setState(prev => ({ ...prev, inventory: [...(prev.inventory || []), reward.id] }));
               }
             }
@@ -1072,6 +1185,13 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
       )}
     </motion.div>
     )}
+    <ManageLocationsModal
+      isOpen={showManageLocations}
+      onClose={() => setShowManageLocations(false)}
+      state={state}
+      setState={setState}
+      syncToCloud={syncToCloud}
+    />
   </>
   );
 };

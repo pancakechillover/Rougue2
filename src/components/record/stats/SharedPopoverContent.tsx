@@ -1,6 +1,6 @@
 import React, { useRef, useLayoutEffect } from 'react';
-import { LayoutTemplate, Brain, Wind, Zap, Coins, Clock, Star, RotateCcw } from 'lucide-react';
-import { MOOD_OPTIONS } from '../../../constants';
+import { LayoutTemplate, Brain, Wind, Zap, Coins, Clock, Star, RotateCcw, Target } from 'lucide-react';
+import { MOOD_OPTIONS, DEFAULT_ENABLED_MOODS } from '../../../constants';
 import { DurationText } from '../../common/DurationText';
 import { rafThrottle } from '../../../lib/timing';
 
@@ -33,6 +33,15 @@ interface SharedPopoverContentProps {
   unavoidable?: number;
   efficiency?: number;
   mood?: string;
+  /**
+   * When provided, the Mood row becomes a quick-pick strip: one click on a
+   * face writes that day's mood without leaving the popover. Left unset by the
+   * weekly tooltip, which is a hover card a pointer cannot click into.
+   */
+  onSetMood?: (mood: string) => void;
+  enabledMoods?: string[];
+  /** Agenda progress for that day; hidden when the day had no agenda rows. */
+  agenda?: { completed: number; total: number };
   dateTimestamp?: number;
   /** Forwarded to the daily-sessions modal so it can pre-select a period. */
   period?: string;
@@ -73,6 +82,9 @@ export const SharedPopoverContent: React.FC<SharedPopoverContentProps> = ({
   unavoidable = 0,
   efficiency,
   mood,
+  onSetMood,
+  enabledMoods = DEFAULT_ENABLED_MOODS,
+  agenda,
   dateTimestamp,
   period,
   positioned = false,
@@ -128,7 +140,7 @@ export const SharedPopoverContent: React.FC<SharedPopoverContentProps> = ({
       window.removeEventListener('resize', onViewportChange);
       window.removeEventListener('scroll', onViewportChange, true);
     };
-  }, [positioned, label, totalSessions, coins, xp, distractions, efficiency, mood]);
+  }, [positioned, label, totalSessions, coins, xp, distractions, efficiency, mood, agenda?.total]);
 
   const distCount = Number(distractions) || 0;
   const hourlyRate =
@@ -257,7 +269,66 @@ export const SharedPopoverContent: React.FC<SharedPopoverContentProps> = ({
           </div>
         )}
 
-        {MoodIcon && moodOption && (
+        {agenda && agenda.total > 0 && (
+          <div className="flex justify-between items-center gap-4 pt-1 mt-1 border-t border-slate-800/50">
+            <span className="flex items-center gap-1 text-slate-500">
+              <Target size={11} className="text-indigo-400" />
+              Agenda
+            </span>
+            <span className="font-mono shrink-0">
+              <span className={agenda.completed === agenda.total ? 'text-emerald-400 font-bold' : 'text-slate-50 font-bold'}>
+                {agenda.completed}
+              </span>
+              <span className="text-slate-500"> / {agenda.total}</span>
+            </span>
+          </div>
+        )}
+
+        {onSetMood ? (
+          <div className="border-t border-slate-800/50 pt-2 mt-1.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-500">Mood</span>
+              {MoodIcon && moodOption ? (
+                <div className="flex items-center gap-1">
+                  <MoodIcon size={14} className={moodOption.color} />
+                  <span className="font-medium text-slate-200">{moodOption.label}</span>
+                </div>
+              ) : (
+                <span className="text-[11px] text-slate-500 italic pr-0.5">Not set</span>
+              )}
+            </div>
+            {/* Always-on faces, not a collapsed picker: the popover can be
+                remounted while it is open (portal re-measure), and any local
+                "expanded" state would be lost mid-click. */}
+            <div className="flex items-center gap-1">
+              {enabledMoods.map((id) => {
+                const option = MOOD_OPTIONS.find((m) => m.id === id);
+                if (!option) return null;
+                const Icon = option.icon;
+                const isCurrent = option.id === mood;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    style={{ pointerEvents: 'auto' }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSetMood(option.id);
+                    }}
+                    title={option.label}
+                    className={`w-6 h-6 flex items-center justify-center rounded-md border transition-all active:scale-95 ${
+                      isCurrent
+                        ? `${option.bg} ${option.border} ${option.color}`
+                        : 'border-slate-700/60 text-slate-500 hover:bg-slate-800 hover:text-slate-200'
+                    }`}
+                  >
+                    <Icon size={13} />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : mood && moodOption && MoodIcon ? (
           <div className="border-t border-slate-800/50 pt-1.5 mt-1.5 flex items-center justify-between gap-2">
             <span className="text-slate-500">Mood</span>
             <div className="flex items-center gap-1">
@@ -265,7 +336,7 @@ export const SharedPopoverContent: React.FC<SharedPopoverContentProps> = ({
               <span className="font-medium text-slate-200">{moodOption.label}</span>
             </div>
           </div>
-        )}
+        ) : null}
 
         {dateTimestamp && (
           <div className="mt-4 pt-2 border-t border-slate-800/50 space-y-2">

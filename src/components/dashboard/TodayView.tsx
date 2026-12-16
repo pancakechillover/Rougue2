@@ -17,12 +17,15 @@ import {
 } from 'lucide-react';
 import { AppState, Dungeon, MajorDungeon, TodayTodo } from '../../types';
 import { Reorder, useDragControls } from 'motion/react';
-import { cn, getSettlementDay, getDayStartHour, isSettlementToday, sortAgendaTodos, getDungeonHierarchyStats, getTierProgressColor } from '../../lib/utils';
+import { cn, getSettlementDay, getDayStartHour, isSettlementToday, getDungeonHierarchyStats, getTierProgressColor, getSessionUnitMinutes } from '../../lib/utils';
 import { format, addDays, subDays, parseISO, differenceInCalendarDays } from 'date-fns';
 import { DatePicker } from '../common/DatePicker';
 import { ExpeditionSelect } from '../common/ExpeditionSelect';
 import { TagBadge } from '../common/TagBadge';
+import { DurationText } from '../common/DurationText';
 import { getTodoEffectiveTagIds } from '../../lib/tags';
+import { useExpeditionViewPrefs } from '../../hooks/useExpeditionViewPrefs';
+import { useAgenda } from '../../hooks/useAgenda';
 import { playSound } from '../../lib/sound';
 
 interface DraggableAgendaItemProps {
@@ -130,6 +133,9 @@ export const TodayView: React.FC<TodayViewProps> = ({
 }) => {
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [viewDate, setViewDate] = useState<Date>(new Date());
+  // Same device-local switch as the Expedition list: hiding tags there hides
+  // them in the agenda too.
+  const { hideTags } = useExpeditionViewPrefs();
 
   // Day boundary comes from the user's Activity Time Peaks (single source of truth)
   const borderHour = getDayStartHour(state.timeSettings);
@@ -144,178 +150,41 @@ export const TodayView: React.FC<TodayViewProps> = ({
   const endTime = new Date(startTime);
   endTime.setDate(endTime.getDate() + 1);
 
-  // Derive the target date string for matching todos
-  const currentViewDateStr = format(baseDate, 'yyyy-MM-dd');
 
-  // Filter todos
   const allTodos = state.todayTodos || [];
-  const todos = allTodos.filter(t => t.date === currentViewDateStr || (!t.date && currentViewDateStr === getSettlementDay(new Date(), state.timeSettings)));
-
-  // Memoized O(1) Index Maps for Expeditions & Major Goals
-  const dungeonMap = useMemo(() => {
-    const map = new Map<string, Dungeon>();
-    for (const d of dungeons) {
-      map.set(d.id, d);
-    }
-    return map;
-  }, [dungeons]);
-
-  const majorDungeonMap = useMemo(() => {
-    const map = new Map<string, MajorDungeon>();
-    for (const m of majorDungeons) {
-      map.set(m.id, m);
-    }
-    return map;
-  }, [majorDungeons]);
+  const {
+    todos,
+    dungeonMap,
+    majorDungeonMap,
+    importableTasks,
+    completedCount: completedTodosCount,
+    toggleTodo,
+    removeTodo: removeTodoById,
+    addTodo,
+    importPending,
+    reorderTodos,
+    autoSort,
+  } = useAgenda({
+    day: baseDate,
+    state,
+    dungeons,
+    majorDungeons,
+    patchTodos: (fn) => setState((prev) => ({ ...prev, todayTodos: fn(prev.todayTodos || []) })),
+  });
 
   // Calculate sub-dungeon depth for Tier numbering in O(depth) using Map
 
-  // Calculate importable tasks: Yesterday's uncompleted agenda + Active expeditions with deadlines
-  const importableTasks = useMemo(() => {
-    const yesterdayDateStr = format(subDays(baseDate, 1), 'yyyy-MM-dd');
-    const existingDungeonIds = new Set(todos.map(t => t.dungeonId).filter(Boolean));
-    const existingTitles = new Set(todos.map(t => t.title.toLowerCase().trim()));
-
-    const itemsToAdd: { title: string; dungeonId?: string; durationMinutes?: number; source: 'yesterday' | 'ddl' | 'routine' }[] = [];
-
-    // 1. Yesterday's uncompleted agenda items
-    const yesterdayTodos = allTodos.filter(t => {
-      const isYesterday = t.date === yesterdayDateStr || (!t.date && yesterdayDateStr === getSettlementDay(subDays(new Date(), 1), state.timeSettings));
-      return isYesterday && !t.completed;
-    });
-
-    for (const yTodo of yesterdayTodos) {
-      const cleanTitle = yTodo.title.replace(/^\[Tier\s*\d+\]\s*/i, '').trim();
-      if (yTodo.dungeonId) {
-        const dungeon = dungeonMap.get(yTodo.dungeonId);
-        const majorDungeon = majorDungeonMap.get(yTodo.dungeonId);
-        if (!dungeon && !majorDungeon) continue;
-        if (dungeon && (dungeon.status === 'completed' || dungeon.status === 'archived')) continue;
-        if (majorDungeon && (majorDungeon.status === 'completed' || majorDungeon.status === 'archived')) continue;
-        if (dungeon?.parentId) {
-          const parentMajor = majorDungeonMap.get(dungeon.parentId);
-          if (parentMajor && (parentMajor.status === 'completed' || parentMajor.status === 'archived')) continue;
-        }
-        if (existingDungeonIds.has(yTodo.dungeonId)) continue;
-        existingDungeonIds.add(yTodo.dungeonId);
-        itemsToAdd.push({
-          title: cleanTitle,
-          dungeonId: yTodo.dungeonId,
-          durationMinutes: yTodo.durationMinutes,
-          source: 'yesterday'
-        });
-      } else {
-        const normalizedTitle = cleanTitle.toLowerCase().trim();
-        if (existingTitles.has(normalizedTitle)) continue;
-        existingTitles.add(normalizedTitle);
-        itemsToAdd.push({
-          title: cleanTitle,
-          durationMinutes: yTodo.durationMinutes,
-          source: 'yesterday'
-        });
-      }
-    }
-
-    // 2. Uncompleted expeditions with a deadline (DDL) set
-    const activeDungeonsWithDeadline = (dungeons || []).filter(d => {
-      if (d.status === 'completed' || d.status === 'archived') return false;
-      if (d.completedSessions >= d.totalSessions && d.totalSessions > 0) return false;
-      const parentMajor = d.parentId ? majorDungeonMap.get(d.parentId) : undefined;
-      if (parentMajor && (parentMajor.status === 'completed' || parentMajor.status === 'archived')) return false;
-      const hasDeadline = (d.deadline && d.deadline.trim() !== '') || (parentMajor?.deadline && parentMajor.deadline.trim() !== '');
-      return Boolean(hasDeadline);
-    });
-
-    for (const d of activeDungeonsWithDeadline) {
-      if (existingDungeonIds.has(d.id)) continue;
-      existingDungeonIds.add(d.id);
-      const cleanDungeonName = d.name.replace(/^\[Tier\s*\d+\]\s*/i, '').trim();
-      itemsToAdd.push({
-        title: cleanDungeonName,
-        dungeonId: d.id,
-        source: 'ddl'
-      });
-    }
-
-    // 3. Uncompleted expeditions with routine attribute
-    const activeRoutineDungeons = (dungeons || []).filter(d => {
-      if (d.status === 'completed' || d.status === 'archived') return false;
-      if (d.completedSessions >= d.totalSessions && d.totalSessions > 0) return false;
-      const parentMajor = d.parentId ? majorDungeonMap.get(d.parentId) : undefined;
-      if (parentMajor && (parentMajor.status === 'completed' || parentMajor.status === 'archived')) return false;
-      return Boolean(d.isRoutine || parentMajor?.isRoutine);
-    });
-
-    for (const d of activeRoutineDungeons) {
-      if (existingDungeonIds.has(d.id)) continue;
-      existingDungeonIds.add(d.id);
-      const cleanDungeonName = d.name.replace(/^\[Tier\s*\d+\]\s*/i, '').trim();
-      itemsToAdd.push({
-        title: cleanDungeonName,
-        dungeonId: d.id,
-        source: 'routine'
-      });
-    }
-
-    const activeRoutineMajors = (majorDungeons || []).filter(m => {
-      if (m.status === 'completed' || m.status === 'archived') return false;
-      return Boolean(m.isRoutine);
-    });
-
-    for (const m of activeRoutineMajors) {
-      if (existingDungeonIds.has(m.id)) continue;
-      existingDungeonIds.add(m.id);
-      const cleanMajorName = m.name.replace(/^\[Tier\s*\d+\]\s*/i, '').trim();
-      itemsToAdd.push({
-        title: cleanMajorName,
-        dungeonId: m.id,
-        source: 'routine'
-      });
-    }
-
-    return itemsToAdd;
-  }, [baseDate, allTodos, todos, dungeons, majorDungeons, dungeonMap, majorDungeonMap, state.timeSettings]);
-
   const handleImportPendingAndDdl = () => {
     if (importableTasks.length === 0) return;
-
-    const newTodos: TodayTodo[] = importableTasks.map(item => ({
-      id: Math.random().toString(36).substr(2, 9),
-      title: item.title.replace(/^\[Tier\s*\d+\]\s*/i, '').trim(),
-      dungeonId: item.dungeonId,
-      completed: false,
-      durationMinutes: item.durationMinutes,
-      date: currentViewDateStr,
-      source: item.source
-    }));
-
-    setState(prev => ({
-      ...prev,
-      todayTodos: [...(prev.todayTodos || []), ...newTodos]
-    }));
+    importPending();
     playSound('click', state.soundVolume, state.soundEnabled);
   };
 
   const handleAddTodo = (e?: React.FormEvent, title?: string, dungeonId?: string) => {
     if (e) e.preventDefault();
-    const t = title || newTaskTitle;
-    if (!t.trim()) return;
-
-    const cleanTitle = t.replace(/^\[Tier\s*\d+\]\s*/i, '').trim();
-
-    const newTodo: TodayTodo = {
-      id: Math.random().toString(36).substr(2, 9),
-      title: cleanTitle,
-      dungeonId,
-      completed: false,
-      date: currentViewDateStr,
-      source: dungeonId ? 'expedition' : 'manual'
-    };
-
-    setState(prev => ({
-      ...prev,
-      todayTodos: [...(prev.todayTodos || []), newTodo]
-    }));
+    const text = title || newTaskTitle;
+    if (!text.trim()) return;
+    addTodo(text, dungeonId);
     setNewTaskTitle('');
   };
 
@@ -334,37 +203,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
     }
   };
 
-  const handleReorderTodos = (newFilteredTodos: TodayTodo[]) => {
-    const currentIds = new Set(newFilteredTodos.map(t => t.id));
-    let newAllTodos: TodayTodo[] = [];
-    let insertIndex = 0;
-    for (const todo of allTodos) {
-      if (currentIds.has(todo.id)) {
-        if (insertIndex < newFilteredTodos.length) {
-          newAllTodos.push(newFilteredTodos[insertIndex]);
-          insertIndex++;
-        }
-      } else {
-        newAllTodos.push(todo);
-      }
-    }
-    while (insertIndex < newFilteredTodos.length) {
-      newAllTodos.push(newFilteredTodos[insertIndex]);
-      insertIndex++;
-    }
-    setState(prev => ({ ...prev, todayTodos: newAllTodos }));
-  };
-
-  const completedTodosCount = useMemo(() => {
-    return todos.filter(t => {
-      if (t.completed) return true;
-      if (t.dungeonId) {
-        const d = dungeonMap.get(t.dungeonId);
-        return d?.status === 'completed';
-      }
-      return false;
-    }).length;
-  }, [todos, dungeonMap]);
+  const handleReorderTodos = (newFilteredTodos: TodayTodo[]) => reorderTodos(newFilteredTodos);
 
   // Dates that already carry a task, used to dot the calendar.
   const datePickerIndicators = useMemo(() => {
@@ -377,24 +216,12 @@ export const TodayView: React.FC<TodayViewProps> = ({
 
 
   const handleAutoSortTodos = () => {
-    if (todos.length <= 1) return;
-    const sorted = sortAgendaTodos(todos, dungeons, majorDungeons, baseDate);
-    handleReorderTodos(sorted);
-  };
-
-  const toggleTodo = (id: string) => {
-    setState(prev => ({
-      ...prev,
-      todayTodos: (prev.todayTodos || []).map(t => t.id === id ? { ...t, completed: !t.completed } : t)
-    }));
+    autoSort();
   };
 
   const removeTodo = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    setState(prev => ({
-      ...prev,
-      todayTodos: (prev.todayTodos || []).filter(t => t.id !== id)
-    }));
+    removeTodoById(id);
   };
 
   const startTask = (todo: TodayTodo, e: React.MouseEvent) => {
@@ -522,6 +349,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
                   dungeons={dungeons}
                   majorDungeons={majorDungeons}
                   includeCompleted
+                  timePerRoom={getSessionUnitMinutes(state)}
                   onSelect={(item) => handleAddTodo(undefined, item.name, item.id)}
                   renderTrigger={({ open, toggle, triggerRef }) => (
                     <button
@@ -710,6 +538,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
                               {cleanTitle}
                             </p>
                             {(() => {
+                              if (hideTags) return null;
                               const effTagIds = getTodoEffectiveTagIds(todo, dungeons || [], majorDungeons || []);
                               if (effTagIds.length === 0) return null;
                               const allTags = state.tags || [];
@@ -736,22 +565,15 @@ export const TodayView: React.FC<TodayViewProps> = ({
                               {dungeonItem && (
                                 <div className="flex items-center gap-1.5 shrink-0">
                                   {(() => {
-                                    const timePerRoom = (state.standardSessionMinutes || 25) + (state.includeRestTimeInTasks ? (state.standardRestMinutes || 5) : 0);
+                                    const timePerRoom = getSessionUnitMinutes(state);
                                     const stats = getDungeonHierarchyStats(dungeonItem.id, dungeons || [], timePerRoom);
 
-                                    const formatTime = (mins: number) => {
-                                      if (mins < 60) return <>{Math.floor(mins)}<span className="text-[9px] opacity-70 ml-[0.5px]">m</span></>;
-                                      const h = Math.floor(mins / 60);
-                                      const m = Math.floor(mins % 60);
-                                      return m > 0 
-                                        ? <>{h}<span className="text-[9px] opacity-70 ml-[0.5px]">h</span> {m}<span className="text-[9px] opacity-70 ml-[0.5px]">m</span></>
-                                        : <>{h}<span className="text-[9px] opacity-70 ml-[0.5px]">h</span></>;
-                                    };
+                                    const formatTime = (mins: number) => <DurationText minutes={mins} />;
 
                                     if (stats.isOpenEnded) {
                                       return (
                                         <span className="text-[10px] font-bold text-slate-400 tabular-nums flex items-center shrink-0 font-mono">
-                                          {stats.completedMinutes}<span className="text-[9px] opacity-70 ml-[0.5px]">m</span>
+                                          {formatTime(stats.completedMinutes)}
                                         </span>
                                       );
                                     }

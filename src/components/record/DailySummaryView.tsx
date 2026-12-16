@@ -1,5 +1,5 @@
 import { MarkdownEditor } from "../common/MarkdownEditor";
-import React, { useState, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useMemo, useRef, useCallback, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { format, parseISO } from 'date-fns';
 import { 
@@ -21,9 +21,21 @@ import {
   Heart,
   Moon,
   SlidersHorizontal,
-  Calculator
+  Calculator,
+  Clock,
+  Sparkles
 } from 'lucide-react';
-import { cn, getSessionEffectiveMinutes, formatDuration, getDayStartHour, getSettlementDay } from '../../lib/utils';
+import {
+  computeDayLedgerStats,
+  formatIsoToHHMM,
+  formatMinutesCompact,
+  getActiveLedgerCategories,
+  insertPointEntry,
+  LEDGER_CAT_IDS,
+  sortLedgerEntries,
+} from '../../lib/ledgerUtils';
+import { TAG_COLOR_STYLES } from '../../lib/tags';
+import { cn, getSessionEffectiveMinutes, formatDuration, getDayStartHour, getSettlementDay, getSessionEndTime } from '../../lib/utils';
 import { getEffectiveTargetFocusMinutes } from '../../lib/workstationUtils';
 import { playSound } from '../../lib/sound';
 import { AppState, Dungeon, MajorDungeon } from '../../types';
@@ -33,6 +45,8 @@ import { EfficiencyDetailsModal } from './EfficiencyDetailsModal';
 import { MoodSelector } from '../common/MoodSelector';
 import { ReflectionHeaderControls } from '../common/ReflectionHeaderControls';
 import { StarRating } from '../common/StarRating';
+import { useEditorTypography, getTitleFontSize } from '../../hooks/useEditorTypography';
+import { DurationText } from '../common/DurationText';
 
 interface DailySummaryViewProps {
   state: AppState;
@@ -51,6 +65,7 @@ export const DailySummaryView: React.FC<DailySummaryViewProps> = ({ state, dunge
   const [mood, setMood] = useState('');
   const [title, setTitle] = useState('');
   const [isStatsExpanded, setIsStatsExpanded] = useState(true);
+  const [isLedgerExpanded, setIsLedgerExpanded] = useState(false);
 
   // Efficiency Calculation State
   const [customTargetHours, setCustomTargetHours] = useState<number | null>(null);
@@ -58,6 +73,55 @@ export const DailySummaryView: React.FC<DailySummaryViewProps> = ({ state, dunge
   const [isCalculating, setIsCalculating] = useState(false);
 
   const hasInitializedFromLog = useRef(false);
+  const [viewportHeight, setViewportHeight] = useState<number | null>(null);
+
+  // iOS Safari can leave 100dvh stuck at the keyboard-open height after the
+  // keyboard closes, which shows a black band below the page. Follow the
+  // visual viewport instead so the page always fills the visible screen.
+  useEffect(() => {
+    const vv = window.visualViewport;
+    let raf = 0;
+    const update = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        setViewportHeight(Math.round(vv?.height ?? window.innerHeight));
+      });
+    };
+    update();
+    window.addEventListener('resize', update);
+    window.addEventListener('orientationchange', update);
+    vv?.addEventListener('resize', update);
+    vv?.addEventListener('scroll', update);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', update);
+      window.removeEventListener('orientationchange', update);
+      vv?.removeEventListener('resize', update);
+      vv?.removeEventListener('scroll', update);
+    };
+  }, []);
+
+  // This page owns the whole screen; locking html+body stops iOS from panning
+  // the document behind the page when a textarea brings up the keyboard.
+  useEffect(() => {
+    const html = document.documentElement;
+    const body = document.body;
+    const prevHtmlOverflow = html.style.overflow;
+    const prevBodyOverflow = body.style.overflow;
+    const prevOverscroll = html.style.overscrollBehavior;
+    html.style.overflow = 'hidden';
+    body.style.overflow = 'hidden';
+    html.style.overscrollBehavior = 'none';
+    return () => {
+      html.style.overflow = prevHtmlOverflow;
+      body.style.overflow = prevBodyOverflow;
+      html.style.overscrollBehavior = prevOverscroll;
+    };
+  }, []);
+
+  // Title follows the entry body size so the heading never ends up smaller.
+  const { fontSize: bodyFontSize } = useEditorTypography();
+  const titleFontSize = getTitleFontSize(bodyFontSize);
 
   const today = useMemo(() => {
     const getYMD = (d: Date) => {
@@ -115,10 +179,46 @@ export const DailySummaryView: React.FC<DailySummaryViewProps> = ({ state, dunge
   // Autosave replaces the old per-field draft keys, which were one shared set
   // for every date: yesterday's unsaved text used to open tonight, and the real
   // save only happened on "Save & Rest".
-  const { markDirty, status: saveStatus } = useAutosave(
+  const { markDirty } = useAutosave(
     [rating, reflection, mood, title],
     () => onSave(today.dateString, rating, reflection, mood, title)
   );
+
+  const ledgerCategories = useMemo(() => getActiveLedgerCategories(state).filter((c) => !c.archived), [state.ledgerCategories]);
+  const todayLedgerEntries = useMemo(
+    () => sortLedgerEntries((state.ledgerEntries || []).filter((e) => e.settlementDate === today.dateString)),
+    [state.ledgerEntries, today.dateString]
+  );
+  const todayLedgerStats = useMemo(
+    () => computeDayLedgerStats(state.ledgerEntries || [], ledgerCategories, today.dateString),
+    [state.ledgerEntries, ledgerCategories, today.dateString]
+  );
+  const unclassifiedToday = useMemo(
+    () => todayLedgerEntries.filter((e) => !e.categoryId),
+    [todayLedgerEntries]
+  );
+
+  const handleQuickClassify = (entryId: string, categoryId: string) => {
+    const next = (state.ledgerEntries || []).map((e) =>
+      e.id === entryId ? { ...e, categoryId } : e
+    );
+    onUpdateState?.({ ledgerEntries: next, lastUpdated: new Date().toISOString() });
+  };
+
+  const handleSaveAndSleepNow = () => {
+    onSave(today.dateString, rating, reflection, mood, title);
+    const sleepCat =
+      ledgerCategories.find((c) => c.isSleep)?.id || LEDGER_CAT_IDS.sleep;
+    const { entries: nextEntries } = insertPointEntry(state.ledgerEntries || [], {
+      settlementDate: today.dateString,
+      startedAt: new Date().toISOString(),
+      event: 'Sleep',
+      categoryId: sleepCat,
+      source: 'point',
+    });
+    onUpdateState?.({ ledgerEntries: nextEntries, lastUpdated: new Date().toISOString() });
+    onNavigateToStats();
+  };
 
   const dailyStats = useMemo(() => {
     const ts = state.timeSettings || {
@@ -129,12 +229,15 @@ export const DailySummaryView: React.FC<DailySummaryViewProps> = ({ state, dunge
 
     const getAssignedDate = (date: Date) => getSettlementDay(date, ts);
 
-    const sessionsToday = state.history.filter(s => getAssignedDate(new Date(s.timestamp)) === today.dateString);
+    const sessionsToday = state.history.filter(s => {
+      const endIso = getSessionEndTime(s);
+      return endIso && getAssignedDate(new Date(endIso)) === today.dateString;
+    });
     const rewardsToday = state.rewardHistory.filter(r => getAssignedDate(new Date(r.timestamp)) === today.dateString);
     
     const goldEarned = sessionsToday.reduce((sum, s) => sum + s.coinsEarned, 0);
     const xpEarned = sessionsToday.reduce((sum, s) => sum + s.xpEarned, 0);
-    const effectiveMinutes = sessionsToday.reduce((sum, s) => sum + getSessionEffectiveMinutes(s, !!state.includeRestTimeInTasks), 0);
+    const effectiveMinutes = sessionsToday.reduce((sum, s) => sum + getSessionEffectiveMinutes(s), 0);
     
     const levelsGained = rewardsToday.filter(r => r.source === 'LevelUp').length;
     
@@ -144,9 +247,6 @@ export const DailySummaryView: React.FC<DailySummaryViewProps> = ({ state, dunge
 
     const completedDungeonsCount = dungeons.filter(d => d.status === 'completed' && d.completedAt && getAssignedDate(new Date(d.completedAt)) === today.dateString).length;
     const completedMajorsCount = majorDungeons.filter(m => m.status === 'completed' && m.completedAt && getAssignedDate(new Date(m.completedAt)) === today.dateString).length;
-    
-    const questsCompletedToday = state.quests.filter(q => q.completed && !q.isAchievement && q.lastReset && getAssignedDate(new Date(q.lastReset)) === today.dateString).length;
-    const achievementsCompletedToday = state.quests.filter(q => q.completed && q.isAchievement && q.lastReset && getAssignedDate(new Date(q.lastReset)) === today.dateString).length;
 
     const itemsBought = rewardsToday.filter(r => r.source === 'Shop');
     const itemsGacha = rewardsToday.filter(r => r.source === 'Gacha');
@@ -157,8 +257,8 @@ export const DailySummaryView: React.FC<DailySummaryViewProps> = ({ state, dunge
     const day = days.indexOf(dateStr);
     
     const dailyGoal = state.useSameDailyProgressGoalEveryDay ?? true 
-      ? (state.dailyProgressGoal ?? 8) 
-      : (state.dailyProgressGoalConfig?.[day] ?? 8);
+      ? (state.dailyProgressGoal ?? 200) 
+      : (state.dailyProgressGoalConfig?.[day] ?? 200);
 
     const getSessionDistractionCount = (distractions?: any): number => {
       if (!distractions) return 0;
@@ -169,7 +269,7 @@ export const DailySummaryView: React.FC<DailySummaryViewProps> = ({ state, dunge
     const totalDistractions = sessionsToday.reduce((sum, s) => sum + getSessionDistractionCount(s.distractions), 0);
 
     return {
-      sessions: state.dailySessions,
+      sessions: state.dailyFocusMinutes,
       effectiveMinutes,
       totalDistractions,
       gold: goldEarned,
@@ -178,8 +278,6 @@ export const DailySummaryView: React.FC<DailySummaryViewProps> = ({ state, dunge
       highTier: highTierItems,
       streak: state.streak,
       dungeons: completedDungeonsCount + completedMajorsCount,
-      quests: questsCompletedToday,
-      achievements: achievementsCompletedToday,
       bought: itemsBought,
       gacha: itemsGacha,
       dailyGoal
@@ -324,7 +422,10 @@ export const DailySummaryView: React.FC<DailySummaryViewProps> = ({ state, dunge
 
   // A page, not a dialog — see StartOfDayView. Reached by URL (/end-of-day).
   const page = (
-    <div className="bg-slate-900 w-full h-[100dvh] overflow-hidden relative flex flex-col">
+    <div
+      className="bg-slate-900 w-full h-[100dvh] overflow-hidden relative flex flex-col"
+      style={viewportHeight !== null ? { height: `${viewportHeight}px` } : undefined}
+    >
         {/* Header */}
         <div className="py-4 px-6 sm:px-8 border-b border-slate-800 flex justify-between items-start bg-gradient-to-r from-indigo-500/10 to-transparent relative overflow-hidden flex-shrink-0">
           <div className="absolute top-0 right-0 p-4 opacity-[0.03] pointer-events-none z-0">
@@ -364,14 +465,13 @@ export const DailySummaryView: React.FC<DailySummaryViewProps> = ({ state, dunge
           </div>
         </div>
 
-        <div className="p-5 sm:p-8 overflow-y-auto flex-grow custom-scrollbar lg:flex lg:flex-row lg:items-stretch lg:gap-8 space-y-6 lg:space-y-0 relative h-full">
+        <div className="p-5 sm:p-8 overflow-y-auto flex-grow custom-scrollbar lg:flex lg:flex-row lg:items-stretch lg:gap-8 space-y-6 lg:space-y-0 relative min-h-0 overscroll-contain">
           {/* Left Column */}
           <div className="space-y-2.5 sm:space-y-3 flex flex-col lg:w-1/2 lg:flex-1 lg:h-full">
           {/* Daily Progress */}
           <div className="bg-slate-950/50 rounded-2xl border border-slate-800 p-3 sm:p-4">
             {(() => {
-              const pomodoroDuration = (state.standardSessionMinutes || 25) + (state.standardRestMinutes || 5);
-              const dailyGoalInMinutes = dailyStats.dailyGoal * pomodoroDuration;
+              const dailyGoalInMinutes = dailyStats.dailyGoal;
               return (
                 <>
                   <div className="flex items-center justify-between mb-2.5">
@@ -379,7 +479,7 @@ export const DailySummaryView: React.FC<DailySummaryViewProps> = ({ state, dunge
                       <Target size={16} className="text-indigo-400" /> Daily Progress
                     </h3>
                     <span className="text-xs font-bold text-slate-400">
-                      {formatDuration(dailyStats.effectiveMinutes)} <span className="text-slate-600">/</span> {formatDuration(dailyGoalInMinutes)}
+                      <DurationText minutes={dailyStats.effectiveMinutes} /> <span className="text-slate-600">/</span> <DurationText minutes={dailyGoalInMinutes} />
                     </span>
                   </div>
                   <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
@@ -427,14 +527,14 @@ export const DailySummaryView: React.FC<DailySummaryViewProps> = ({ state, dunge
                       <StatCard icon={Calendar} label="Streak" value={`${dailyStats.streak} Days`} color="text-orange-400" />
                     </div>
 
-                    {(dailyStats.levels > 0 || dailyStats.quests > 0 || dailyStats.achievements > 0 || dailyStats.dungeons > 0) && (
+                    {(dailyStats.levels > 0 || dailyStats.dungeons > 0) && (
                       <div className="grid grid-cols-2 gap-3 sm:gap-4">
                         {dailyStats.levels > 0 && <StatCard icon={Trophy} label="Levels" value={`+${dailyStats.levels}`} color="text-rose-400" />}
-                        {(dailyStats.quests > 0 || dailyStats.achievements > 0 || dailyStats.dungeons > 0) && (
+                        {dailyStats.dungeons > 0 && (
                           <StatCard 
                             icon={Target} 
                             label="Completed" 
-                            value={`${dailyStats.quests + dailyStats.achievements + dailyStats.dungeons}`} 
+                            value={`${dailyStats.dungeons}`} 
                             color="text-blue-400" 
                           />
                         )}
@@ -468,6 +568,105 @@ export const DailySummaryView: React.FC<DailySummaryViewProps> = ({ state, dunge
                 </motion.div>
               )}
             </AnimatePresence>
+          </div>
+
+          {/* Compact Collapsible Lyubishev Ledger Settlement */}
+          <div className="bg-slate-800/20 rounded-xl p-3 sm:p-4 border border-slate-700/30 space-y-2">
+            <button
+              type="button"
+              onClick={() => setIsLedgerExpanded(!isLedgerExpanded)}
+              className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Clock size={15} className="ld-indigo shrink-0" />
+                <span className="text-sm font-bold text-slate-200 truncate">Ledger Settlement</span>
+                {unclassifiedToday.length > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-slate-800 border border-amber-500/45 text-[10px] font-bold ld-amber shrink-0">
+                    {unclassifiedToday.length} to classify
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2 shrink-0 text-[11px] font-semibold text-slate-400 tabular-nums">
+                <span>
+                  {formatMinutesCompact(todayLedgerStats.awakeMinutes)} ·{' '}
+                  <strong className="ld-indigo">
+                    {(todayLedgerStats.productiveShare * 100).toFixed(0)}%
+                  </strong>
+                </span>
+                {isLedgerExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+              </div>
+            </button>
+
+            {isLedgerExpanded && (
+              <div className="pt-2 border-t border-slate-800/60 space-y-2.5">
+                {unclassifiedToday.length > 0 ? (
+                  (() => {
+                    const currentItem = unclassifiedToday[0];
+                    return (
+                      <div className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2">
+                        <div className="flex items-center justify-between text-xs gap-2">
+                          <span className="font-mono font-bold text-slate-400 shrink-0">
+                            {formatIsoToHHMM(currentItem.startedAt)}
+                          </span>
+                          <span className="font-bold text-slate-100 truncate flex-1">
+                            {currentItem.event}
+                          </span>
+                          <span className="text-[10px] font-bold ld-amber shrink-0">
+                            1 / {unclassifiedToday.length}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {ledgerCategories.map((c) => {
+                            const st = TAG_COLOR_STYLES[c.color];
+                            return (
+                              <button
+                                key={c.id}
+                                type="button"
+                                onClick={() => handleQuickClassify(currentItem.id, c.id)}
+                                className={cn(
+                                  'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-colors cursor-pointer',
+                                  st.bg,
+                                  st.border,
+                                  st.text
+                                )}
+                              >
+                                <span className={cn('w-1.5 h-1.5 rounded-full', st.dot)} />
+                                {c.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()
+                ) : (
+                  <div className="text-xs text-slate-400">
+                    {todayLedgerEntries.length > 0
+                      ? `All ${todayLedgerEntries.length} ledger entries classified cleanly.`
+                      : 'No ledger time points logged today yet.'}
+                  </div>
+                )}
+
+                {todayLedgerStats.outputs.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+                      <Sparkles size={11} className="ld-indigo" />
+                      Today&apos;s Outputs
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {todayLedgerStats.outputs.map((o) => (
+                        <span
+                          key={o.id}
+                          className="px-2 py-0.5 rounded-lg bg-indigo-500/10 border border-indigo-500/30 text-[11px] font-semibold ld-indigo"
+                        >
+                          {o.output}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
         {/* Mood Selection */}
@@ -540,7 +739,7 @@ export const DailySummaryView: React.FC<DailySummaryViewProps> = ({ state, dunge
           {/* Right Column */}
           <div className="space-y-4 flex flex-col lg:w-1/2 lg:flex-1 min-h-[500px] lg:h-full">
           {/* Daily Reflection */}
-          <div className="bg-slate-800/20 rounded-2xl p-4 sm:p-6 border border-slate-700/30 space-y-3 flex flex-col flex-1">
+          <div className="bg-slate-800/20 rounded-2xl p-4 sm:p-6 border border-slate-700/30 space-y-3 flex flex-col flex-1 min-h-0">
             <div className="flex items-center justify-between pb-2 border-b border-slate-700/40 gap-3 min-w-0">
               <div className="flex items-center gap-2 min-w-0 flex-1">
                 <MessageSquare size={15} className="text-sky-400 shrink-0" />
@@ -550,27 +749,12 @@ export const DailySummaryView: React.FC<DailySummaryViewProps> = ({ state, dunge
                     value={title}
                     onChange={(e) => { setTitle(e.target.value); markDirty(); }}
                     placeholder={format(parseISO(today.dateString), 'MMM dd')}
-                    className="w-full bg-transparent text-xs sm:text-sm font-bold text-slate-200 placeholder:text-slate-300 placeholder:font-bold outline-none hover:bg-slate-800/40 focus:bg-slate-800/60 px-2 py-1 rounded-lg border border-transparent focus:border-indigo-500/50 transition-all truncate"
+                    className="w-full bg-transparent font-bold text-slate-200 placeholder:text-slate-300 placeholder:font-bold outline-none hover:bg-slate-800/40 focus:bg-slate-800/60 px-2 py-1 rounded-lg border border-transparent focus:border-indigo-500/50 transition-all truncate"
+                    style={{ fontSize: `${titleFontSize}px` }}
                     title="Journal Title (Click to customize)"
                   />
-                  {title && (
-                    <button
-                      type="button"
-                      onClick={() => { setTitle(''); markDirty(); }}
-                      className="p-1 text-slate-500 hover:text-slate-300 rounded transition-colors shrink-0"
-                      title="Reset to default date title"
-                    >
-                      <X size={12} />
-                    </button>
-                  )}
                 </div>
               </div>
-              {saveStatus !== 'idle' && (
-                <span className="text-[9px] font-black uppercase tracking-widest text-slate-500 shrink-0">
-                  {saveStatus === 'saving' ? 'Saving…' : 'Saved'}
-                </span>
-              )}
-
               <ReflectionHeaderControls
                 reflection={reflection}
                 onSelectTemplate={(text) => { setReflection(text); markDirty(); }}
@@ -601,20 +785,29 @@ export const DailySummaryView: React.FC<DailySummaryViewProps> = ({ state, dunge
               value={reflection}
               onChange={(v) => { setReflection(v); markDirty(); }}
               placeholder="Write down your thoughts, achievements, or what you learned today... (Markdown shortcuts supported)"
-              className="flex-1 h-full min-h-[300px]"
+              className="flex-1 min-h-[300px]"
             />
           </div>
 
-          <button
-            onClick={() => {
-              onSave(today.dateString, rating, reflection, mood, title);
-              onNavigateToStats();
-            }}
-            className="w-full py-4 bg-indigo-600 hover:bg-indigo-500 text-white rounded-2xl font-black uppercase tracking-widest flex items-center justify-center gap-2 transition-all shadow-lg shadow-indigo-500/20 flex-shrink-0"
-          >
-            <span>Save & Rest</span>
-            <ArrowRight size={20} />
-          </button>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 flex-shrink-0">
+            <button
+              onClick={() => {
+                onSave(today.dateString, rating, reflection, mood, title);
+                onNavigateToStats();
+              }}
+              className="w-full py-3.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 rounded-2xl font-bold uppercase tracking-wider text-xs flex items-center justify-center gap-2 transition-all"
+            >
+              <span>Save Reflection</span>
+              <ArrowRight size={16} />
+            </button>
+            <button
+              onClick={handleSaveAndSleepNow}
+              className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-2xl font-black uppercase tracking-wider text-xs flex items-center justify-center gap-2 transition-all shadow-lg shadow-indigo-500/20 cursor-pointer"
+            >
+              <Moon size={16} />
+              <span>Save & Sleep Now</span>
+            </button>
+          </div>
           </div>
         </div>
       </div>

@@ -1,6 +1,6 @@
 import { parseISO, isValid, isWithinInterval, startOfDay, endOfDay } from 'date-fns';
 import { AppState, DailyLog, EfficiencyRatingConfig, StudySession } from '../types';
-import { getSettlementDay, getSessionEffectiveMinutes } from './utils';
+import { getSettlementDay, getSessionEffectiveMinutes, getSessionEndTime } from './utils';
 import { getEffectiveTargetFocusMinutes } from './workstationUtils';
 
 export interface RecalculationProgress {
@@ -76,9 +76,10 @@ export function getRecordedDateRangeInfo(state: AppState): {
   // Collect from study sessions
   if (Array.isArray(state.history)) {
     state.history.forEach((s) => {
-      if (s?.timestamp) {
+      const endIso = getSessionEndTime(s);
+      if (endIso) {
         try {
-          const dKey = getSettlementDay(new Date(s.timestamp), state.timeSettings);
+          const dKey = getSettlementDay(new Date(endIso), state.timeSettings);
           if (dKey) dateSet.add(dKey);
         } catch {
           // ignore invalid timestamp
@@ -156,9 +157,10 @@ export function recalculateEfficiencyHistory(
   const sessionsByDate: Record<string, StudySession[]> = {};
   if (Array.isArray(state.history)) {
     state.history.forEach((s) => {
-      if (!s?.timestamp) return;
+      const endIso = getSessionEndTime(s);
+      if (!endIso) return;
       try {
-        const dKey = getSettlementDay(new Date(s.timestamp), state.timeSettings);
+        const dKey = getSettlementDay(new Date(endIso), state.timeSettings);
         if (!sessionsByDate[dKey]) sessionsByDate[dKey] = [];
         sessionsByDate[dKey].push(s);
       } catch {
@@ -184,7 +186,7 @@ export function recalculateEfficiencyHistory(
     let totalDistractions = 0;
 
     sessions.forEach((s) => {
-      effectiveMinutes += getSessionEffectiveMinutes(s, !!state.includeRestTimeInTasks);
+      effectiveMinutes += getSessionEffectiveMinutes(s);
       if (s.distractions) {
         if (typeof s.distractions === 'number') {
           totalDistractions += isNaN(s.distractions) ? 0 : s.distractions;

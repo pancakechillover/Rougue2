@@ -834,7 +834,17 @@ export function useCloudSync(
     }
   }, [state, logSyncEvent, stripVolatile, setState, isCooledDown, isInitialSyncCheckDone, isSyncing, isVerifying]);
 
-  const checkCloudSync = useCallback(async (forceModal = false, isStartup = false) => {
+  /**
+   * @param forceModal ask for the comparison even when the caller is not the
+   *   user, so conflicts are surfaced instead of resolved silently.
+   * @param isStartup this is the launch check; closes the gate that holds
+   *   auto-upload back until the cloud copy has been looked at once.
+   * @param onUpToDate the cloud copy already matches this device, so nothing is
+   *   pending. Lets the caller drop a stale "unsynced" flag that survived a
+   *   previous session because the upload that would have cleared it never
+   *   reported back (it fired on tab close and was cut off).
+   */
+  const checkCloudSync = useCallback(async (forceModal = false, isStartup = false, onUpToDate?: () => void) => {
     // A conflict was just resolved; don't immediately re-open the comparison.
     // Explicit user actions (forceModal) still go through.
     if (!forceModal && Date.now() < suppressAutoCheckUntilRef.current) return;
@@ -843,9 +853,20 @@ export function useCloudSync(
     const isWebDav = state.syncProvider === 'WebDAV';
     const hasRedisAuth = Boolean(state.account?.token && state.account?.userId);
 
-    if (!isGoogleDrive && !isWebDav && !hasRedisAuth) return;
-    if (isGoogleDrive && !state.googleDriveTokens) return;
-    if (isWebDav && (!state.webdavSettings || !state.webdavSettings.url || !state.isRedisUnlocked)) return;
+    if (!isGoogleDrive && !isWebDav && !hasRedisAuth) {
+      // Nothing to check against: the gate has to open anyway, or Start of the
+      // Day would wait on a check that is never going to run.
+      if (isStartup) setIsInitialSyncCheckDone(true);
+      return;
+    }
+    if (isGoogleDrive && !state.googleDriveTokens) {
+      if (isStartup) setIsInitialSyncCheckDone(true);
+      return;
+    }
+    if (isWebDav && (!state.webdavSettings || !state.webdavSettings.url || !state.isRedisUnlocked)) {
+      if (isStartup) setIsInitialSyncCheckDone(true);
+      return;
+    }
 
     // Prevent overlapping sync operations
     if (isSyncing || isVerifying) return;
@@ -870,6 +891,9 @@ export function useCloudSync(
       // For silent checks, we might want to be less intrusive, but the user requested a reminder.
       setSyncError("Network unavailable. Please connect to the void to access archives.");
       setIsSyncing(false);
+      // A check that cannot run has still concluded. Without this the launch
+      // gate stayed closed until the next online visit.
+      if (isStartup) setIsInitialSyncCheckDone(true);
       return;
     }
 
@@ -929,6 +953,7 @@ export function useCloudSync(
           setSyncCheckResult(null);
           setIsVerifying(false);
           setIsSyncing(false);
+          onUpToDate?.();
           if (isStartup || !forceModal) setIsInitialSyncCheckDone(true);
           return;
         }
@@ -1023,6 +1048,9 @@ export function useCloudSync(
       }
     } catch (err: any) {
       setSyncError(err.message);
+      // The check is over even though it failed; leaving the gate shut would
+      // hold Start of the Day hostage to a server that is not answering.
+      if (isStartup) setIsInitialSyncCheckDone(true);
       const prov = state.syncProvider || 'Redis';
       const code = prov === 'WebDAV' ? 'WebDAV' : (prov === 'Google Drive' ? 'Google Drive' : (state.account?.userId || state.secretCode || 'Unknown'));
       logSyncEvent('force_sync', code, 'failed', err.message, 'Manual', prov);

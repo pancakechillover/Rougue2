@@ -9,7 +9,6 @@ import {
   Calendar,
   BookOpen,
   Coins,
-  Zap,
   Compass,
   Package,
   Target,
@@ -22,6 +21,7 @@ import {
   Check,
   MessageSquare,
   Plus,
+  Scroll,
   PanelLeftClose,
   PanelLeftOpen,
   Download,
@@ -39,7 +39,7 @@ import remarkGfm from 'remark-gfm';
 import { AppState, Dungeon, MajorDungeon } from '../../types';
 import { playSound } from '../../lib/sound';
 import { getSageAdvice } from '../../services/sageService';
-import { cn, getSessionEffectiveMinutes, getSettlementDay, isSettlementToday, getSessionSettlementDate, getDayStartHour } from '../../lib/utils';
+import { cn, getSessionEffectiveMinutes, getSettlementDay, isSettlementToday, getSessionSettlementDate, getDayStartHour, getSessionUnitMinutes, getDungeonTargetMinutes, getDungeonCompletedMinutes, getSessionEndTime, isDungeonRoutinePaused } from '../../lib/utils';
 import { DurationText } from '../common/DurationText';
 import { ExpeditionPlanPreview } from '../expedition/ExpeditionPlanPreview';
 import { ConfirmModal } from '../modals/ConfirmModal';
@@ -140,13 +140,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const ddlMap = useMemo(() => {
     const map = new Map<string, Dungeon[]>();
     dungeons.forEach(d => {
-      if (d.status === 'active' && d.deadline) {
+      if (d.status === 'active' && d.deadline && !isDungeonRoutinePaused(d.id, dungeons, majorDungeons)) {
         if (!map.has(d.deadline)) map.set(d.deadline, []);
         map.get(d.deadline)!.push(d);
       }
     });
     return map;
-  }, [dungeons]);
+  }, [dungeons, majorDungeons]);
 
   const datePickerIndicators = useMemo(() => {
     const indicators: Record<string, { highlight?: boolean; star?: boolean }> = {};
@@ -170,9 +170,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const todayStr = getSettlementDay(localNow, state.timeSettings);
     
     return state.history
-      .filter(s => s.timestamp && getSessionSettlementDate(s, state.timeSettings) === todayStr)
-      .reduce((acc, s) => acc + getSessionEffectiveMinutes(s, !!state.includeRestTimeInTasks), 0);
-  }, [state.history, state.timezone, state.timeSettings, state.includeRestTimeInTasks]);
+      .filter(s => getSessionEndTime(s) && getSessionSettlementDate(s, state.timeSettings) === todayStr)
+      .reduce((acc, s) => acc + getSessionEffectiveMinutes(s), 0);
+  }, [state.history, state.timezone, state.timeSettings]);
 
   const ddlsCountInView = useMemo(() => {
     let count = 0;
@@ -289,24 +289,35 @@ useMemo(() => {
                  <span className="sm:hidden truncate">Horizon</span>
               </span>
               <div className="flex items-center gap-1 sm:gap-2 min-w-0">
-                <select
-                  value={horizonMode}
-                  onChange={(e) => {
-                    setHorizonMode(e.target.value as 'recent' | 'week');
-                    setHorizonDate(new Date());
-                  }}
-                  className={cn(
-                    "text-[10px] font-bold uppercase tracking-wider outline-none cursor-pointer rounded-md px-1.5 py-0.5 border text-center appearance-none transition-colors shrink-0",
-                    "bg-slate-900 border-slate-700 text-slate-300 hover:border-indigo-500"
-                  )}
-                >
-                  <option value="recent">Recent 7</option>
-                  <option value="week">This Week</option>
-                </select>
                 <DatePicker
                   value={format(horizonDate, 'yyyy-MM-dd')}
                   indicators={datePickerIndicators}
                   timeSettings={state.timeSettings}
+                  popoverHeader={
+                    <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-800 bg-slate-950/60 p-1">
+                      {([
+                        ['recent', 'Recent 7'],
+                        ['week', 'This Week'],
+                      ] as const).map(([value, label]) => (
+                        <button
+                          key={value}
+                          type="button"
+                          onClick={() => {
+                            setHorizonMode(value);
+                            setHorizonDate(new Date());
+                          }}
+                          className={cn(
+                            "px-2 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-wider transition-colors",
+                            horizonMode === value
+                              ? "bg-indigo-600 text-white shadow-sm"
+                              : "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
+                          )}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  }
                   onChange={(val) => {
                     if (val) {
                        setHorizonDate(new Date(val + 'T12:00:00'));
@@ -424,7 +435,16 @@ useMemo(() => {
                             <h4 className={cn("text-xs font-bold truncate pr-2", "text-white")}>{d.name}</h4>
                           </div>
                           <div className="flex justify-between items-center text-[10px] font-bold">
-                            <span className={"text-slate-500"}>{Math.round(d.completedSessions)} / {d.totalSessions} Sessions</span>
+                            <span className={"text-slate-500"}>
+                              {(() => {
+                                const tpr = getSessionUnitMinutes(state);
+                                const fmt = (m: number) => m < 60 ? `${Math.round(m)}m` : `${Math.floor(m / 60)}h${m % 60 ? ` ${Math.round(m % 60)}m` : ''}`;
+                                const done = getDungeonCompletedMinutes(d, tpr);
+                                const target = getDungeonTargetMinutes(d, tpr);
+                                if (d.isOpenEnded) return `${fmt(done)} tracked`;
+                                return `${fmt(done)} / ${fmt(target)}`;
+                              })()}
+                            </span>
                             <span className={isPast ? "text-rose-500" : ("text-indigo-400")}>
                                {isPast ? "OVERDUE" : "EXPEDITION TIER"}
                             </span>
@@ -521,10 +541,9 @@ useMemo(() => {
                 const day = now.getDay();
                 
                 const dailyGoal = state.useSameDailyProgressGoalEveryDay ?? true 
-                  ? (state.dailyProgressGoal ?? 8) 
-                  : (state.dailyProgressGoalConfig?.[day] ?? 8);
-                const pomodoroDuration = (state.standardSessionMinutes || 25) + (state.standardRestMinutes || 5);
-                const dailyGoalInMinutes = dailyGoal * pomodoroDuration;
+                  ? (state.dailyProgressGoal ?? 200) 
+                  : (state.dailyProgressGoalConfig?.[day] ?? 200);
+              const dailyGoalInMinutes = dailyGoal;
 
                 return (
                   <span className="text-slate-500 text-xs text-right">
@@ -550,10 +569,9 @@ useMemo(() => {
                 const day = now.getDay();
                 
                 const dailyGoal = state.useSameDailyProgressGoalEveryDay ?? true 
-                  ? (state.dailyProgressGoal ?? 8) 
-                  : (state.dailyProgressGoalConfig?.[day] ?? 8);
-                const pomodoroDuration = (state.standardSessionMinutes || 25) + (state.standardRestMinutes || 5);
-                const dailyGoalInMinutes = dailyGoal * pomodoroDuration;
+                  ? (state.dailyProgressGoal ?? 200) 
+                  : (state.dailyProgressGoalConfig?.[day] ?? 200);
+              const dailyGoalInMinutes = dailyGoal;
                 return (
                   <div 
                     className="h-full bg-indigo-500 shadow-[0_0_10px_rgba(99,102,241,0.3)] transition-all" 
@@ -651,7 +669,7 @@ useMemo(() => {
                 }} 
                 className="w-full flex items-center gap-3 p-3 rounded-xl bg-slate-950/50 hover:bg-slate-800 transition-colors border border-slate-800/50 text-xs text-slate-300"
               >
-                  <Zap size={16} className="text-[var(--gb-talent-color)]" /> Talent System
+                  <Scroll size={16} className="text-[var(--gb-talent-color)]" /> Talent Scrolls
               </button>
             </div>
           </div>
@@ -1281,7 +1299,7 @@ const SageConsultModal: React.FC<SageConsultModalProps> = ({ state, setState, on
                 msg.role === 'user' ? "flex-row-reverse" : "flex-row"
               )}>
                 <span className="text-[9px] font-bold text-slate-600 uppercase tracking-widest shrink-0">
-                  {msg.role === 'user' ? 'Scholar' : 'Emerald Sage'} • {new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  {msg.role === 'user' ? 'Scholar' : 'Emerald Sage'} • {format(new Date(msg.timestamp), 'HH:mm')}
                 </span>
                 
                 <div className="flex items-center gap-1.5">

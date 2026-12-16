@@ -1,46 +1,38 @@
 import React from 'react';
 import { motion } from 'motion/react';
-import { 
+import {
   Sword, 
-  Target, 
-  Trophy, 
   Plus, 
   CheckSquare,
-
-  Archive,
-  CheckCheck,
   Undo2,
+  Archive,
   FileText,
-  Tags
+  Tags,
+  SlidersHorizontal
 } from 'lucide-react';
 import { PageHeader } from '../common/PageHeader';
 import { DungeonManager } from './DungeonManager';
-import { QuestManager } from '../journal/QuestManager';
 import { AppState, Dungeon, MajorDungeon, DungeonReward, Tag } from '../../types';
 import { cn } from '../../lib/utils';
 import { exportExpeditionsToMarkdown, importExpeditionsFromMarkdown } from '../../lib/expeditionMarkdown';
 import { ImportExportModal } from './ImportExportModal';
 import { TagManagerModal } from '../common/TagBadge';
+import { getWorkstationLocations } from '../../lib/workstationUtils';
+import { setExpeditionViewPrefs, useExpeditionViewPrefs } from '../../hooks/useExpeditionViewPrefs';
 
 interface DungeonsViewProps {
   state: AppState;
   dungeons: Dungeon[];
   majorDungeons: MajorDungeon[];
-  dungeonSubTab: 'list' | 'quests' | 'achievements';
-  setDungeonSubTab: (tab: 'list' | 'quests' | 'achievements') => void;
   isDungeonEditMode: boolean;
   setIsDungeonEditMode: (mode: boolean) => void;
   isAddingMajor: boolean;
   setIsAddingMajor: (adding: boolean) => void;
-  isAddingQuest: boolean;
-  setIsAddingQuest: (adding: boolean) => void;
   isArchiveView: boolean;
   setIsArchiveView: (view: boolean) => void;
-  unclaimedQuestsCount: number;
-  unclaimedAchievementsCount: number;
   setState: React.Dispatch<React.SetStateAction<AppState>>;
-  handleCreateMajor: (name: string, description: string, rewards?: DungeonReward[], isRoutine?: boolean, routineType?: 'daily' | 'weekly' | 'monthly', deadline?: string, tags?: string[]) => void;
-  handleCreateSub: (dungeon: Omit<Dungeon, 'id' | 'completedSessions' | 'status'>) => void;
+  handleCreateMajor: (name: string, description: string, rewards?: DungeonReward[], isRoutine?: boolean, routineType?: 'daily' | 'weekly' | 'monthly', deadline?: string, tags?: string[], defaultLocation?: string) => void;
+  handleCreateSub: (dungeon: Omit<Dungeon, 'id' | 'totalSessions' | 'completedSessions' | 'status'>) => void;
   handleUpdateMajor: (id: string, updates: Partial<MajorDungeon>) => void;
   handleUpdateSub: (id: string, updates: Partial<Dungeon>) => void;
   handleDeleteMajor: (id: string) => void;
@@ -56,27 +48,18 @@ interface DungeonsViewProps {
   finalizeMajorDungeon: (id: string) => void;
   archiveMajorDungeon: (id: string) => void;
   forceCompleteSubDungeon: (id: string) => void;
-  claimQuestReward: (id: string) => void;
-  claimAllQuestRewards: () => void;
-  questHistory: AppState['questHistory'];
 }
 
 export const DungeonsView: React.FC<DungeonsViewProps> = ({
   state,
   dungeons,
   majorDungeons,
-  dungeonSubTab,
-  setDungeonSubTab,
   isDungeonEditMode,
   setIsDungeonEditMode,
   isAddingMajor,
   setIsAddingMajor,
-  isAddingQuest,
-  setIsAddingQuest,
   isArchiveView,
   setIsArchiveView,
-  unclaimedQuestsCount,
-  unclaimedAchievementsCount,
   setState,
   handleCreateMajor,
   handleCreateSub,
@@ -95,12 +78,26 @@ export const DungeonsView: React.FC<DungeonsViewProps> = ({
   finalizeMajorDungeon,
   archiveMajorDungeon,
   forceCompleteSubDungeon,
-  claimQuestReward,
-  claimAllQuestRewards,
-  questHistory
 }) => {
   const [isImportExportOpen, setIsImportExportOpen] = React.useState(false);
   const [isTagManagerOpen, setIsTagManagerOpen] = React.useState(false);
+  const [isViewSettingsOpen, setIsViewSettingsOpen] = React.useState(false);
+  const viewSettingsRef = React.useRef<HTMLDivElement>(null);
+  const viewPrefs = useExpeditionViewPrefs();
+
+  React.useEffect(() => {
+    if (!isViewSettingsOpen) return;
+    const handleOutside = (e: MouseEvent | TouchEvent) => {
+      if (!viewSettingsRef.current) return;
+      if (!viewSettingsRef.current.contains(e.target as Node)) setIsViewSettingsOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside, true);
+    document.addEventListener('touchstart', handleOutside, true);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside, true);
+      document.removeEventListener('touchstart', handleOutside, true);
+    };
+  }, [isViewSettingsOpen]);
 
   const handleUpdateTags = React.useCallback((tags: Tag[]) => {
     const clean = (Array.isArray(tags) ? tags : []).filter(
@@ -151,52 +148,13 @@ export const DungeonsView: React.FC<DungeonsViewProps> = ({
       <PageHeader 
         className="mb-0"
 
-        title={dungeonSubTab === 'list' ? "Expedition" : dungeonSubTab === 'quests' ? "Quest Board" : dungeonSubTab === 'achievements' ? "Achievements" : "Quest History"} 
-        description={dungeonSubTab === 'list' ? "Manage your study goals" : dungeonSubTab === 'quests' ? "Complete tasks for extra rewards" : dungeonSubTab === 'achievements' ? "Your legendary milestones" : "Chronicle of your completed deeds"} 
-        icon={dungeonSubTab === 'list' ? Sword : dungeonSubTab === 'quests' ? Target : dungeonSubTab === 'achievements' ? Trophy : Archive} 
+        title="Expedition"
+        description="Manage your study goals"
+        icon={Sword}
       >
         <div className="sticky top-0 z-20 flex flex-wrap items-center gap-3 mt-1 -mx-2 px-2 py-2 bg-slate-950/95 backdrop-blur-sm">
-          <div className="flex gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800">
-            <button
-              onClick={() => setDungeonSubTab('list')}
-              className={cn(
-                "px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg text-[10px] sm:text-xs font-bold transition-all flex items-center gap-1.5 sm:gap-2",
-                dungeonSubTab === 'list' ? "bg-indigo-500/20 text-indigo-400" : "text-slate-500 hover:text-slate-300"
-              )}
-            >
-              <Sword size={14} className="sm:w-4 sm:h-4" />
-              Expedition
-            </button>
-            <button
-              onClick={() => setDungeonSubTab('quests')}
-              className={cn(
-                "px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg text-[10px] sm:text-xs font-bold transition-all flex items-center gap-1.5 sm:gap-2 relative",
-                dungeonSubTab === 'quests' ? "bg-indigo-500/20 text-indigo-400" : "text-slate-500 hover:text-slate-300"
-              )}
-            >
-              <Target size={14} className="sm:w-4 sm:h-4" />
-              Quests
-              {unclaimedQuestsCount > 0 && state.questNotificationStyle === 'red_dot' && (
-                <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 bg-indigo-500 rounded-full border-2 border-slate-950" />
-              )}
-            </button>
-            <button
-              onClick={() => setDungeonSubTab('achievements')}
-              className={cn(
-                "px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg text-[10px] sm:text-xs font-bold transition-all flex items-center gap-1.5 sm:gap-2 relative",
-                dungeonSubTab === 'achievements' ? "bg-amber-500/20 text-amber-400" : "text-slate-500 hover:text-slate-300"
-              )}
-            >
-              <Trophy size={14} className="sm:w-4 sm:h-4" />
-              Achievements
-              {unclaimedAchievementsCount > 0 && state.questNotificationStyle === 'red_dot' && (
-                <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 bg-indigo-500 rounded-full border-2 border-slate-950" />
-              )}
-            </button>
-          </div>
-
           <div className="flex items-center gap-2">
-            {dungeonSubTab === 'list' && (
+            {(
               <button
                 onClick={undoDungeonDrag}
                 disabled={!canUndoDrag}
@@ -225,7 +183,7 @@ export const DungeonsView: React.FC<DungeonsViewProps> = ({
               <CheckSquare size={16} className="sm:w-[18px] sm:h-[18px]" />
             </button>
 
-            {dungeonSubTab === 'list' && (
+            {(
               <button
                 onClick={() => setIsAddingMajor(true)}
                 className="flex items-center justify-center w-8 h-8 sm:w-10 sm:h-10 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl transition-all shadow-lg shadow-indigo-500/20 shrink-0"
@@ -235,7 +193,7 @@ export const DungeonsView: React.FC<DungeonsViewProps> = ({
               </button>
             )}
 
-            {dungeonSubTab === 'list' && (
+            {(
               <button
                 onClick={() => setIsTagManagerOpen(true)}
                 className="flex items-center justify-center w-8 h-8 sm:w-10 sm:h-10 rounded-xl transition-all bg-slate-800 border-slate-700 text-slate-400 hover:text-white shadow-lg border shrink-0"
@@ -245,7 +203,7 @@ export const DungeonsView: React.FC<DungeonsViewProps> = ({
               </button>
             )}
             
-            {dungeonSubTab === 'list' && (
+            {(
               <button
                 onClick={() => setIsArchiveView(!isArchiveView)}
                 className={cn(
@@ -260,7 +218,7 @@ export const DungeonsView: React.FC<DungeonsViewProps> = ({
               </button>
             )}
 
-            {dungeonSubTab === 'list' && (
+            {(
               <button
                 onClick={() => setIsImportExportOpen(true)}
                 className="flex items-center justify-center w-8 h-8 sm:w-10 sm:h-10 rounded-xl transition-all bg-slate-800 border-slate-700 text-slate-400 hover:text-white shadow-lg border shrink-0"
@@ -270,67 +228,86 @@ export const DungeonsView: React.FC<DungeonsViewProps> = ({
               </button>
             )}
 
-            {dungeonSubTab === 'quests' && (
-              <button
-                onClick={() => setIsAddingQuest(true)}
-                className="flex items-center justify-center w-8 h-8 sm:w-10 sm:h-10 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl transition-all shadow-lg shadow-indigo-500/20 shrink-0"
-                title="Add Quest"
-              >
-                <Plus size={18} />
-              </button>
-            )}
-
-            {dungeonSubTab === 'achievements' && (
-              <button
-                onClick={() => setIsAddingQuest(true)}
-                className="flex items-center justify-center w-8 h-8 sm:w-10 sm:h-10 bg-amber-600 hover:bg-amber-700 text-white rounded-xl transition-all shadow-lg shadow-amber-500/20 shrink-0"
-                title="Add Achievement"
-              >
-                <Plus size={18} />
-              </button>
-            )}
-
-            {(dungeonSubTab === 'quests' || dungeonSubTab === 'achievements' || (dungeonSubTab as any) === 'history') && (
-              <>
+            {(
+              <div className="relative shrink-0" ref={viewSettingsRef}>
                 <button
-                  onClick={() => setDungeonSubTab(dungeonSubTab === ('history' as any) ? 'quests' : 'history' as any)}
+                  onClick={() => setIsViewSettingsOpen(v => !v)}
                   className={cn(
-                    "flex items-center justify-center w-8 h-8 sm:w-10 sm:h-10 rounded-xl transition-all shadow-lg shrink-0",
-                    dungeonSubTab === ('history' as any) 
-                      ? "bg-indigo-600 text-white shadow-indigo-500/20" 
-                      : "bg-slate-800 text-slate-400 hover:text-white"
+                    "flex items-center justify-center w-8 h-8 sm:w-10 sm:h-10 rounded-xl transition-all shadow-lg border shrink-0",
+                    isViewSettingsOpen
+                      ? "bg-indigo-600 border-indigo-500 text-white"
+                      : "bg-slate-800 border-slate-700 text-slate-400 hover:text-white"
                   )}
-                  title="Toggle Quest History"
+                  title="Expedition View Settings"
                 >
-                  <Archive size={18} />
+                  <SlidersHorizontal size={18} />
                 </button>
 
-                {(unclaimedQuestsCount > 0 || unclaimedAchievementsCount > 0) && (
-                  <button
-                    onClick={claimAllQuestRewards}
-                    className="flex items-center justify-center w-8 h-8 sm:w-10 sm:h-10 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl transition-all shadow-lg shadow-indigo-500/20 shrink-0"
-                    title="Claim All Rewards"
-                  >
-                    <CheckCheck size={20} />
-                  </button>
+                {isViewSettingsOpen && (
+                  <div className="absolute right-0 top-full mt-2 z-50 w-[248px] max-w-[calc(100vw-24px)] rounded-2xl border border-slate-700/80 bg-slate-900 p-1.5 shadow-2xl animate-popover-enter">
+                    <p className="px-2.5 pt-1 pb-1.5 text-[10px] font-black uppercase tracking-widest text-slate-500">
+                      View
+                    </p>
+                    {([
+                      {
+                        key: 'hideTags' as const,
+                        label: 'Hide tags',
+                        hint: 'Also hidden in the Agenda',
+                      },
+                      {
+                        key: 'hideCompleted' as const,
+                        label: 'Hide completed tasks',
+                        hint: 'Finished tasks leave the list',
+                      },
+                    ]).map((row) => {
+                      const on = viewPrefs[row.key];
+                      return (
+                        <button
+                          key={row.key}
+                          type="button"
+                          role="switch"
+                          aria-checked={on}
+                          onClick={() => setExpeditionViewPrefs({ [row.key]: !on })}
+                          className="w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-xl text-left transition-colors hover:bg-slate-800/60"
+                        >
+                          <span className="min-w-0">
+                            <span className="block text-xs font-bold text-slate-200">{row.label}</span>
+                            <span className="block text-[10px] font-medium text-slate-500 leading-tight">
+                              {row.hint}
+                            </span>
+                          </span>
+                          <span
+                            className={cn(
+                              'relative w-8 h-[18px] rounded-full transition-colors shrink-0',
+                              on ? 'bg-indigo-500' : 'bg-slate-700'
+                            )}
+                          >
+                            <span
+                              className={cn(
+                                'absolute top-[2px] left-[2px] w-3.5 h-3.5 rounded-full bg-white shadow transition-transform',
+                                on ? 'translate-x-[14px]' : 'translate-x-0'
+                              )}
+                            />
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
-              </>
+              </div>
             )}
+
           </div>
         </div>
       </PageHeader>
 
-      {dungeonSubTab === 'list' ? (
-        <DungeonManager 
+      <DungeonManager 
           dungeons={dungeons}
           majorDungeons={majorDungeons}
           tags={state.tags || []}
           onUpdateTags={handleUpdateTags}
           onOpenTagManager={() => setIsTagManagerOpen(true)}
           currentDungeonId={state.currentDungeonId}
-          standardSessionMinutes={state.standardSessionMinutes}
-          standardRestMinutes={state.standardRestMinutes}
-          includeRestTimeInTasks={state.includeRestTimeInTasks}
           defaultOpenEndedDungeon={state.defaultOpenEndedDungeon}
           isAddingMajor={isAddingMajor}
           setIsAddingMajor={setIsAddingMajor}
@@ -353,47 +330,9 @@ export const DungeonsView: React.FC<DungeonsViewProps> = ({
           onArchiveMajor={archiveMajorDungeon}
           onForceCompleteSub={forceCompleteSubDungeon}
           timeSettings={state.timeSettings}
-        />
-      ) : dungeonSubTab === 'quests' ? (
-        <QuestManager 
-          key="quests-tab"
-          quests={state.quests}
-          questHistory={questHistory}
-          activeTalents={state.activeTalents}
-          isAdding={isAddingQuest}
-          setIsAdding={setIsAddingQuest}
-          isEditMode={isDungeonEditMode}
-          onUpdateQuests={(quests) => setState(prev => ({ ...prev, quests }))}
-          onClaimReward={claimQuestReward}
-          forceTab="quests"
-        />
-      ) : dungeonSubTab === 'achievements' ? (
-        <QuestManager 
-          key="achievements-tab"
-          quests={state.quests}
-          questHistory={questHistory}
-          activeTalents={state.activeTalents}
-          isAdding={isAddingQuest}
-          setIsAdding={setIsAddingQuest}
-          isEditMode={isDungeonEditMode}
-          onUpdateQuests={(quests) => setState(prev => ({ ...prev, quests }))}
-          onClaimReward={claimQuestReward}
-          forceTab="achievements"
-        />
-      ) : (
-        <QuestManager 
-          key="history-tab"
-          quests={state.quests}
-          questHistory={questHistory}
-          activeTalents={state.activeTalents}
-          isAdding={isAddingQuest}
-          setIsAdding={setIsAddingQuest}
-          isEditMode={isDungeonEditMode}
-          onUpdateQuests={(quests) => setState(prev => ({ ...prev, quests }))}
-          onClaimReward={claimQuestReward}
-          forceTab="history"
-        />
-      )}
+          locations={getWorkstationLocations(state)}
+          locationIcons={state.workstationLocationIcons}
+      />
 
       <ImportExportModal 
         isOpen={isImportExportOpen}

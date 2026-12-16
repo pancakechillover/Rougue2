@@ -115,7 +115,7 @@ export const RealtimeProbabilityModal = ({ pool, appState, onClose }: { pool: Re
                          {!card.available ? (
                            card.refreshTime ? (
                              <div className="flex items-center gap-1 text-amber-500 font-mono text-[10px]">
-                               <Clock size={12} /> {card.refreshTime.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                               <Clock size={12} /> {card.refreshTime.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}
                              </div>
                            ) : (
                              <div className="flex items-center gap-1 text-amber-500 font-mono text-[10px]">

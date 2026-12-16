@@ -1,23 +1,38 @@
-import React, { useState } from 'react';
-import { AppState } from '../../types';
-import { Wrench, Package, Coins, Zap, Trophy, Flame, Sparkles, Bell, RefreshCw, Trash2, Key, Eye, Palette, Clock } from 'lucide-react';
+import React, { useCallback, useState } from 'react';
+import { AppState, Dungeon, MajorDungeon } from '../../types';
+import { Wrench, Package, Coins, Zap, Trophy, Flame, Bell, RefreshCw, Trash2, Key, Eye, Clock, CopyX } from 'lucide-react';
 import { DevResourceControl } from './DevResourceControl';
-import { cn } from '../../lib/utils';
+import { cn, formatDateTime24 } from '../../lib/utils';
 import { ConfirmModal } from '../modals/ConfirmModal';
-import { QuestBoardCssDebugger } from './QuestBoardCssDebugger';
+import { DateTime24Picker } from '../common/DateTime24Picker';
+import { DuplicateSessionAudit } from './DuplicateSessionAudit';
+import { resolveDungeonName } from '../../lib/sessionJournalSync';
 
 interface DeveloperSettingsProps {
   state: AppState;
   setState: React.Dispatch<React.SetStateAction<AppState>>;
   addXP: (amount: number) => void;
   getNow: () => Date;
+  dungeons?: Dungeon[];
+  majorDungeons?: MajorDungeon[];
+  /** Removes sessions together, so counters are reversed once, not per record. */
+  onDeleteSessions?: (sessionIds: string[]) => void;
+  /** Rewrites only timestamps; used by the audit's "adjust times" option. */
+  onAdjustSessions?: (updates: { sessionId: string; timestamp: string; startTime?: string; endTime?: string }[]) => void;
+  /** Drops every coin reward attached to an expedition, in one pass. */
+  onClearExpeditionCoinRewards?: () => void;
 }
 
 export const DeveloperSettings: React.FC<DeveloperSettingsProps> = ({
   state,
   setState,
   addXP,
-  getNow
+  getNow,
+  dungeons = [],
+  majorDungeons = [],
+  onDeleteSessions,
+  onAdjustSessions,
+  onClearExpeditionCoinRewards
 }) => {
   const [isDevUnlocked, setIsDevUnlocked] = useState(state.devModeEnabled || false);
   const [unlockPassword, setUnlockPassword] = useState('');
@@ -26,7 +41,6 @@ export const DeveloperSettings: React.FC<DeveloperSettingsProps> = ({
   const [testNotificationTitle, setTestNotificationTitle] = useState('Dungeon Alert!');
   const [testNotificationBody, setTestNotificationBody] = useState('Your focus session has ended.');
   const [isTestingNotification, setIsTestingNotification] = useState(false);
-  const [showCssDebugger, setShowCssDebugger] = useState(false);
   const [modalConfig, setModalConfig] = useState<{ 
 
     isOpen: boolean; 
@@ -37,6 +51,37 @@ export const DeveloperSettings: React.FC<DeveloperSettingsProps> = ({
     type?: 'danger' | 'warning' | 'info';
     isAlert?: boolean;
   }>({ isOpen: false, title: '', message: '' });
+
+  /**
+   * How many coin payouts are still attached to expeditions. Counts both the
+   * structured `rewards` entries and the legacy `rewardCoins` number so the
+   * button can tell the truth about what it is about to delete.
+   */
+  const coinRewardCount = React.useMemo(() => {
+    const countIn = (rewards?: { type: string }[]) =>
+      (rewards || []).filter((r) => r && r.type === 'coins').length;
+    const inDungeons = dungeons.reduce((n, d) => n + countIn(d.rewards) + ((d.rewardCoins || 0) > 0 ? 1 : 0), 0);
+    const inMajors = majorDungeons.reduce((n, m) => n + countIn(m.rewards), 0);
+    return inDungeons + inMajors;
+  }, [dungeons, majorDungeons]);
+
+  const dungeonNameOf = useCallback(
+    (dungeonId: string) => resolveDungeonName(dungeonId, dungeons, majorDungeons),
+    [dungeons, majorDungeons]
+  );
+
+  /**
+   * Duplicates are removed in one call even when there is only one of them: the
+   * bulk path reverses dungeon progress and completion rewards in a single pass,
+   * while deleting one at a time recomputes the same dungeon from a stale copy.
+   */
+  const handleDeleteDuplicateSessions = useCallback(
+    (sessionIds: string[]) => {
+      if (!onDeleteSessions || sessionIds.length === 0) return;
+      onDeleteSessions(sessionIds);
+    },
+    [onDeleteSessions]
+  );
 
   const handleTestNotification = async () => {
     // Reminders are keyed by the signed-in account, so the dev unlock alone is
@@ -264,35 +309,48 @@ export const DeveloperSettings: React.FC<DeveloperSettingsProps> = ({
                 onSub={(amount) => setState(prev => ({ ...prev, talentPoints: Math.max(0, prev.talentPoints - amount) }))}
                 icon={<Zap size={24} className="text-indigo-400" />}
               />
-              <DevResourceControl 
-                label="Shards" 
-                value={state.talentShards} 
-                onAdd={(amount) => setState(prev => ({ ...prev, talentShards: prev.talentShards + amount }))}
-                onSub={(amount) => setState(prev => ({ ...prev, talentShards: Math.max(0, prev.talentShards - amount) }))}
-                icon={<Sparkles size={24} className="text-indigo-300" />}
-              />
             </div>
-            
+
             <div className="mt-6 pt-6 border-t border-slate-800">
-              <h4 className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-3">Talent Management</h4>
+              <h4 className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-3">Expedition Payouts</h4>
               <button
                 onClick={() => {
+                  if (!onClearExpeditionCoinRewards) return;
+                  if (coinRewardCount === 0) {
+                    setModalConfig({
+                      isOpen: true,
+                      title: "Nothing to Clear",
+                      message: "No expedition carries a coin reward right now. New expeditions start with an empty reward list.",
+                      confirmText: "OK",
+                      type: "info",
+                      isAlert: true
+                    });
+                    return;
+                  }
                   setModalConfig({
                     isOpen: true,
-                    title: "Reset Talent Tree?",
-                    message: "This will lock all talents and clear your active build. Your spent Talent Scrolls will NOT be refunded automatically. Continue?",
-                    confirmText: "Reset Talents",
+                    title: "Clear Expedition Coin Rewards?",
+                    message: `This removes ${coinRewardCount} coin reward${coinRewardCount === 1 ? '' : 's'} from every expedition, including the legacy 100-coin default. XP rewards, text rewards and item rewards are left untouched. This cannot be undone.`,
+                    confirmText: "Clear Coin Rewards",
                     type: "danger",
-                    onConfirm: () => {
-                      setState(prev => ({ ...prev, unlockedTalents: [], activeTalents: [] }));
-                    }
+                    onConfirm: () => onClearExpeditionCoinRewards()
                   });
                 }}
-                className="w-full flex items-center justify-center gap-2 bg-orange-500/10 hover:bg-orange-500/20 text-orange-400 border border-orange-500/30 font-bold py-3 rounded-xl text-sm transition-all"
+                disabled={!onClearExpeditionCoinRewards}
+                className="w-full flex items-center justify-between gap-3 bg-orange-500/10 hover:bg-orange-500/20 text-orange-400 border border-orange-500/30 font-bold py-3 px-4 rounded-xl text-sm transition-all disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                <RefreshCw size={16} />
-                Reset Talent Tree
+                <span className="flex items-center gap-2">
+                  <Coins size={16} />
+                  Clear Expedition Coin Rewards
+                </span>
+                <span className="font-mono text-xs text-orange-300/70">
+                  {coinRewardCount} found
+                </span>
               </button>
+              <p className="mt-2 text-[11px] text-slate-500 leading-relaxed">
+                Gold is now one coin per focused minute, so a payout attached to an expedition only duplicates the reward.
+                This sweeps every expedition and major dungeon in one pass.
+              </p>
             </div>
           </div>
 
@@ -702,22 +760,21 @@ export const DeveloperSettings: React.FC<DeveloperSettingsProps> = ({
               <div className="space-y-4 p-4 bg-slate-800/50 border border-slate-700 rounded-2xl">
                  <div className="space-y-2">
                   <label className="text-xs font-bold text-slate-500 uppercase">Set Simulated Time</label>
-                  <input 
-                    type="datetime-local" 
+                  <DateTime24Picker
                     value={(() => {
                       const now = getNow();
                       const offset = now.getTimezoneOffset();
                       const localNow = new Date(now.getTime() - offset * 60 * 1000);
                       return localNow.toISOString().slice(0, 16);
                     })()}
-                    onChange={e => {
-                      if (!e.target.value) return;
-                      const selected = new Date(e.target.value);
+                    onChange={(val) => {
+                      if (!val) return;
+                      const selected = new Date(val);
+                      if (Number.isNaN(selected.getTime())) return;
                       const realNow = new Date();
                       const newOffset = selected.getTime() - realNow.getTime();
-                      setState(prev => ({ ...prev, customTimeOffset: newOffset }));
+                      setState((prev) => ({ ...prev, customTimeOffset: newOffset }));
                     }}
-                    className="w-full bg-slate-900 border border-slate-800 rounded-xl px-4 py-2 text-white text-sm"
                   />
                 </div>
                 <div className="grid grid-cols-2 gap-2">
@@ -740,28 +797,29 @@ export const DeveloperSettings: React.FC<DeveloperSettingsProps> = ({
                     -1 Day
                   </button>
                 </div>
-                <p className="text-[10px] text-amber-500/80 italic text-center">
-                  Current simulated time: {getNow().toLocaleString()}
+                <p className="text-[10px] text-amber-500/80 italic text-center font-mono">
+                  Current simulated time: {formatDateTime24(getNow(), true)}
                 </p>
               </div>
             )}
           </div>
 
-          {/* Section 4: UI Debugging */}
-          <div className="space-y-6 pt-6 border-t border-slate-800">
-            <div className="flex items-center gap-2.5 text-pink-400 mb-6 pb-2 border-b border-slate-800/50">
-              <Palette size={20} />
-              <h4 className="text-lg font-bold uppercase tracking-widest pr-1">UI Debugging</h4>
+          {/* Section 5: Session Audit */}
+          {onDeleteSessions && (
+            <div id="setting-dev-session-audit" className="space-y-6 pt-6 border-t border-slate-800">
+              <div className="flex items-center gap-2.5 text-cyan-400 mb-6 pb-2 border-b border-slate-800/50">
+                <CopyX size={20} />
+                <h4 className="text-lg font-bold uppercase tracking-widest pr-1">Session Audit</h4>
+              </div>
+
+              <DuplicateSessionAudit
+                history={state.history}
+                dungeonNameOf={dungeonNameOf}
+                onDeleteSessions={handleDeleteDuplicateSessions}
+                onAdjustSessions={onAdjustSessions}
+              />
             </div>
-            
-            <button
-              onClick={() => setShowCssDebugger(true)}
-              className="w-full flex items-center justify-center gap-2 bg-pink-500/10 hover:bg-pink-500/20 text-pink-400 border border-pink-500/30 font-bold py-3 rounded-xl transition-all"
-            >
-              <Palette className="w-5 h-5" />
-              Open Quest Board CSS Debugger
-            </button>
-          </div>
+          )}
 
           {/* Bottom Lock Button */}
           <div className="pt-10 flex justify-center">
@@ -793,10 +851,6 @@ export const DeveloperSettings: React.FC<DeveloperSettingsProps> = ({
         type={modalConfig.type}
         isAlert={modalConfig.isAlert}
       />
-
-      {showCssDebugger && (
-        <QuestBoardCssDebugger onClose={() => setShowCssDebugger(false)} />
-      )}
     </div>
   );
 };

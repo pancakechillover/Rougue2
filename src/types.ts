@@ -7,7 +7,7 @@ export interface RewardCard {
   rarity: Rarity;
   type: 'coins' | 'xp' | 'item' | 'text';
   amount?: number;
-  itemType?: 'double_xp' | 'double_coin' | 'talent_shard' | 'death_defying_medal' | 'xp_bonus_percent' | 'coin_bonus_percent';
+  itemType?: 'double_xp' | 'death_defying_medal' | 'xp_bonus_percent';
   icon?: string;
   weight: number;
   limitCount?: number; // Max occurrences in the period
@@ -15,26 +15,12 @@ export interface RewardCard {
   claimHistory?: string[]; // Timestamps of claims
 }
 
-export interface Talent {
-  id: string;
-  name: string;
-  description: string;
-  branch: 'A' | 'B' | 'C';
-  tier: 1 | 2 | 3;
-  cost: number;
-  effect: string;
-  icon: string;
-  unlocked: boolean;
-  active: boolean;
-  conflictsWith?: string[];
-}
-
 export interface DungeonReward {
   type: 'talentPoint' | 'coins' | 'item' | 'text' | 'xp';
   amount: number;
   itemName?: string;
   rewardText?: string;
-  itemType?: 'double_xp' | 'double_coin' | 'talent_shard' | 'death_defying_medal' | 'xp_bonus_percent' | 'coin_bonus_percent';
+  itemType?: 'double_xp' | 'death_defying_medal' | 'xp_bonus_percent';
 }
 
 export type TagColor = 'indigo' | 'sky' | 'amber' | 'rose' | 'violet' | 'cyan' | 'teal' | 'fuchsia';
@@ -44,16 +30,88 @@ export interface Tag {
   name: string;
   color: TagColor;
   archived?: boolean;
+  /** Optional parent LedgerCategory ID for two-way Category <-> Tag linkage. */
+  categoryId?: string;
+  /** Optional keywords for shorthand paste & Excel import auto-tagging. */
+  keywords?: string[];
+}
+
+export interface LedgerCategory {
+  id: string;
+  name: string;
+  color: TagColor;
+  /** When true, excluded from the Awake Time denominator (e.g. Sleep). */
+  isSleep?: boolean;
+  /** When true, counted in productive share KPIs (e.g. Work, Study). */
+  countsAsProductive?: boolean;
+  order: number;
+  archived?: boolean;
+}
+
+export type LedgerEntrySource =
+  | 'stopwatch'
+  | 'countdown'
+  | 'point'
+  | 'paste'
+  | 'excel_import'
+  | 'legacy_session'
+  | 'pause';
+
+export interface LedgerEntry {
+  id: string;
+  /** Settlement date YYYY-MM-DD. */
+  settlementDate: string;
+  /** Exact ISO 8601 start timestamp (the time point recorded). */
+  startedAt: string;
+  /** Auto-closed by the next time point or timer stop; undefined when actively running. */
+  endedAt?: string;
+  /** Short activity label. */
+  event: string;
+  /** Linked LedgerCategory ID; null allowed during fast logging and filled at End of the Day. */
+  categoryId: string | null;
+  /** Optional single primary Tag ID (two-way linked with categoryId). */
+  tagId?: string;
+  /** Optional Expedition (Dungeon) ID — coins only accrue when an Expedition focus is active. */
+  dungeonId?: string;
+  /** Tangible deliverable / output. */
+  output?: string;
+  /** Personal thoughts / context. */
+  note?: string;
+  /** Optional workstation location. */
+  location?: string;
+  /** True when split from a mixed interval. */
+  estimated?: boolean;
+  /** True when auto-recorded from a timer pause interruption (>= 1 min). */
+  isPause?: boolean;
+  source?: LedgerEntrySource;
+  linkedSessionId?: string;
+}
+
+export interface LedgerFavorite {
+  id: string;
+  event: string;
+  categoryId: string | null;
+  tagId?: string;
+  dungeonId?: string;
 }
 
 export interface Dungeon {
   id: string;
   name: string;
   description?: string;
-  totalSessions: number;
-  completedSessions: number;
-  isOpenEnded?: boolean;
+  /**
+   * Target length in minutes. Open-ended tasks have none. This replaces the old
+   * session-count target (`totalSessions`); minutes are the single unit of both
+   * target and progress now.
+   */
+  targetMinutes?: number;
+  /**
+   * Progress in minutes. Replaces `completedSessions` (a session count). One
+   * session's worth of minutes is still added here unconditionally on every
+   * completion, so this stays the reliable cumulative figure.
+   */
   totalFocusTime?: number;
+  isOpenEnded?: boolean;
   rewardCoins: number;
   rewardXP: number;
   rewardText: string;
@@ -64,9 +122,19 @@ export interface Dungeon {
   completedAt?: string;
   isRoutine?: boolean;
   routineType?: 'daily' | 'weekly' | 'monthly';
+  isRoutinePaused?: boolean;
   lastRoutineReset?: string;
   deadline?: string; // YYYY-MM-DD
   tags?: string[];
+  /** Optional default workstation location bound to this task (auto-starts check-in on timer start). */
+  defaultLocation?: string;
+
+  // ---- Legacy fields, read-only for backward compatibility ----
+  // These used to drive target/progress as session counts. They are no longer
+  // written, but old saves still carry them; the conversion helpers in
+  // src/lib/utils.ts turn them into minutes on read. Do not write these.
+  totalSessions?: number;
+  completedSessions?: number;
 }
 
 export interface MajorDungeon {
@@ -79,9 +147,12 @@ export interface MajorDungeon {
   completedAt?: string;
   isRoutine?: boolean;
   routineType?: 'daily' | 'weekly' | 'monthly';
+  isRoutinePaused?: boolean;
   lastRoutineReset?: string;
   deadline?: string;
   tags?: string[];
+  /** Optional default workstation location bound to this major dungeon (inherited by sub-tasks). */
+  defaultLocation?: string;
 }
 
 export interface RewardHistoryItem {
@@ -93,7 +164,7 @@ export interface RewardHistoryItem {
   timestamp: string;
   type: 'coins' | 'xp' | 'item' | 'text';
   amount?: number;
-  itemType?: 'double_xp' | 'double_coin' | 'talent_shard' | 'death_defying_medal' | 'xp_bonus_percent' | 'coin_bonus_percent' | 'talentPoint';
+  itemType?: 'double_xp' | 'death_defying_medal' | 'xp_bonus_percent' | 'talentPoint';
   redeemed: boolean;
   rewardText?: string;
   note?: string;
@@ -114,49 +185,10 @@ export interface LevelReward {
   }[];
 }
 
-export type QuestType = 'daily_sessions' | 'weekly_sessions' | 'monthly_sessions' | 'consecutive_days' | 'total_sessions';
-
-export interface QuestReward {
-  type: 'coins' | 'xp' | 'talentPoint' | 'item' | 'text';
-  amount: number;
-  itemType?: 'talent_shard' | 'death_defying_medal' | 'double_xp' | 'double_coin';
-  itemName?: string;
-  rewardText?: string;
-}
-
-export interface Quest {
-  id: string;
-  title: string;
-  description: string;
-  type: QuestType;
-  target: number;
-  progress: number;
-  reward: QuestReward;
-  rewards?: QuestReward[];
-  completed: boolean;
-  claimed?: boolean;
-  lastReset?: string;
-  order: number;
-  isAchievement: boolean;
-  isSpecial?: boolean;
-  talentRequired?: string;
-}
-
 export interface TimeSettings {
   morning: { start: number; end: number };
   afternoon: { start: number; end: number };
   night: { start: number; end: number };
-}
-
-export interface QuestHistoryItem {
-  id: string;
-  questId: string;
-  title: string;
-  type: QuestType;
-  timestamp: string;
-  rewards: QuestReward[];
-  isAchievement: boolean;
-  talentRequired?: string;
 }
 
 export interface ReflectionTemplate {
@@ -214,6 +246,14 @@ export interface ActiveWorkstationSession {
   note?: string;
 }
 
+export interface TimeBreakdownIntervalEdit {
+  startMin?: number;
+  endMin?: number;
+  location?: string;
+  /** Removes an auto-inferred interval from the Time Breakdown without deleting sessions. */
+  hidden?: boolean;
+}
+
 export interface EfficiencyRatingConfig {
   autoCalculateOnOpen?: boolean;
   maxDistractionsPerHour?: number; // b, default 10
@@ -235,6 +275,8 @@ export interface TodayTodo {
   tags?: string[];
 }
 
+export type SleepStatus = 'slept' | 'allnighter' | 'insomnia';
+
 export interface DailyLog {
   title?: string;
   rating: number;
@@ -244,6 +286,7 @@ export interface DailyLog {
   sleepTime?: string;
   wakeTime?: string;
   sleepDurationMin?: number;
+  sleepStatus?: SleepStatus;
 }
 
 export interface AppState {
@@ -251,22 +294,23 @@ export interface AppState {
   xp: number;
   coins: number;
   talentPoints: number;
-  talentShards: number;
   deathDefyingMedals: number;
   doubleXpCards?: number; // Added
-  doubleGoldCards?: number; // Added
   doubleXpActive?: boolean; // Added
-  doubleGoldActive?: boolean; // Added
-  unlockedTalents: string[];
-  activeTalents: string[];
   currentDungeonId: string | null;
   history: StudySession[];
   rewardHistory: RewardHistoryItem[];
   transactionHistory?: Transaction[];
-  questHistory: QuestHistoryItem[];
   lastStudyDate: string | null;
   streak: number;
-  dailySessions: number;
+  /**
+   * Focused minutes logged today, against `dailyProgressGoal`.
+   *
+   * Called `dailySessions` until v1.0.0, when it had long since started holding
+   * minutes instead of a session count. Renamed rather than relabelled so no
+   * reader has to remember which unit the name is lying about.
+   */
+  dailyFocusMinutes: number;
   lastDailyReset: string | null;
   lastStartOfDayPrompt?: string | null;
   enableStartOfDayPrompt?: boolean;
@@ -274,7 +318,6 @@ export interface AppState {
   lastMonthlyReset?: string | null;
   patchedDays?: string[];
   dailyRerollUsed: boolean; // Track if Shuffler reroll was used today
-  claimedDailyTalents?: string[]; // Track which daily talents have been claimed today
   inventory: string[]; // IDs of functional cards active for next session
   userName?: string;
   userUniqueId?: string; // Random short permanent user identifier
@@ -284,22 +327,21 @@ export interface AppState {
   userAvatar?: string;
   userTitle?: string;
   todayTodos?: TodayTodo[];
-  // Quests & Achievements
-  quests: Quest[];
-  questNotificationStyle: 'red_dot' | 'popup';
-  unclaimedQuests: number;
   // Developer Mode Settings
   devModeEnabled?: boolean;
-  devBaseXP?: number;
-  devMinXP?: number;
-  devMaxXP?: number;
-  devXpMode?: 'fixed' | 'random';
-  devBaseCoins?: number;
-  devMinCoins?: number;
-  devMaxCoins?: number;
-  devCoinMode?: 'fixed' | 'random';
-  devCritChance?: number;
-  devCritMultiplier?: number;
+  /**
+   * Per-focused-minute economy. These used to be "per session" drops gated
+   * behind developer mode; the engine now scales everything by minutes, so the
+   * rate itself is the setting and it always applies.
+   */
+  xpPerMinuteMode?: 'fixed' | 'random';
+  /** XP for one focused minute in fixed mode. */
+  xpPerMinute?: number;
+  xpPerMinuteMin?: number;
+  xpPerMinuteMax?: number;
+  coinPerMinuteMode?: 'fixed' | 'random';
+  coinPerMinuteMin?: number;
+  coinPerMinuteMax?: number;
   theme?: string;
   autoTheme?: boolean;
   dayTheme?: string;
@@ -322,9 +364,17 @@ export interface AppState {
   timerBannerShortcuts?: string[];
   requireFocusConfirmation?: boolean;
   defaultOpenEndedDungeon?: boolean;
-  standardSessionMinutes?: number;
-  standardRestMinutes?: number;
-  includeRestTimeInTasks?: boolean;
+  /**
+   * Gold per focused minute. Whole numbers only; rest minutes never earn gold.
+   * Kept separate from the random-range fields so the fixed mode stays exact.
+   */
+  coinsPerFocusMinute?: number;
+  /**
+   * Focused minutes per reward chest. A pace setting, not a payout rate — gold
+   * and XP are linear in minutes either way. Absent means 25, the historic
+   * rhythm where one 25-minute block opened one chest.
+   */
+  rewardChestIntervalMinutes?: number;
   pendingRewardChest?: { session: StudySession; choices: RewardCard[]; }[];
   // Editable Pools
   rewardPoolMode?: 'fixed' | 'free'; // Added
@@ -337,12 +387,8 @@ export interface AppState {
   levelRewards?: LevelReward[];
   lastCompletionRewards?: {
     dungeonName: string;
-    type: 'dungeon' | 'quest' | 'achievement';
+    type: 'dungeon';
     rewards: DungeonReward[];
-  } | null;
-  bulkClaimResult?: {
-    items: { title: string; rewards: QuestReward[]; isAchievement: boolean }[];
-    timestamp: string;
   } | null;
   dailyLogs?: Record<string, DailyLog>;
   reflectionTemplates?: ReflectionTemplate[];
@@ -388,8 +434,10 @@ export interface AppState {
   pushSubscription?: any;
   timeSettings?: TimeSettings;
   showOtherInActivityLog?: boolean;
+  /** Per-weekday goal, in focused minutes. */
   dailyProgressGoalConfig?: Record<number, number>;
   useSameDailyProgressGoalEveryDay?: boolean;
+  /** Daily goal in focused minutes. Was a session count before v1.0.0. */
   dailyProgressGoal?: number;
   efficiencyRatingConfig?: EfficiencyRatingConfig;
   workstationLogs?: Record<string, WorkstationInterval[]>;
@@ -397,6 +445,14 @@ export interface AppState {
   workstationLocations?: string[];
   workstationLocationIcons?: Record<string, string>;
   workstationMaxSessionMinutes?: number;
+  /** Last location explicitly chosen on the Timer pill or workstation check-in. */
+  lastSessionLocation?: string;
+  /** ISO timestamp when `lastSessionLocation` was last set (used to expire across settlement days). */
+  lastSessionLocationAt?: string;
+  /** Threshold (minutes) for auto-merging adjacent same-location focus sessions into an On-Desk interval. */
+  timeBreakdownMergeGapMins?: 15 | 30 | 45 | 60;
+  /** User edits to auto-inferred On-Desk intervals, keyed by settlement dateStr -> blockId. */
+  timeBreakdownIntervalEdits?: Record<string, Record<string, TimeBreakdownIntervalEdit>>;
   limitedMentalEffort?: boolean;
   // Custom Time Mocking
   customTimeEnabled?: boolean;
@@ -421,19 +477,22 @@ export interface AppState {
   // Task Tags Registry
   tags?: Tag[];
 
+  // Lyubishev Time Ledger (3.0)
+  ledgerCategories?: LedgerCategory[];
+  ledgerEntries?: LedgerEntry[];
+  ledgerFavorites?: LedgerFavorite[];
+  ledgerDefaultsSeeded?: boolean;
+
   // Record View Options
   statsViewOpts?: {
     showDailyBar?: boolean;
-    showDailyDonut?: boolean;
     showWeeklyBar?: boolean;
-    showWeeklyDonut?: boolean;
     showRoutineTracker?: boolean;
+    showTimeBreakdown?: boolean;
     showWorkstationTracker?: boolean;
     showSleepTracker?: boolean;
     showTagTracker?: boolean;
     showHeatmap?: boolean;
-    dailyDonutMode?: '24h' | 'compact' | 'tags';
-    weeklyDonutMode?: 'time_of_day' | 'day_of_week' | 'tags';
     hiddenRoutines?: string[];
     averageCalculationBase?: 'active_days' | 'total_days';
     yAxisMaxMode?: 'dynamic' | 'fixed';
@@ -469,20 +528,26 @@ export interface StudySession {
   focusDuration?: number; // focus minutes
   restDuration?: number;
   distractions?: { internal: number; external: number; unavoidable: number };
-  timestamp: string;
+  /** ISO — when the focus run actually started (survives pause/resume). */
+  startTime?: string;
+  /** ISO — when the run finished (including rest when enabled). */
+  endTime?: string;
+  /**
+   * Legacy field (previously held the end time). Kept optional for backward
+   * compatibility with pre-v3 saves; all readers go through
+   * `getSessionStartTime` / `getSessionEndTime` in src/lib/utils.ts.
+   */
+  timestamp?: string;
   coinsEarned: number;
   xpEarned: number;
   rewardName?: string;
   rewardIcon?: string;
   note?: string;
-  isCrit?: boolean;
   period?: string;
   assignedDateStr?: string;
   tags?: string[];
-  triggeredTalents?: {
-    flowExperience?: { xp: number; coins: number };
-    perfectTheory?: { xp: number; coins: number };
-  };
+  /** Desk / study location where this session took place (e.g. "Home", "Lab", "Library"). */
+  location?: string;
 }
 
 export interface TeamMember {

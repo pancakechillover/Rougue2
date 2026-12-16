@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, ChevronLeft, ChevronRight, Compass, Network, LayoutDashboard, Sword, Timer as TimerIcon, ShoppingBag, Package, BarChart3, Sparkles, Shield, Rocket, Briefcase, Coins, Puzzle, Scroll } from 'lucide-react';
+import { X, ChevronLeft, ChevronRight, Compass, Network, LayoutDashboard, Sword, Timer as TimerIcon, ShoppingBag, Package, BarChart3, Sparkles, Shield, Rocket, Briefcase, Coins, Scroll } from 'lucide-react';
 import { HandCoins, HandTarget } from '../icons/HandDrawnIcons';
 import { createPortal } from 'react-dom';
 import { playSound } from '../../lib/sound';
@@ -12,7 +12,7 @@ interface GuideBookModalProps {
   soundEnabled?: boolean;
   soundVolume?: number;
   navigateToSettings: (section: 'general' | 'timer' | 'level' | 'merchant' | 'calculator' | 'sage' | 'cloud' | 'dev' | 'about', settingId?: string) => void;
-  onTabChange: (tab: 'dashboard' | 'dungeons' | 'explore' | 'talents' | 'shop' | 'vault' | 'stats' | 'settings', subTab?: string) => void;
+  onTabChange: (tab: 'dashboard' | 'dungeons' | 'explore' | 'shop' | 'vault' | 'stats' | 'settings', subTab?: string) => void;
 }
 
 export const GuideBookModal: React.FC<GuideBookModalProps> = ({ 
@@ -161,8 +161,8 @@ export const GuideBookModal: React.FC<GuideBookModalProps> = ({
           <button onClick={() => goToChapter(5)} className="flex items-center gap-2 sm:gap-4 group w-full p-2 hover:bg-[var(--gb-toc-btn-hover)] rounded-xl transition-colors border border-transparent hover:border-[var(--gb-border)]">
             <div className="p-2 bg-[var(--gb-talent-bg)] rounded-lg text-[var(--gb-talent-color)] group-hover:scale-110 transition-transform shadow-sm"><Network className="w-6 h-6" /></div>
             <div className="flex-1 text-left">
-              <span className="block font-bold text-[var(--gb-title)] text-xl font-serif">Talent System</span>
-              <span className="block text-sm text-[var(--gb-body)] font-sans">Unlocking Potential</span>
+              <span className="block font-bold text-[var(--gb-title)] text-xl font-serif">Talent Scrolls</span>
+              <span className="block text-sm text-[var(--gb-body)] font-sans">Banked For Later</span>
             </div>
             <span className="text-[var(--gb-label)] text-sm sm:text-base font-serif italic">Pg 13</span>
           </button>
@@ -296,14 +296,14 @@ export const GuideBookModal: React.FC<GuideBookModalProps> = ({
             <span className="text-[var(--gb-label)] font-bold mt-0.5 sm:mt-1">-</span>
             <div>
               <strong className="text-amber-700 font-serif text-base sm:text-lg flex items-center gap-2 transition-colors duration-300"><Coins size={16} /> Gold Coins</strong>
-              <p className="mt-1 leading-relaxed text-[var(--gb-body)] transition-colors duration-300">The primary currency. Earned through sessions, <button onClick={() => { onClose(); onTabChange('dungeons'); }} className="font-bold underline text-amber-700 decoration-amber-700/30 hover:text-amber-800 transition-colors">Dungeons</button>, and <button onClick={() => { onClose(); onTabChange('dungeons', 'quests'); }} className="font-bold underline text-amber-700 decoration-amber-700/30 hover:text-amber-800 transition-colors">Quests</button>. Used in the <button onClick={() => { onClose(); onTabChange('shop'); }} className="font-bold underline text-amber-700 decoration-amber-700/30 hover:text-amber-800 transition-colors">Merchant Outpost</button> for items and Gacha.</p>
+              <p className="mt-1 leading-relaxed text-[var(--gb-body)] transition-colors duration-300">The primary currency. Earned through focused sessions: one coin per focused minute. Used in the <button onClick={() => { onClose(); onTabChange('shop'); }} className="font-bold underline text-amber-700 decoration-amber-700/30 hover:text-amber-800 transition-colors">Merchant Outpost</button> for items and Gacha.</p>
             </div>
           </div>
           <div className="flex gap-2 items-start">
             <span className="text-[var(--gb-label)] font-bold mt-0.5 sm:mt-1">-</span>
             <div>
               <strong className="text-[var(--gb-xp-color)] font-serif text-base sm:text-lg flex items-center gap-2 transition-colors duration-300"><Sparkles size={16} /> XP (Experience)</strong>
-              <p className="mt-1 leading-relaxed text-[var(--gb-body)] transition-colors duration-300">Represents your overall growth. Earn <span className="font-bold">XP</span> to level up, which unlocks rewards and <button onClick={() => { onClose(); onTabChange('talents'); }} className="font-bold underline text-[var(--gb-xp-color)] decoration-[var(--gb-xp-border)] hover:opacity-80 transition-colors">Talent Scrolls</button>.</p>
+              <p className="mt-1 leading-relaxed text-[var(--gb-body)] transition-colors duration-300">Represents your overall growth. Earn <span className="font-bold">XP</span> to level up, which unlocks rewards and <span className="font-bold">Talent Scrolls</span>.</p>
             </div>
           </div>
         </div>
@@ -324,14 +324,7 @@ export const GuideBookModal: React.FC<GuideBookModalProps> = ({
             <span className="text-[var(--gb-label)] font-bold mt-0.5 sm:mt-1">-</span>
             <div>
               <strong className="text-indigo-600 font-serif text-base sm:text-lg flex items-center gap-2 transition-colors duration-300"><Scroll size={16} /> Talent Scrolls</strong>
-              <p className="mt-1 leading-relaxed text-[var(--gb-body)] transition-colors duration-300">Rare points used exclusively to unlock powerful passive traits in the <button onClick={() => { onClose(); onTabChange('talents'); }} className="font-bold underline text-indigo-600 decoration-indigo-600/30 hover:text-indigo-700 transition-colors">Talent Tree</button>.</p>
-            </div>
-          </div>
-          <div className="flex gap-2 items-start">
-            <span className="text-[var(--gb-label)] font-bold mt-0.5 sm:mt-1">-</span>
-            <div>
-              <strong className="text-indigo-400 font-serif text-base sm:text-lg flex items-center gap-2 transition-colors duration-300"><Puzzle size={16} /> Talent Shards</strong>
-              <p className="mt-1 leading-relaxed text-[var(--gb-body)] transition-colors duration-300">Fragments of potential. Collect 3 shards to automatically forge 1 full <span className="font-bold">Talent Scroll</span>. Sometimes they drop together with items.</p>
+              <p className="mt-1 leading-relaxed text-[var(--gb-body)] transition-colors duration-300">Awarded at every level-up. There is nothing to spend them on yet — they are banked for later.</p>
             </div>
           </div>
         </div>
@@ -412,7 +405,7 @@ export const GuideBookModal: React.FC<GuideBookModalProps> = ({
             <li className="flex gap-2 items-start"><span className="text-[var(--gb-gold-color)] mt-[2px] shrink-0">❖</span> <span>Clear rooms in <button onClick={() => { onClose(); onTabChange('dungeons'); }} className="font-bold underline text-[var(--gb-gold-color)] decoration-[var(--gb-gold-border)] hover:opacity-80">Dungeons</button></span></li>
             <li className="flex gap-2 items-start">
               <span className="text-[var(--gb-gold-color)] mt-[2px] shrink-0">❖</span> 
-              <span>Complete <button onClick={() => { onClose(); onTabChange('dungeons', 'quests'); }} className="font-bold underline text-[var(--gb-gold-color)] decoration-[var(--gb-gold-border)] hover:opacity-80">Quests</button> & <button onClick={() => { onClose(); onTabChange('dungeons', 'achievements'); }} className="font-bold underline text-[var(--gb-gold-color)] decoration-[var(--gb-gold-border)] hover:opacity-80">Achievements</button></span>
+              <span>Finish <button onClick={() => { onClose(); onTabChange('dungeons'); }} className="font-bold underline text-[var(--gb-gold-color)] decoration-[var(--gb-gold-border)] hover:opacity-80">Expeditions</button></span>
             </li>
           </ul>
         </div>
@@ -451,7 +444,7 @@ export const GuideBookModal: React.FC<GuideBookModalProps> = ({
           <h2 className="text-2xl sm:text-3xl font-bold font-serif text-[var(--gb-title)] transition-colors duration-300">XP <span className="font-sans">&</span> Leveling</h2>
         </div>
         <p className="text-[var(--gb-body)] text-xs sm:text-sm md:text-base mb-3 sm:mb-3 sm:mb-6 leading-relaxed font-sans transition-colors duration-300">
-          Gain Experience Points (XP) To level up. Leveling up can reward you with items, <button onClick={() => { onClose(); onTabChange('talents'); }} className="font-bold underline text-[var(--gb-xp-color)] decoration-[var(--gb-xp-border)] hover:opacity-80 transition-colors">Talent Scrolls</button>, or Gold.
+          Gain Experience Points (XP) To level up. Leveling up can reward you with items, <span className="font-bold">Talent Scrolls</span>, or Gold.
         </p>
         <div className="bg-[var(--gb-accent-bg)] p-3 sm:p-5 rounded-xl border border-[var(--gb-accent-border)] transition-colors duration-300">
           <h3 className="font-bold text-[var(--gb-title)] mb-2 sm:mb-3 uppercase tracking-wider font-serif text-lg transition-colors duration-300">How to Acquire</h3>
@@ -460,7 +453,7 @@ export const GuideBookModal: React.FC<GuideBookModalProps> = ({
             <li className="flex gap-2 items-start"><span className="text-[var(--gb-xp-color)] mt-[2px] shrink-0">❖</span> <span>Slay monsters in <button onClick={() => { onClose(); onTabChange('dungeons'); }} className="font-bold underline text-[var(--gb-xp-color)] decoration-[var(--gb-xp-border)] hover:opacity-80">Dungeons</button></span></li>
             <li className="flex gap-2 items-start">
               <span className="text-[var(--gb-xp-color)] mt-[2px] shrink-0">❖</span>
-              <span>Claim <button onClick={() => { onClose(); onTabChange('dungeons', 'quests'); }} className="font-bold underline text-[var(--gb-xp-color)] decoration-[var(--gb-xp-border)] hover:opacity-80">Quests</button> & <button onClick={() => { onClose(); onTabChange('dungeons', 'achievements'); }} className="font-bold underline text-[var(--gb-xp-color)] decoration-[var(--gb-xp-border)] hover:opacity-80">Achievements</button></span>
+              <span>Finish <button onClick={() => { onClose(); onTabChange('dungeons'); }} className="font-bold underline text-[var(--gb-xp-color)] decoration-[var(--gb-xp-border)] hover:opacity-80">Expeditions</button></span>
             </li>
           </ul>
         </div>
@@ -496,10 +489,10 @@ export const GuideBookModal: React.FC<GuideBookModalProps> = ({
         <div className="absolute right-0 top-0 bottom-0 w-8 bg-[var(--gb-spine-l)] pointer-events-none" />
         <div className="flex items-center gap-2 sm:gap-3 border-b-2 border-[var(--gb-border)] pb-2 sm:pb-4 mb-4 sm:mb-6 transition-colors duration-300">
           <Network className="text-[var(--gb-talent-color)] w-7 h-7" />
-          <h2 className="text-2xl sm:text-3xl font-bold font-serif text-[var(--gb-title)] transition-colors duration-300">Talent System</h2>
+          <h2 className="text-2xl sm:text-3xl font-bold font-serif text-[var(--gb-title)] transition-colors duration-300">Talent Scrolls</h2>
         </div>
         <p className="text-[var(--gb-body)] text-xs sm:text-sm md:text-base mb-3 sm:mb-3 sm:mb-6 leading-relaxed font-sans transition-colors duration-300">
-          The <button onClick={() => { onClose(); onTabChange('talents'); }} className="font-bold underline text-[var(--gb-talent-color)] decoration-[var(--gb-talent-color)]/30 hover:opacity-80 transition-colors">Talent Tree</button> allows you to unlock passive bonuses. You need <strong className="font-serif">Talent Scrolls</strong> to unlock nodes.
+          The talent tree has been retired. <strong className="font-serif">Talent Scrolls</strong> are still granted at every level-up and kept in your Vault, but they have no use yet.
         </p>
         <div className="bg-[var(--gb-accent-bg)] p-3 sm:p-5 rounded-xl border border-[var(--gb-accent-border)] transition-colors duration-300">
           <h3 className="font-bold text-[var(--gb-title)] mb-2 sm:mb-3 uppercase tracking-wider font-serif text-lg transition-colors duration-300">Acquiring Talent Scrolls</h3>
@@ -508,14 +501,14 @@ export const GuideBookModal: React.FC<GuideBookModalProps> = ({
               <span className="text-[var(--gb-talent-color)]">❖</span>
               <div>
                 <strong className="text-[var(--gb-talent-color)] block mb-1 font-serif transition-colors duration-300">Leveling Up</strong>
-                Points are granted at specific level milestones.
+                One scroll per level. No spending path for now.
               </div>
             </li>
             <li className="flex gap-2 items-start">
               <span className="text-[var(--gb-talent-color)]">❖</span>
               <div>
-                <strong className="text-[var(--gb-talent-color)] block mb-1 font-serif transition-colors duration-300">Finding Shards</strong>
-                Shards are rare drops in <button onClick={() => { onClose(); onTabChange('dungeons'); }} className="font-bold underline text-[var(--gb-talent-color)] decoration-[var(--gb-talent-color)]/30 hover:opacity-80 transition-colors">Dungeons</button> or won from the <button onClick={() => { onClose(); onTabChange('shop'); }} className="font-bold underline text-[var(--gb-talent-color)] decoration-[var(--gb-talent-color)]/30 hover:opacity-80 transition-colors">Merchant</button>.
+                <strong className="text-[var(--gb-talent-color)] block mb-1 font-serif transition-colors duration-300">Where They Come From</strong>
+                Level-ups only. They no longer drop from the reward pool, <button onClick={() => { onClose(); onTabChange('dungeons'); }} className="font-bold underline text-[var(--gb-talent-color)] decoration-[var(--gb-talent-color)]/30 hover:opacity-80 transition-colors">Expeditions</button> or the <button onClick={() => { onClose(); onTabChange('shop'); }} className="font-bold underline text-[var(--gb-talent-color)] decoration-[var(--gb-talent-color)]/30 hover:opacity-80 transition-colors">Merchant</button>.
               </div>
             </li>
           </ul>
@@ -531,11 +524,11 @@ export const GuideBookModal: React.FC<GuideBookModalProps> = ({
         <div className="bg-[var(--gb-accent-bg)] p-3 sm:p-5 rounded-xl border border-[var(--gb-accent-border)] shadow-inner mb-auto mt-4 transition-colors duration-300">
           <h3 className="font-bold text-[var(--gb-title)] mb-2 sm:mb-3 uppercase tracking-wider font-serif text-lg border-b border-[var(--gb-border)] pb-2 transition-colors duration-300">Pro Tip: Customization</h3>
           <p className="text-sm md:text-base text-[var(--gb-body)] leading-relaxed mb-4 font-sans transition-colors duration-300">
-            Want more Talent Scrolls? You can set them as rewards for leveling up!
+            Level-up rewards are yours to configure. Scrolls, medals and gold can all be attached to a milestone.
           </p>
           <div className="flex flex-col gap-2 sm:gap-3">
             <button onClick={() => { onClose(); navigateToSettings('level', 'setting-milestones'); }} className="text-left w-full p-2 sm:p-3 rounded-lg bg-[var(--gb-talent-bg)] hover:opacity-80 border border-[var(--gb-talent-color)]/30 text-[var(--gb-talent-color)] text-sm md:text-base font-serif font-bold transition-all shadow-sm">
-              Go to Settings &gt; Level Rewards<br/><span className="font-normal font-sans text-xs sm:text-sm opacity-80 mt-1 block">Add Talent Scrolls or Shards as level-up gifts.</span>
+              Go to Settings &gt; Level Rewards<br/><span className="font-normal font-sans text-xs sm:text-sm opacity-80 mt-1 block">Attach scrolls, medals or gold to a level-up.</span>
             </button>
           </div>
         </div>

@@ -3,7 +3,11 @@ import type { Dispatch, SetStateAction } from 'react';
 import { differenceInMinutes, parseISO, isValid } from 'date-fns';
 import { AppState, ActiveWorkstationSession, WorkstationInterval } from '../types';
 import { getSettlementDay } from '../lib/utils';
-import { getMaxWorkstationSessionMinutes } from '../lib/workstationUtils';
+import {
+  getMaxWorkstationSessionMinutes,
+  resolveWorkstationSnapStart,
+} from '../lib/workstationUtils';
+import { useTimerStore } from './useTimerStore';
 import { playSound } from '../lib/sound';
 
 interface UseWorkstationOptions {
@@ -18,6 +22,10 @@ interface UseWorkstationOptions {
 export interface PunchInPayload {
   location?: string;
   note?: string;
+  /** Optional explicit start time (skips auto-snap when provided). */
+  startTime?: Date | string;
+  /** Whether to snap start time backward up to 1h to an active timer or recent session. Default true. */
+  autoSnap?: boolean;
 }
 
 export interface PunchOutPayload {
@@ -64,15 +72,52 @@ export function useWorkstation({
   );
 
   const punchIn = useCallback(
-    ({ location, note }: PunchInPayload = {}) => {
+    ({ location, note, startTime, autoSnap = true }: PunchInPayload = {}) => {
+      const chosenLocation = location || defaultLocation;
+      const now = new Date();
+      let resolvedStart = now;
+      let snappedSessionIds: string[] = [];
+
+      if (startTime) {
+        const parsed = typeof startTime === 'string' ? parseISO(startTime) : startTime;
+        if (isValid(parsed)) resolvedStart = parsed;
+      } else if (autoSnap) {
+        const snap = resolveWorkstationSnapStart({
+          now,
+          runStartTimeMs: useTimerStore.getState().runStartTime,
+          history: stateRef.current.history || [],
+          workstationLogs: stateRef.current.workstationLogs,
+          location: chosenLocation,
+          timeSettings: stateRef.current.timeSettings,
+        });
+        resolvedStart = snap.startTime;
+        snappedSessionIds = snap.snappedSessionIds;
+      }
+
       const session: ActiveWorkstationSession = {
         id: `ws_${Date.now()}`,
-        startTime: new Date().toISOString(),
-        location: location || defaultLocation,
+        startTime: resolvedStart.toISOString(),
+        location: chosenLocation,
         note: note?.trim() || undefined,
       };
 
-      setState((prev) => commit({ ...prev, activeWorkstationSession: session }));
+      const snappedIdSet = snappedSessionIds.length > 0 ? new Set(snappedSessionIds) : null;
+
+      setState((prev) =>
+        commit({
+          ...prev,
+          activeWorkstationSession: session,
+          lastSessionLocation: chosenLocation,
+          lastSessionLocationAt: now.toISOString(),
+          history: snappedIdSet
+            ? (prev.history || []).map((s) =>
+                snappedIdSet.has(s.id) && !s.location?.trim()
+                  ? { ...s, location: chosenLocation }
+                  : s
+              )
+            : prev.history,
+        })
+      );
       playSound('click');
       return session;
     },
@@ -93,6 +138,7 @@ export function useWorkstation({
         durationMinutes ??
         Math.min(maxMins, Math.max(1, differenceInMinutes(end, start)));
       const sessionDate = getSettlementDay(start, stateRef.current.timeSettings);
+      const resolvedLoc = current.location || fallbackLocation || defaultLocation;
 
       const completedInterval: WorkstationInterval = {
         id: current.id,
@@ -100,7 +146,7 @@ export function useWorkstation({
         startTime: current.startTime,
         endTime: end.toISOString(),
         durationMinutes: minutes,
-        location: current.location || fallbackLocation || defaultLocation,
+        location: resolvedLoc,
         note: current.note,
       };
 
@@ -113,6 +159,8 @@ export function useWorkstation({
             [sessionDate]: [...existing, completedInterval],
           },
           activeWorkstationSession: null,
+          lastSessionLocation: resolvedLoc,
+          lastSessionLocationAt: end.toISOString(),
         });
       });
 
@@ -142,15 +190,23 @@ export function useWorkstation({
 
       const start = parseISO(current.startTime);
       const maxMins = getMaxWorkstationSessionMinutes(stateRef.current);
+      const nextLoc = newLocation || defaultLocation;
       const nextSession: ActiveWorkstationSession = {
         id: `ws_${Date.now()}_sw`,
         startTime: nowISO,
-        location: newLocation || defaultLocation,
+        location: nextLoc,
         note: note?.trim() || current.note,
       };
 
       if (!isValid(start)) {
-        setState((prev) => commit({ ...prev, activeWorkstationSession: nextSession }));
+        setState((prev) =>
+          commit({
+            ...prev,
+            activeWorkstationSession: nextSession,
+            lastSessionLocation: nextLoc,
+            lastSessionLocationAt: nowISO,
+          })
+        );
         playSound('click');
         return nextSession;
       }
@@ -177,6 +233,8 @@ export function useWorkstation({
             [sessionDate]: [...existing, completedInterval],
           },
           activeWorkstationSession: nextSession,
+          lastSessionLocation: nextLoc,
+          lastSessionLocationAt: nowISO,
         });
       });
 
@@ -186,13 +244,21 @@ export function useWorkstation({
     [commit, defaultLocation, punchIn, setState]
   );
 
-  /** Closes a session that hit the configured safety cap. */
+  /** Closes a session that hit the safety cap or was auto-detected as forgotten. */
   const closeTimedOutSession = useCallback(
-    (fallbackLocation?: string) => {
+    (fallbackLocation?: string, override?: { endTime: Date; durationMinutes: number }) => {
       const current = stateRef.current.activeWorkstationSession;
       if (!current || !current.startTime) return null;
       const start = parseISO(current.startTime);
       if (!isValid(start)) return null;
+
+      if (override) {
+        return punchOut({
+          endTime: override.endTime,
+          durationMinutes: Math.max(1, override.durationMinutes),
+          fallbackLocation,
+        });
+      }
 
       const maxMins = getMaxWorkstationSessionMinutes(stateRef.current);
       return punchOut({

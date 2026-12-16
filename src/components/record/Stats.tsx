@@ -6,26 +6,29 @@ import {
   eachDayOfInterval
 } from 'date-fns';
 import { StudySession, AppState, Dungeon, MajorDungeon, ChartLayerSelection } from '../../types';
-import { cn, getSessionEffectiveMinutes, getSettlementDay } from '../../lib/utils';
+import { cn, getSessionEffectiveMinutes, getSettlementDay, getSessionEndTime } from '../../lib/utils';
 import { 
   BarChart2, Share2, LayoutTemplate
 } from 'lucide-react';
 import { PageHeader } from '../common/PageHeader';
-import { DailySessionsModal } from './DailySessionsModal';
+import { DailySessionsModal, SessionSubsetFilter } from './DailySessionsModal';
 import { RoutineTracker } from '../journal/RoutineTracker';
 import { RoutineCellEditor } from '../journal/RoutineCellEditor';
 import { ShareRecordModal } from './ShareRecordModal';
 import { ViewSettingsModal } from '../settings/ViewSettingsModal';
 import { BulkSleepModal } from '../modals/BulkSleepModal';
+import { EditSessionModal } from '../modals/EditSessionModal';
 import { StatsActivityHeatmap } from './stats/StatsActivityHeatmap';
 import { StatsDailySection } from './stats/StatsDailySection';
 import { StatsWeeklySection } from './stats/StatsWeeklySection';
 import { StatsSleepTrackerSection } from './stats/StatsSleepTrackerSection';
-import { StatsWorkstationSection } from './stats/StatsWorkstationSection';
-import { StatsTagAnalyticsSection } from './stats/StatsTagAnalyticsSection';
+import { StatsTimeBreakdownSection } from './stats/StatsTimeBreakdownSection';
 import { SharedPopoverContent } from './stats/SharedPopoverContent';
+import { getAgendaDayStats } from '../../lib/agendaStats';
 import { DEFAULT_CHART_LAYERS } from './stats/ChartLayerFilterDropdown';
 import { getSessionEffectiveTagIds } from '../../lib/tags';
+import { getWorkstationLocations } from '../../lib/workstationUtils';
+import { getEffectiveTimerLocation } from '../../lib/timeBreakdownUtils';
 
 export interface ShareConfig {
   showDaily: boolean;
@@ -45,7 +48,7 @@ interface StatsProps {
   onUpdateState?: (updates: Partial<AppState>) => void;
   updateSession?: (id: string, updates: Partial<StudySession>) => void;
   deleteSession?: (id: string) => void;
-  completeSession?: (dungeonId: string | null, duration: number, focusDuration?: number, restDuration?: number, customTimestamp?: number) => void;
+  completeSession?: (dungeonId: string | null, duration: number, focusDuration?: number, restDuration?: number, customTimestamp?: number, distractions?: any, assignedDateStr?: string, startTimeMs?: number, location?: string, note?: string) => void;
   dungeons?: Dungeon[];
   majorDungeons?: MajorDungeon[];
   _setShowStartOfDayModal?: (val: string | boolean) => void;
@@ -125,6 +128,8 @@ export const Stats = React.memo<StatsProps>(({ state, setState, syncToCloud, sav
   const dailyLogs = state.dailyLogs || {};
   const [showDailySessionsDate, setShowDailySessionsDate] = useState<Date | null>(null);
   const [showDailySessionsPeriod, setShowDailySessionsPeriod] = useState<string | undefined>();
+  const [sessionSubsetFilter, setSessionSubsetFilter] = useState<SessionSubsetFilter | null>(null);
+  const [editingRoutineSession, setEditingRoutineSession] = useState<StudySession | null>(null);
   const [showShareModal, setShowShareModal] = useState(false);
   const [showViewSettings, setShowViewSettings] = useState(false);
   const [shareConfig, setShareConfig] = useState<ShareConfig>(() => {
@@ -150,18 +155,18 @@ export const Stats = React.memo<StatsProps>(({ state, setState, syncToCloud, sav
   
   const viewOpts: NonNullable<AppState['statsViewOpts']> = state.statsViewOpts || {
     showDailyBar: true,
-    showDailyDonut: false,
     showWeeklyBar: true,
-    showWeeklyDonut: false,
     showRoutineTracker: true,
+    showTimeBreakdown: true,
     showSleepTracker: true,
     showTagTracker: true,
     showHeatmap: true,
-    dailyDonutMode: 'compact' as const,
-    weeklyDonutMode: 'time_of_day' as const,
     averageCalculationBase: 'total_days' as const,
     yAxisMaxMode: 'dynamic' as const,
   };
+  const showTimeBreakdown =
+    viewOpts.showTimeBreakdown ??
+    (viewOpts.showTagTracker ?? viewOpts.showWorkstationTracker ?? true);
   
   const getInitialPeakDate = () => {
     // Single source of truth: today's settlement label decides the date to open on
@@ -308,8 +313,9 @@ export const Stats = React.memo<StatsProps>(({ state, setState, syncToCloud, sav
     const res: Record<string, { highlight?: boolean; star?: boolean }> = {};
     if (state.history) {
       for (const session of state.history) {
-        if (!session.timestamp) continue;
-        const when = new Date(session.timestamp);
+        const endIso = getSessionEndTime(session);
+        if (!endIso) continue;
+        const when = new Date(endIso);
         if (isNaN(when.getTime())) continue;
         // The calendar cell a session belongs to is its settlement day, not the
         // calendar date of its timestamp. Truncating the ISO string put a 01:00
@@ -330,7 +336,7 @@ export const Stats = React.memo<StatsProps>(({ state, setState, syncToCloud, sav
         // A day with sleep logged but no study session used to show nothing in
         // the calendar, because only `state.history` and reflections fed this
         // map. Sleep counts as activity too.
-        if (log.sleepDurationMin) {
+        if (log.sleepDurationMin || (log.sleepStatus && log.sleepStatus !== 'slept')) {
           if (!res[dateStr]) res[dateStr] = {};
           res[dateStr].highlight = true;
         }
@@ -444,6 +450,37 @@ export const Stats = React.memo<StatsProps>(({ state, setState, syncToCloud, sav
     };
   }, []);
 
+  /**
+   * Write a single field of the day's log from a popover chip. Setting a mood
+   * must never touch the reflection or the rating, so this bypasses
+   * saveDailyLog (which overwrites both) and patches only `mood`.
+   */
+  const handleSetMood = useCallback((date: Date, nextMood: string) => {
+    const key = format(date, 'yyyy-MM-dd');
+    if (setState) {
+      setState(prev => {
+        const existing = prev.dailyLogs?.[key];
+        const patched = existing
+          ? { ...existing, mood: nextMood }
+          : { rating: 0, reflection: '', mood: nextMood };
+        return {
+          ...prev,
+          dailyLogs: { ...(prev.dailyLogs || {}), [key]: patched },
+        };
+      });
+    } else {
+      const existing = (state.dailyLogs || {})[key];
+      onUpdateState?.({
+        dailyLogs: {
+          ...(state.dailyLogs || {}),
+          [key]: existing
+            ? { ...existing, mood: nextMood }
+            : { rating: 0, reflection: '', mood: nextMood },
+        },
+      });
+    }
+  }, [setState, onUpdateState, state.dailyLogs]);
+
   const renderHeatmapPopover = (date: Date) => {
     const dateStr = format(date, 'yyyy-MM-dd');
     const log = dailyLogs[dateStr];
@@ -461,8 +498,8 @@ export const Stats = React.memo<StatsProps>(({ state, setState, syncToCloud, sav
     let dayTotalDistractions = 0;
 
     daySessions.forEach(s => {
-      const p = s.period || getPeriod(new Date(s.timestamp));
-      const amount = Math.max(1, getSessionEffectiveMinutes(s, !!state.includeRestTimeInTasks));
+      const p = s.period || getPeriod(new Date(getSessionEndTime(s)));
+      const amount = Math.max(1, getSessionEffectiveMinutes(s));
       if (p in counts) {
         counts[p as keyof typeof counts] += amount;
       } else {
@@ -503,6 +540,14 @@ export const Stats = React.memo<StatsProps>(({ state, setState, syncToCloud, sav
           unavoidable={dayUnavoidable}
           efficiency={log?.rating}
           mood={log?.mood}
+          onSetMood={(nextMood) => handleSetMood(date, nextMood)}
+          enabledMoods={state.enabledMoods?.length ? state.enabledMoods : undefined}
+          agenda={getAgendaDayStats(
+            state.todayTodos || [],
+            format(date, 'yyyy-MM-dd'),
+            (id) => dungeons.find((d) => d.id === id) || majorDungeons.find((m) => m.id === id),
+            getSettlementDay(new Date(), state.timeSettings)
+          )}
           dateTimestamp={date.getTime()}
           positioned
       />
@@ -517,7 +562,6 @@ export const Stats = React.memo<StatsProps>(({ state, setState, syncToCloud, sav
   const dailyDateStr = format(dailyDate, 'yyyy-MM-dd');
   const currentLog = dailyLogs[dailyDateStr];
 
-useRef<HTMLInputElement>(null);;useRef<HTMLInputElement>(null);;useRef<HTMLInputElement>(null);;
   // --- Date Range Calculations ---
   const weekStart = weeklyMode === 'calendar' 
     ? startOfWeek(weeklyDate, { weekStartsOn: 1 })
@@ -592,7 +636,8 @@ useRef<HTMLInputElement>(null);;useRef<HTMLInputElement>(null);;useRef<HTMLInput
 
   const processedHistory = useMemo(() => {
     return (history || []).map(s => {
-      const validDate = s.timestamp && !isNaN(new Date(s.timestamp).getTime()) ? new Date(s.timestamp) : new Date();
+      const endIso = getSessionEndTime(s);
+      const validDate = endIso && !isNaN(new Date(endIso).getTime()) ? new Date(endIso) : new Date();
       const info = getPeriodInfo(validDate);
       return {
         ...s,
@@ -669,11 +714,11 @@ useRef<HTMLInputElement>(null);;useRef<HTMLInputElement>(null);;useRef<HTMLInput
     const xp = sessions.reduce((acc, s) => acc + (Number(s.xpEarned) || 0), 0) + 
                (dailySelectedTagIds.length === 0 ? rewards.filter(r => r.type === 'xp').reduce((acc, r) => acc + (Number(r.amount) || 0), 0) : 0);
     
-    const tasks = Math.floor(sessions.reduce((acc, s) => acc + getSessionEffectiveMinutes(s, !!state.includeRestTimeInTasks), 0));
+    const tasks = Math.floor(sessions.reduce((acc, s) => acc + getSessionEffectiveMinutes(s), 0));
     const distractions = sessions.reduce((acc, s) => acc + calculateDistractionCount(s.distractions), 0);
 
     return { coins, xp, tasks, distractions };
-  }, [getSessionsForDate, getRewardsForDate, dailyDate, state.includeRestTimeInTasks, filterSessionsByTags, dailySelectedTagIds]);
+  }, [getSessionsForDate, getRewardsForDate, dailyDate, filterSessionsByTags, dailySelectedTagIds]);
 
   const weeklyGains = useMemo(() => {
     const rangeInterval = { start: startOfDay(weekStart), end: endOfDay(weekEnd) };
@@ -688,11 +733,11 @@ useRef<HTMLInputElement>(null);;useRef<HTMLInputElement>(null);;useRef<HTMLInput
     const xp = periodSessions.reduce((acc, s) => acc + (Number(s.xpEarned) || 0), 0) + 
                (weeklySelectedTagIds.length === 0 ? periodRewards.filter(r => r.type === 'xp').reduce((acc, r) => acc + (Number(r.amount) || 0), 0) : 0);
     
-    const tasks = Math.floor(periodSessions.reduce((acc, s) => acc + getSessionEffectiveMinutes(s, !!state.includeRestTimeInTasks), 0));
+    const tasks = Math.floor(periodSessions.reduce((acc, s) => acc + getSessionEffectiveMinutes(s), 0));
     const distractions = periodSessions.reduce((acc, s) => acc + calculateDistractionCount(s.distractions), 0);
 
     return { coins, xp, tasks, distractions };
-  }, [weekStart, weekEnd, processedHistory, processedRewards, state.includeRestTimeInTasks, filterSessionsByTags, weeklySelectedTagIds]);
+  }, [weekStart, weekEnd, processedHistory, processedRewards, filterSessionsByTags, weeklySelectedTagIds]);
 
   const getPeriod = (date: Date) => {
     return getPeriodInfo(date).period;
@@ -709,8 +754,8 @@ useRef<HTMLInputElement>(null);;useRef<HTMLInputElement>(null);;useRef<HTMLInput
     };
 
     currentDailySessions.forEach(s => {
-      const p = s.period || getPeriod(new Date(s.timestamp));
-      const amount = Math.max(0, getSessionEffectiveMinutes(s, !!state.includeRestTimeInTasks));
+      const p = s.period || getPeriod(new Date(getSessionEndTime(s)));
+      const amount = Math.max(0, getSessionEffectiveMinutes(s));
       if (p in dailyCounts) {
         dailyCounts[p as keyof typeof dailyCounts] += amount;
       } else {
@@ -776,12 +821,12 @@ useRef<HTMLInputElement>(null);;useRef<HTMLInputElement>(null);;useRef<HTMLInput
         distractions: dailyDistractions.Other.total,
       }] : [])
     ];
-  }, [dailyDate, getSessionsForDate, ts, state.showOtherInActivityLog, state.includeRestTimeInTasks, getPeriodInfo, filterSessionsByTags, dailySelectedTagIds]);
+  }, [dailyDate, getSessionsForDate, ts, state.showOtherInActivityLog, getPeriodInfo, filterSessionsByTags, dailySelectedTagIds]);
 
   const dailySessions = getSessionsForDate(dailyDate);
   const dailyCounts = { Morning: 0, Afternoon: 0, Night: 0, Other: 0 };
   dailySessions.forEach(s => {
-    const p = s.period || getPeriod(new Date(s.timestamp));
+    const p = s.period || getPeriod(new Date(getSessionEndTime(s)));
     if (p in dailyCounts) {
       dailyCounts[p as keyof typeof dailyCounts]++;
     } else {
@@ -813,11 +858,14 @@ useRef<HTMLInputElement>(null);;useRef<HTMLInputElement>(null);;useRef<HTMLInput
     return sleepDays.map(date => {
       const dateStr = format(date, 'yyyy-MM-dd');
       const log = dailyLogs[dateStr] || ({} as any);
-      const durationHours = (log.sleepDurationMin || 0) / 60;
+      const sleepStatus: 'slept' | 'allnighter' | 'insomnia' = log.sleepStatus || 'slept';
+      const isNoSleep = sleepStatus === 'allnighter' || sleepStatus === 'insomnia';
+      const durationHours = isNoSleep ? 0 : (log.sleepDurationMin || 0) / 60;
+      const hasRecord = !!log.sleepDurationMin || isNoSleep;
       
       let sleepTimeNum: number | null = null;
       let wakeTimeNum: number | null = null;
-      if (log.sleepTime && log.wakeTime) {
+      if (!isNoSleep && log.sleepTime && log.wakeTime) {
          const [sh, sm] = log.sleepTime.split(':').map(Number);
          const [wh, wm] = log.wakeTime.split(':').map(Number);
          
@@ -834,22 +882,29 @@ useRef<HTMLInputElement>(null);;useRef<HTMLInputElement>(null);;useRef<HTMLInput
          }
          sleepTimeNum = s;
          wakeTimeNum = w;
-      } else if (log.sleepTime) {
+      } else if (!isNoSleep && log.sleepTime) {
          const [h, m] = log.sleepTime.split(':').map(Number);
          sleepTimeNum = h < 12 ? h + 24 + m/60 : h + m/60;
-      } else if (log.wakeTime) {
+      } else if (!isNoSleep && log.wakeTime) {
          const [h, m] = log.wakeTime.split(':').map(Number);
          wakeTimeNum = h + 24 + m/60;
       }
 
+      const roundedDuration = Number(durationHours.toFixed(1));
       return {
         name: format(date, 'EEE'),
         fullName: format(date, 'eeee, MMM do'),
         dateStr,
-        duration: Number(durationHours.toFixed(1)),
+        duration: roundedDuration,
+        durationLabel: !hasRecord
+          ? ''
+          : isNoSleep
+            ? '0h'
+            : `${Number.isInteger(roundedDuration) ? roundedDuration : roundedDuration.toFixed(1)}h`,
         sleepTime: sleepTimeNum !== null ? Number(sleepTimeNum.toFixed(2)) : null,
         wakeTime: wakeTimeNum !== null ? Number(wakeTimeNum.toFixed(2)) : null,
-        hasRecord: !!log.sleepDurationMin
+        sleepStatus,
+        hasRecord
       };
     });
   }, [sleepDays, dailyLogs]);
@@ -872,8 +927,8 @@ useRef<HTMLInputElement>(null);;useRef<HTMLInputElement>(null);;useRef<HTMLInput
       let dayTotalDistractions = 0;
 
       daySessions.forEach(s => {
-        const p = s.period || getPeriod(new Date(s.timestamp));
-        const amount = Math.max(1, getSessionEffectiveMinutes(s, !!state.includeRestTimeInTasks));
+        const p = s.period || getPeriod(new Date(getSessionEndTime(s)));
+        const amount = Math.max(1, getSessionEffectiveMinutes(s));
         if (p in counts) {
           counts[p as keyof typeof counts] += amount;
         } else {
@@ -930,7 +985,7 @@ useRef<HTMLInputElement>(null);;useRef<HTMLInputElement>(null);;useRef<HTMLInput
         timestamp: date.getTime(),
       };
     });
-  }, [weeklyDays, dailyLogs, getSessionsForDate, getRewardsForDate, state.includeRestTimeInTasks, state.efficiencyRatingConfig?.ratingDisplayPreference, getPeriodInfo, filterSessionsByTags, weeklySelectedTagIds]);
+  }, [weeklyDays, dailyLogs, getSessionsForDate, getRewardsForDate, state.efficiencyRatingConfig?.ratingDisplayPreference, getPeriodInfo, filterSessionsByTags, weeklySelectedTagIds]);
 
   const isFixedYAxis = viewOpts.yAxisMaxMode === 'fixed';
 
@@ -1057,15 +1112,36 @@ useRef<HTMLInputElement>(null);;useRef<HTMLInputElement>(null);;useRef<HTMLInput
         )}
       </div>
 
-      {(viewOpts.showTagTracker ?? true) && (
-        <StatsTagAnalyticsSection
-          history={state.history}
+      {showTimeBreakdown && (
+        <StatsTimeBreakdownSection
+          state={state}
+          setState={
+            setState ||
+            ((updater) => {
+              if (!onUpdateState) return;
+              const next = typeof updater === 'function' ? updater(state) : updater;
+              onUpdateState(next);
+            })
+          }
+          syncToCloud={syncToCloud}
+          updateSession={updateSession}
+          onEditSession={updateSession ? (session) => setEditingRoutineSession(session) : undefined}
+          onOpenDailySessions={(dateStr) => {
+            const [y, m, d] = dateStr.split('-').map(Number);
+            if (y && m && d) {
+              setSessionSubsetFilter(null);
+              setShowDailySessionsDate(new Date(y, m - 1, d));
+              setShowDailySessionsPeriod('total');
+            }
+          }}
+          onOpenSessionSubset={(filter) => {
+            setShowDailySessionsDate(null);
+            setShowDailySessionsPeriod(undefined);
+            setSessionSubsetFilter(filter);
+          }}
           dungeons={dungeons}
           majorDungeons={majorDungeons}
           tags={state.tags || []}
-          includeRestTimeInStats={!!state.includeRestTimeInTasks}
-          timeSettings={state.timeSettings}
-          timezone={state.timezone}
           dateIndicators={dateIndicators}
         />
       )}
@@ -1080,43 +1156,27 @@ useRef<HTMLInputElement>(null);;useRef<HTMLInputElement>(null);;useRef<HTMLInput
             timezone={state.timezone}
             hiddenRoutines={viewOpts.hiddenRoutines || []}
             onUpdateHiddenRoutines={onUpdateState ? (ids) => onUpdateState({ statsViewOpts: { ...viewOpts, hiddenRoutines: ids } }) : undefined}
-            renderPopover={(date, routineId, onClose) => (
-              <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 pointer-events-auto z-[100]">
-                <RoutineCellEditor 
-                  date={date} 
-                  routineId={routineId} 
-                  history={state.history} 
-                  dungeons={dungeons} 
-                  majorDungeons={majorDungeons} 
-                  onUpdateState={onUpdateState} 
-                  deleteSession={deleteSession} 
-                  completeSession={completeSession}
-                  timezone={state.timezone}
-                  timeSettings={state.timeSettings}
-                  onClose={onClose}
-                />
-              </div>
+            renderPopover={(date, routineId, onClose, mode) => (
+              <RoutineCellEditor 
+                date={date} 
+                routineId={routineId} 
+                mode={mode}
+                history={state.history} 
+                dungeons={dungeons} 
+                majorDungeons={majorDungeons} 
+                onUpdateState={onUpdateState} 
+                deleteSession={deleteSession} 
+                onEditSession={updateSession ? (session) => setEditingRoutineSession(session) : undefined}
+                completeSession={completeSession}
+                timezone={state.timezone}
+                timeSettings={state.timeSettings}
+                locations={getWorkstationLocations(state)}
+                defaultLocation={getEffectiveTimerLocation(state)}
+                onClose={onClose}
+              />
             )}
           />
         </div>
-      )}
-
-      {(viewOpts.showWorkstationTracker ?? true) && (
-        <StatsWorkstationSection
-          state={state}
-          setState={
-            setState ||
-            ((updater) => {
-              if (!onUpdateState) return;
-              const next = typeof updater === 'function' ? updater(state) : updater;
-              onUpdateState(next);
-            })
-          }
-          syncToCloud={syncToCloud}
-          dungeons={dungeons}
-          majorDungeons={majorDungeons}
-          dateIndicators={dateIndicators}
-        />
       )}
 
       {(viewOpts.showSleepTracker ?? true) && (
@@ -1168,8 +1228,9 @@ useRef<HTMLInputElement>(null);;useRef<HTMLInputElement>(null);;useRef<HTMLInput
           state={state}
           initialDate={bulkSleepInitialDate}
           onClose={() => setShowBulkSleepModal(false)}
-          onSave={(dateStr, sleepTime, wakeTime, sleepDurationMin) => {
+          onSave={(dateStr, sleepTime, wakeTime, sleepDurationMin, sleepStatus) => {
              const existing = state.dailyLogs?.[dateStr] || {};
+             const isNoSleep = sleepStatus === 'allnighter' || sleepStatus === 'insomnia';
              if (onUpdateState) {
                onUpdateState({
                  dailyLogs: {
@@ -1178,9 +1239,10 @@ useRef<HTMLInputElement>(null);;useRef<HTMLInputElement>(null);;useRef<HTMLInput
                      rating: 0,
                      reflection: '',
                      ...existing,
-                     sleepTime,
-                     wakeTime,
-                     sleepDurationMin
+                     sleepTime: isNoSleep ? undefined : sleepTime,
+                     wakeTime: isNoSleep ? undefined : wakeTime,
+                     sleepDurationMin: isNoSleep ? 0 : sleepDurationMin,
+                     sleepStatus: sleepStatus || 'slept'
                    }
                  }
                });
@@ -1220,14 +1282,16 @@ useRef<HTMLInputElement>(null);;useRef<HTMLInputElement>(null);;useRef<HTMLInput
         onHeatmapScaleChange={(value) => onUpdateState?.({ heatmapScaleMax: value })}
       />
 
-      {showDailySessionsDate && (
+      {(showDailySessionsDate || sessionSubsetFilter) && (
         <DailySessionsModal 
-          isOpen={!!showDailySessionsDate}
+          isOpen={Boolean(showDailySessionsDate || sessionSubsetFilter)}
           onClose={() => {
             setShowDailySessionsDate(null);
             setShowDailySessionsPeriod(undefined);
+            setSessionSubsetFilter(null);
           }}
           date={showDailySessionsDate}
+          sessionFilter={sessionSubsetFilter}
           history={processedHistory}
           dungeons={dungeons}
           majorDungeons={majorDungeons}
@@ -1236,9 +1300,26 @@ useRef<HTMLInputElement>(null);;useRef<HTMLInputElement>(null);;useRef<HTMLInput
           rewardPool={state.rewardPool || []}
           timeSettings={state.timeSettings}
           period={showDailySessionsPeriod}
-          includeRestTimeInTasks={state.includeRestTimeInTasks}
           tags={state.tags || []}
           onUpdateTags={(tags) => onUpdateState?.({ tags })}
+          locations={getWorkstationLocations(state)}
+          locationIcons={state.workstationLocationIcons}
+        />
+      )}
+
+      {editingRoutineSession && updateSession && (
+        <EditSessionModal
+          session={editingRoutineSession}
+          isOpen={!!editingRoutineSession}
+          onClose={() => setEditingRoutineSession(null)}
+          onSave={(id, updates) => {
+            updateSession(id, updates);
+            setEditingRoutineSession(null);
+          }}
+          dungeons={dungeons}
+          majorDungeons={majorDungeons}
+          locations={getWorkstationLocations(state)}
+          locationIcons={state.workstationLocationIcons}
         />
       )}
     </div>

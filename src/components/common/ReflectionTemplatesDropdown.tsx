@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import React, { useState, useRef } from 'react';
 import { LayoutTemplate, File, FileText, Save, X, Check } from 'lucide-react';
 import { ReflectionTemplate } from '../../types';
+import { PopoverPortal } from './PopoverPortal';
 import { cn } from '../../lib/utils';
 
 export interface ReflectionTemplatesDropdownProps {
@@ -32,6 +32,13 @@ export const ReflectionTemplatesDropdown: React.FC<ReflectionTemplatesDropdownPr
   const [templateToDelete, setTemplateToDelete] = useState<string | null>(null);
   const [isSavingTemplate, setIsSavingTemplate] = useState(false);
   const [newTemplateName, setNewTemplateName] = useState('');
+  const buttonRef = useRef<HTMLButtonElement>(null);
+
+  const handleClose = () => {
+    setShowTemplates(false);
+    setIsSavingTemplate(false);
+    setTemplateToDelete(null);
+  };
 
   const isAutoLoadEnabled = Boolean(autoLoadTemplateId);
 
@@ -97,7 +104,8 @@ export const ReflectionTemplatesDropdown: React.FC<ReflectionTemplatesDropdownPr
   return (
     <div className={cn("relative flex items-center h-7", className)}>
       <button
-        onClick={() => setShowTemplates(!showTemplates)}
+        ref={buttonRef}
+        onClick={() => (showTemplates ? handleClose() : setShowTemplates(true))}
         className={cn(
           "flex items-center justify-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium transition-all shadow-sm",
           showTemplates
@@ -111,26 +119,11 @@ export const ReflectionTemplatesDropdown: React.FC<ReflectionTemplatesDropdownPr
         <span className="text-xs">Templates</span>
       </button>
 
-      {/* Templates Dropdown Menu */}
-      <AnimatePresence>
-        {showTemplates && (
-          <>
-            {/* Click-outside backdrop */}
-            <div
-              className="fixed inset-0 z-40"
-              onClick={() => {
-                setShowTemplates(false);
-                setIsSavingTemplate(false);
-                setTemplateToDelete(null);
-              }}
-            />
-            <motion.div
-              initial={{ opacity: 0, y: -8, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -8, scale: 0.98 }}
-              transition={{ duration: 0.15 }}
-              className="absolute right-0 top-full mt-2 w-72 bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl shadow-black/80 z-50 overflow-hidden flex flex-col"
-            >
+      {/* Templates Dropdown Menu — through PopoverPortal so it clamps to the
+          viewport instead of sliding off the right edge on narrow screens. */}
+      {showTemplates && (
+        <PopoverPortal anchorElement={buttonRef.current} onRequestClose={handleClose}>
+          <div className="w-72 bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl shadow-black/80 overflow-hidden flex flex-col animate-in fade-in zoom-in-95 duration-150">
               {/* Mode Switcher Tabs */}
               <div className="flex border-b border-slate-800 p-1.5 bg-slate-950 gap-1.5 relative z-10">
                 <button
@@ -276,6 +269,9 @@ export const ReflectionTemplatesDropdown: React.FC<ReflectionTemplatesDropdownPr
                         if (e.key === 'Enter') {
                           handleSaveNewTemplate();
                         } else if (e.key === 'Escape') {
+                          // Cancel only the naming row; keep the menu itself open
+                          // (PopoverPortal's document-level Escape would close it).
+                          e.stopPropagation();
                           setIsSavingTemplate(false);
                         }
                       }}
@@ -308,10 +304,9 @@ export const ReflectionTemplatesDropdown: React.FC<ReflectionTemplatesDropdownPr
                   </button>
                 )}
               </div>
-            </motion.div>
-          </>
-        )}
-      </AnimatePresence>
+          </div>
+        </PopoverPortal>
+      )}
     </div>
   );
 };

@@ -21,22 +21,34 @@ export interface LocationIconOption {
   name: string;
   Icon: LucideIcon;
   colorClass: string;
+  hex: string;
 }
 
+/**
+ * Scheme 2 · Cool Brand Outer palette for physical Locations (outer ring & desk bars).
+ * Uses Scholar's Dungeon's native luminous cool brand accents (indigo / sky / purple / pink /
+ * cyan / violet / teal / slate) while inner-ring Tags span the full vivid spectrum
+ * (emerald / blue / rose / amber / orange / violet / fuchsia / lime).
+ * Each icon maps 1-to-1 to its exact hex color.
+ */
 export const LOCATION_ICON_OPTIONS: LocationIconOption[] = [
-  { id: 'home', name: 'Home / Room', Icon: Home, colorClass: 'text-amber-500' },
-  { id: 'building', name: 'Lab / Office', Icon: Building2, colorClass: 'text-indigo-400' },
-  { id: 'book', name: 'Library / Study', Icon: BookOpen, colorClass: 'text-emerald-400' },
-  { id: 'coffee', name: 'Cafe / Break', Icon: Coffee, colorClass: 'text-orange-400' },
-  { id: 'laptop', name: 'Tech / Desk', Icon: Laptop, colorClass: 'text-sky-400' },
-  { id: 'briefcase', name: 'Work / Business', Icon: Briefcase, colorClass: 'text-purple-400' },
-  { id: 'graduation-cap', name: 'Campus / School', Icon: GraduationCap, colorClass: 'text-rose-400' },
-  { id: 'trees', name: 'Park / Outdoor', Icon: Trees, colorClass: 'text-emerald-500' },
-  { id: 'sparkles', name: 'Focus / Quiet', Icon: Sparkles, colorClass: 'text-amber-400' },
-  { id: 'compass', name: 'Base / Studio', Icon: Compass, colorClass: 'text-teal-400' },
-  { id: 'atom', name: 'Science / Research', Icon: Atom, colorClass: 'text-cyan-400' },
-  { id: 'map-pin', name: 'General / Other', Icon: MapPin, colorClass: 'text-slate-400' },
+  { id: 'home', name: 'Home / Room', Icon: Home, colorClass: 'text-sky-400', hex: '#38BDF8' },
+  { id: 'building', name: 'Lab / Office', Icon: Building2, colorClass: 'text-indigo-500', hex: '#6366F1' },
+  { id: 'book', name: 'Library / Study', Icon: BookOpen, colorClass: 'text-purple-400', hex: '#C084FC' },
+  { id: 'coffee', name: 'Cafe / Break', Icon: Coffee, colorClass: 'text-pink-400', hex: '#F472B6' },
+  { id: 'laptop', name: 'Tech / Desk', Icon: Laptop, colorClass: 'text-cyan-400', hex: '#22D3EE' },
+  { id: 'briefcase', name: 'Work / Business', Icon: Briefcase, colorClass: 'text-indigo-400', hex: '#818CF8' },
+  { id: 'graduation-cap', name: 'Campus / School', Icon: GraduationCap, colorClass: 'text-violet-400', hex: '#A78BFA' },
+  { id: 'trees', name: 'Park / Outdoor', Icon: Trees, colorClass: 'text-teal-400', hex: '#2DD4BF' },
+  { id: 'sparkles', name: 'Focus / Quiet', Icon: Sparkles, colorClass: 'text-blue-400', hex: '#60A5FA' },
+  { id: 'compass', name: 'Base / Studio', Icon: Compass, colorClass: 'text-indigo-300', hex: '#A5B4FC' },
+  { id: 'atom', name: 'Science / Research', Icon: Atom, colorClass: 'text-sky-300', hex: '#7DD3FC' },
+  { id: 'map-pin', name: 'General / Other', Icon: MapPin, colorClass: 'text-slate-400', hex: '#94A3B8' },
 ];
+
+export function resolveLocationHex(locName?: string, customIcons?: Record<string, string>): string {
+  return resolveLocationIconOption(locName, customIcons).hex;
+}
 
 export function resolveLocationIconOption(locName?: string, customIcons?: Record<string, string>): LocationIconOption {
   if (locName && customIcons && customIcons[locName]) {
@@ -106,8 +118,16 @@ export const LocationIcon: React.FC<LocationIconProps> = ({
     option = resolveLocationIconOption(locName, customIcons);
   }
 
-  const { Icon, colorClass } = option;
-  return <Icon size={size} className={cn(colorClass, 'shrink-0', className)} />;
+  const { Icon, hex } = option;
+  // Preserve explicit caller text color overrides (e.g. muted inactive state `text-slate-500`)
+  const hasExplicitTextColor = /\btext-/.test(className || '');
+  return (
+    <Icon
+      size={size}
+      style={hasExplicitTextColor ? undefined : { color: hex }}
+      className={cn('shrink-0', className)}
+    />
+  );
 };
 
 interface LocationIconPickerProps {
@@ -125,7 +145,7 @@ export const LocationIconPicker: React.FC<LocationIconPickerProps> = ({
     <div className={cn("grid grid-cols-6 sm:grid-cols-12 gap-1.5 p-1.5 rounded-xl border border-slate-700/60 bg-slate-950/40 justify-items-center", className)}>
       {LOCATION_ICON_OPTIONS.map(opt => {
         const isSelected = selectedIconId === opt.id;
-        const { Icon, colorClass } = opt;
+        const { Icon, hex } = opt;
         return (
           <button
             key={opt.id}
@@ -136,10 +156,10 @@ export const LocationIconPicker: React.FC<LocationIconPickerProps> = ({
               "w-7.5 h-7.5 rounded-lg border transition-all flex items-center justify-center cursor-pointer",
               isSelected
                 ? "bg-slate-800 border-indigo-500 shadow-sm scale-105 ring-1 ring-indigo-500/50"
-                : "bg-transparent border-transparent hover:bg-slate-800 hover:border-slate-700/80 opacity-70 hover:opacity-100"
+                : "bg-transparent border-transparent hover:bg-slate-800 hover:border-slate-700/80 opacity-75 hover:opacity-100"
             )}
           >
-            <Icon size={14} className={cn(colorClass, "shrink-0")} />
+            <Icon size={14} style={{ color: hex }} className="shrink-0" />
           </button>
         );
       })}

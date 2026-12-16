@@ -1,4 +1,4 @@
-import { RewardCard, Talent, GachaPool, Quest } from './types';
+import { RewardCard, GachaPool } from './types';
 import { Sun, CloudLightning, Flame, BatteryLow, Sparkles, Brain, Coffee, Smile, Frown, Meh } from 'lucide-react';
 
 export const MOOD_OPTIONS = [
@@ -15,27 +15,6 @@ export const MOOD_OPTIONS = [
 ];
 
 export const DEFAULT_ENABLED_MOODS = ['great', 'good', 'neutral', 'bad', 'awful'];
-
-export const DEFAULT_QUESTS: Quest[] = [
-  // Daily Quests
-  { id: 'q_daily_1', title: 'Daily Warmup', description: 'Complete 1 task today', type: 'daily_sessions', target: 1, progress: 0, reward: { type: 'xp', amount: 50 }, completed: false, order: 1, isAchievement: false },
-  { id: 'q_daily_2', title: 'Daily Grind', description: 'Complete 3 tasks today', type: 'daily_sessions', target: 3, progress: 0, reward: { type: 'coins', amount: 10 }, completed: false, order: 2, isAchievement: false },
-  { id: 'q_daily_3', title: 'Daily Master', description: 'Complete 5 tasks today', type: 'daily_sessions', target: 5, progress: 0, reward: { type: 'item', amount: 1, itemName: 'Small Wallet' }, completed: false, order: 3, isAchievement: false },
-  
-  // Weekly Quests
-  { id: 'q_weekly_1', title: 'Weekly Scholar', description: 'Complete 10 tasks this week', type: 'weekly_sessions', target: 10, progress: 0, reward: { type: 'xp', amount: 300 }, completed: false, order: 4, isAchievement: false },
-  { id: 'q_weekly_2', title: 'Weekly Dedication', description: 'Complete 25 tasks this week', type: 'weekly_sessions', target: 25, progress: 0, reward: { type: 'coins', amount: 50 }, completed: false, order: 5, isAchievement: false },
-  
-  // Monthly Quests
-  { id: 'q_monthly_1', title: 'Monthly Marathon', description: 'Complete 50 tasks this month', type: 'monthly_sessions', target: 50, progress: 0, reward: { type: 'talentPoint', amount: 1 }, completed: false, order: 6, isAchievement: false },
-  
-  // Achievements
-  { id: 'a_total_10', title: 'First Steps', description: 'Complete 10 tasks in total', type: 'total_sessions', target: 10, progress: 0, reward: { type: 'coins', amount: 20 }, completed: false, order: 11, isAchievement: true },
-  { id: 'a_total_50', title: 'Getting Serious', description: 'Complete 50 tasks in total', type: 'total_sessions', target: 50, progress: 0, reward: { type: 'xp', amount: 500 }, completed: false, order: 12, isAchievement: true },
-  { id: 'a_total_100', title: 'Centurion', description: 'Complete 100 tasks in total', type: 'total_sessions', target: 100, progress: 0, reward: { type: 'talentPoint', amount: 1 }, completed: false, order: 13, isAchievement: true },
-  { id: 'a_streak_3', title: 'Warming Up', description: 'Maintain a 3-day streak', type: 'consecutive_days', target: 3, progress: 0, reward: { type: 'coins', amount: 15 }, completed: false, order: 14, isAchievement: true },
-  { id: 'a_streak_7', title: 'Unstoppable', description: 'Maintain a 7-day streak', type: 'consecutive_days', target: 7, progress: 0, reward: { type: 'item', amount: 1, itemName: 'Death Defying Gold Medal' }, completed: false, order: 15, isAchievement: true },
-];
 
 export const INITIAL_REWARD_POOL: RewardCard[] = [
   // ===== Common: 50 total =====
@@ -68,7 +47,7 @@ export const INITIAL_REWARD_POOL: RewardCard[] = [
     limitPeriodDays: 1
   },
 
-  // ===== Uncommon: 25 total =====
+  // ===== Uncommon: 25 total (2 x 12.5) =====
   {
     id: 'two_coppers',
     name: 'Two Coppers',
@@ -76,7 +55,7 @@ export const INITIAL_REWARD_POOL: RewardCard[] = [
     rarity: 'uncommon',
     type: 'coins',
     amount: 2,
-    weight: 8.33
+    weight: 12.5
   },
   {
     id: 'study_gem',
@@ -85,17 +64,7 @@ export const INITIAL_REWARD_POOL: RewardCard[] = [
     rarity: 'uncommon',
     type: 'xp',
     amount: 20,
-    weight: 8.33
-  },
-  {
-    id: 'page_marker',
-    name: 'Page Marker',
-    description: 'Next Coins +5%',
-    rarity: 'uncommon',
-    type: 'item',
-    itemType: 'coin_bonus_percent',
-    amount: 5,
-    weight: 8.34
+    weight: 12.5
   },
 
   // ===== Rare: 15 total =====
@@ -128,7 +97,7 @@ export const INITIAL_REWARD_POOL: RewardCard[] = [
     weight: 5
   },
 
-  // ===== Epic: 8 total =====
+  // ===== Epic: 8 total (2 x 4) =====
   {
     id: 'small_wallet',
     name: 'Small Wallet',
@@ -136,17 +105,7 @@ export const INITIAL_REWARD_POOL: RewardCard[] = [
     rarity: 'epic',
     type: 'coins',
     amount: 5,
-    weight: 2.67
-  },
-  {
-    id: 'bookmark',
-    name: 'Bookmark',
-    description: 'Next Coins +10%',
-    rarity: 'epic',
-    type: 'item',
-    itemType: 'coin_bonus_percent',
-    amount: 10,
-    weight: 2.67
+    weight: 4
   },
   {
     id: 'five_minute_scroll',
@@ -154,24 +113,12 @@ export const INITIAL_REWARD_POOL: RewardCard[] = [
     description: 'Take a timed 5-minute scroll break, then return to your next task',
     rarity: 'epic',
     type: 'text',
-    weight: 2.66,
+    weight: 4,
     limitCount: 2,
     limitPeriodDays: 1
   },
 
-  // ===== Legendary: 1.5 total =====
-  {
-    id: 'talent_shard',
-    name: 'Talent Shard',
-    description: 'Talent scroll piece (1/3)',
-    rarity: 'legendary',
-    type: 'item',
-    itemType: 'talent_shard',
-    amount: 1,
-    weight: 0.75,
-    limitCount: 3,
-    limitPeriodDays: 3
-  },
+  // ===== Legendary: 1.5 total (single survivor) =====
   {
     id: 'death_gold',
     name: 'Death Defying Medal',
@@ -180,7 +127,7 @@ export const INITIAL_REWARD_POOL: RewardCard[] = [
     type: 'item',
     itemType: 'death_defying_medal',
     amount: 1,
-    weight: 0.75,
+    weight: 1.5,
     limitCount: 1,
     limitPeriodDays: 3
   },
@@ -206,23 +153,6 @@ export const INITIAL_REWARD_POOL: RewardCard[] = [
     limitCount: 1,
     limitPeriodDays: 7
   }
-];
-
-export const TALENTS: Talent[] = [
-  // Branch A: Truth Crown
-  { id: 'a1', name: 'Mind Lubrication', description: 'Base XP +10% per task', branch: 'A', tier: 1, cost: 1, effect: 'xp_10', icon: 'BicepsFlexed', unlocked: false, active: false },
-  { id: 'a2', name: 'Flow Experience α', description: 'Accumulate 8 hours of focus time in one day to claim 200 XP.', branch: 'A', tier: 2, cost: 2, effect: 'daily_16_xp', icon: 'BrainCircuit', unlocked: false, active: false },
-  { id: 'a3', name: 'Perfect Theory', description: 'Accumulate 4 hours of focus time. Yields (20 * Streak) XP. Streak caps at 10 days.', branch: 'A', tier: 3, cost: 3, effect: 'streak_xp', icon: 'Rocket', unlocked: false, active: false },
-  
-  // Branch B: Golden Law
-  { id: 'b1', name: 'Alchemy', description: 'Base coins +15% per task', branch: 'B', tier: 1, cost: 1, effect: 'coin_15_perc', icon: 'Pickaxe', unlocked: false, active: false },
-  { id: 'b2', name: 'Flow Experience β', description: 'Accumulate 8 hours of focus time in one day to claim 50 Coins.', branch: 'B', tier: 2, cost: 2, effect: 'daily_16_coin', icon: 'BrainCog', unlocked: false, active: false },
-  { id: 'b3', name: 'Bounty Decree', description: 'Accumulate 4 hours of focus time. Yields (10 * Streak) Coins. Streak caps at 10 days.', branch: 'B', tier: 3, cost: 3, effect: 'streak_coin', icon: 'Goal', unlocked: false, active: false },
-
-  // Branch C: Fate Dice
-  { id: 'c1', name: 'Extra Chance', description: 'Loot choice becomes 4-of-1', branch: 'C', tier: 1, cost: 1, effect: 'loot_4', icon: 'HeartPlus', unlocked: false, active: false },
-  { id: 'c2', name: 'Shuffler', description: '1 free reroll per chest draw', branch: 'C', tier: 2, cost: 2, effect: 'loot_reroll', icon: 'Dices', unlocked: false, active: false },
-  { id: 'c3', name: 'Critical Intuition', description: '5% chance for 5x coins', branch: 'C', tier: 3, cost: 3, effect: 'coin_crit', icon: 'HandCoins', unlocked: false, active: false },
 ];
 
 export const INITIAL_GACHA: GachaPool[] = [

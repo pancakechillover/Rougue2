@@ -1,19 +1,20 @@
 import type { TagColor, Dungeon, MajorDungeon, StudySession, TodayTodo } from '../types';
 
 export const TAG_COLORS: TagColor[] = [
-  'indigo',
-  'sky',
-  'amber',
-  'rose',
-  'violet',
-  'cyan',
   'teal',
+  'sky',
+  'rose',
+  'amber',
+  'cyan',
+  'violet',
   'fuchsia',
+  'indigo',
 ];
 
 export const TAG_COLOR_STYLES: Record<
   TagColor,
   {
+    label: string;
     bg: string;
     text: string;
     border: string;
@@ -22,31 +23,26 @@ export const TAG_COLOR_STYLES: Record<
     activeBg: string;
   }
 > = {
-  indigo: {
-    bg: 'bg-indigo-500/15',
-    text: 'tag-text-indigo text-indigo-300',
-    border: 'border-indigo-500/35',
-    dot: 'bg-indigo-500',
-    hex: '#6366f1',
-    activeBg: 'tag-active-indigo bg-indigo-500/25 border-indigo-500 text-white shadow-sm ring-1 ring-indigo-500/30',
+  teal: {
+    label: 'Emerald',
+    bg: 'bg-emerald-500/15',
+    text: 'tag-text-teal text-emerald-300',
+    border: 'border-emerald-500/35',
+    dot: 'bg-emerald-400',
+    hex: '#34d399',
+    activeBg: 'tag-active-teal bg-emerald-500/25 border-emerald-500 text-white shadow-sm ring-1 ring-emerald-500/30',
   },
   sky: {
-    bg: 'bg-sky-500/15',
-    text: 'tag-text-sky text-sky-300',
-    border: 'border-sky-500/35',
-    dot: 'bg-sky-500',
-    hex: '#0ea5e9',
-    activeBg: 'tag-active-sky bg-sky-500/25 border-sky-500 text-white shadow-sm ring-1 ring-sky-500/30',
-  },
-  amber: {
-    bg: 'bg-amber-500/15',
-    text: 'tag-text-amber text-amber-300',
-    border: 'border-amber-500/35',
-    dot: 'bg-amber-500',
-    hex: '#f59e0b',
-    activeBg: 'tag-active-amber bg-amber-500/25 border-amber-500 text-white shadow-sm ring-1 ring-amber-500/30',
+    label: 'Blue',
+    bg: 'bg-blue-500/15',
+    text: 'tag-text-sky text-blue-300',
+    border: 'border-blue-500/35',
+    dot: 'bg-blue-500',
+    hex: '#3b82f6',
+    activeBg: 'tag-active-sky bg-blue-500/25 border-blue-500 text-white shadow-sm ring-1 ring-blue-500/30',
   },
   rose: {
+    label: 'Rose',
     bg: 'bg-rose-500/15',
     text: 'tag-text-rose text-rose-300',
     border: 'border-rose-500/35',
@@ -54,7 +50,26 @@ export const TAG_COLOR_STYLES: Record<
     hex: '#f43f5e',
     activeBg: 'tag-active-rose bg-rose-500/25 border-rose-500 text-white shadow-sm ring-1 ring-rose-500/30',
   },
+  amber: {
+    label: 'Amber',
+    bg: 'bg-amber-400/15',
+    text: 'tag-text-amber text-amber-300',
+    border: 'border-amber-400/35',
+    dot: 'bg-amber-400',
+    hex: '#fbbf24',
+    activeBg: 'tag-active-amber bg-amber-500/25 border-amber-500 text-white shadow-sm ring-1 ring-amber-500/30',
+  },
+  cyan: {
+    label: 'Orange',
+    bg: 'bg-orange-500/15',
+    text: 'tag-text-cyan text-orange-300',
+    border: 'border-orange-500/35',
+    dot: 'bg-orange-500',
+    hex: '#f97316',
+    activeBg: 'tag-active-cyan bg-orange-500/25 border-orange-500 text-white shadow-sm ring-1 ring-orange-500/30',
+  },
   violet: {
+    label: 'Violet',
     bg: 'bg-violet-500/15',
     text: 'tag-text-violet text-violet-300',
     border: 'border-violet-500/35',
@@ -62,29 +77,23 @@ export const TAG_COLOR_STYLES: Record<
     hex: '#8b5cf6',
     activeBg: 'tag-active-violet bg-violet-500/25 border-violet-500 text-white shadow-sm ring-1 ring-violet-500/30',
   },
-  cyan: {
-    bg: 'bg-cyan-500/15',
-    text: 'tag-text-cyan text-cyan-300',
-    border: 'border-cyan-500/35',
-    dot: 'bg-cyan-500',
-    hex: '#06b6d4',
-    activeBg: 'tag-active-cyan bg-cyan-500/25 border-cyan-500 text-white shadow-sm ring-1 ring-cyan-500/30',
-  },
-  teal: {
-    bg: 'bg-teal-500/15',
-    text: 'tag-text-teal text-teal-300',
-    border: 'border-teal-500/35',
-    dot: 'bg-teal-500',
-    hex: '#14b8a6',
-    activeBg: 'tag-active-teal bg-teal-500/25 border-teal-500 text-white shadow-sm ring-1 ring-teal-500/30',
-  },
   fuchsia: {
+    label: 'Fuchsia',
     bg: 'bg-fuchsia-500/15',
     text: 'tag-text-fuchsia text-fuchsia-300',
     border: 'border-fuchsia-500/35',
     dot: 'bg-fuchsia-500',
     hex: '#d946ef',
     activeBg: 'tag-active-fuchsia bg-fuchsia-500/25 border-fuchsia-500 text-white shadow-sm ring-1 ring-fuchsia-500/30',
+  },
+  indigo: {
+    label: 'Lime',
+    bg: 'bg-lime-500/15',
+    text: 'tag-text-indigo text-lime-300',
+    border: 'border-lime-500/35',
+    dot: 'bg-lime-400',
+    hex: '#a3e635',
+    activeBg: 'tag-active-indigo bg-lime-500/25 border-lime-500 text-white shadow-sm ring-1 ring-lime-500/30',
   },
 };
 

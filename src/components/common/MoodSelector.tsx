@@ -22,7 +22,7 @@ export const MoodSelector: React.FC<MoodSelectorProps> = ({
 
   if (variant === 'chips') {
     return (
-      <div className={cn("flex gap-2 overflow-x-auto pb-1 custom-scrollbar items-center", className)}>
+      <div className={cn("flex gap-2 overflow-x-auto pt-0.5 pb-1 custom-scrollbar items-center", className)}>
         {options.map((m) => {
           const isSelected = value === m.id;
           const Icon = m.icon;
@@ -34,9 +34,14 @@ export const MoodSelector: React.FC<MoodSelectorProps> = ({
               className={cn(
                 "flex items-center gap-1.5 px-3 py-1.5 rounded-xl border transition-all whitespace-nowrap",
                 isSelected
-                  ? `${m.bg} ${m.border} ${m.color} scale-105 shadow-lg font-bold`
+                  ? `${m.bg} ${m.border} ${m.color} font-bold`
                   : "bg-slate-900 border-slate-700 text-slate-500 hover:bg-slate-800 hover:text-slate-300"
               )}
+              // The row scrolls horizontally, and a scroll container clips the
+              // vertical axis too. Enlarging the selected chip therefore cut its
+              // top edge off. An inset outline marks the selection without
+              // pushing a single pixel outside the button's own box.
+              style={isSelected ? { outline: '2px solid currentColor', outlineOffset: '-2px' } : undefined}
               title={`Select ${m.label}`}
             >
               <Icon size={14} />

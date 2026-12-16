@@ -32,6 +32,7 @@ interface RewardHistoryProps {
   appState: AppState;
   onToggleRedeemed: (id: string) => void;
   consumeInventoryItem: (id: string) => void;
+  embedded?: boolean;
 }
 
 type FilterTab = 'all' | 'treasures' | 'custom' | 'economy' | 'inventory';
@@ -40,8 +41,11 @@ type SourceFilter = 'all' | 'Explore' | 'Gacha' | 'Shop' | 'LevelUp';
 type StatusFilter = 'all' | 'redeemed' | 'pending';
 type RarityFilter = 'all' | 'COMMON' | 'RARE' | 'EPIC' | 'LASTONE';
 
-export const RewardHistory: React.FC<RewardHistoryProps> = ({ history, transactionHistory = [], appState, onToggleRedeemed, consumeInventoryItem }) => {
+export const RewardHistory: React.FC<RewardHistoryProps> = ({ history, transactionHistory = [], appState, onToggleRedeemed, consumeInventoryItem, embedded = false }) => {
   const [activeTab, setActiveTab] = useState<FilterTab | 'menu'>(() => {
+    // Inside Settings the section should always open on the three-compartment
+    // menu, not on whichever sub-page was last open in the old standalone Vault.
+    if (embedded) return 'menu';
     const saved = localStorage.getItem('vault_last_view');
     if (saved === 'treasures' || saved === 'custom') {
       return 'all';
@@ -134,11 +138,59 @@ useMemo(() => {
     return { treasures, custom, pending };
   }, [history]);;
   if (activeTab === 'menu') {
+    if (embedded) {
+      return (
+        <div className="bg-slate-900/50 border border-slate-800 rounded-2xl overflow-hidden divide-y divide-slate-800/60">
+          <button
+            onClick={() => setTabAndSave('all')}
+            className="w-full flex items-center gap-3 px-4 py-3.5 hover:bg-slate-800/40 transition-colors text-left group"
+          >
+            <div className="w-9 h-9 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 shrink-0">
+              <History size={16} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-[13px] font-semibold text-slate-100 truncate">All Rewards</div>
+              <div className="text-[11px] text-slate-500 truncate">Complete history of all acquisitions.</div>
+            </div>
+            <ChevronRight size={15} className="text-slate-600 group-hover:text-slate-400 shrink-0" />
+          </button>
+
+          <button
+            onClick={() => setTabAndSave('economy')}
+            className="w-full flex items-center gap-3 px-4 py-3.5 hover:bg-slate-800/40 transition-colors text-left group"
+          >
+            <div className="w-9 h-9 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 shrink-0">
+              <Coins size={16} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-[13px] font-semibold text-slate-100 truncate">Economy Log</div>
+              <div className="text-[11px] text-slate-500 truncate">Transaction history of Gold and XP.</div>
+            </div>
+            <ChevronRight size={15} className="text-slate-600 group-hover:text-slate-400 shrink-0" />
+          </button>
+
+          <button
+            onClick={() => setTabAndSave('inventory')}
+            className="w-full flex items-center gap-3 px-4 py-3.5 hover:bg-slate-800/40 transition-colors text-left group"
+          >
+            <div className="w-9 h-9 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400 shrink-0">
+              <Package size={16} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-[13px] font-semibold text-slate-100 truncate">Item Inventory</div>
+              <div className="text-[11px] text-slate-500 truncate">Manage consumable items and medals.</div>
+            </div>
+            <ChevronRight size={15} className="text-slate-600 group-hover:text-slate-400 shrink-0" />
+          </button>
+        </div>
+      );
+    }
+
     return (
       <div className="w-full space-y-6 sm:space-y-8">
         <PageHeader 
-          title="Reward Vault"
-          description="Select a vault compartment to view."
+          title="Reward Log"
+          description="Select a log compartment to view."
           icon={History}
         />
         <div className="grid grid-cols-1 gap-4 max-w-3xl">
@@ -187,7 +239,28 @@ useMemo(() => {
 
   return (
     <div className="w-full space-y-6 sm:space-y-8">
-      {activeTab === 'economy' ? (
+      {embedded ? (
+        <div className="pb-2">
+          <div className="flex items-center justify-between gap-3">
+            <div className={cn(
+              'flex items-center gap-2.5',
+              activeTab === 'economy' ? 'text-emerald-400' : activeTab === 'inventory' ? 'text-blue-400' : 'text-indigo-400'
+            )}>
+              {activeTab === 'economy' ? <Coins size={20} /> : activeTab === 'inventory' ? <Package size={20} /> : <History size={20} />}
+              <h4 className="text-lg font-bold uppercase tracking-widest pr-1">
+                {activeTab === 'economy' ? 'Economy Log' : activeTab === 'inventory' ? 'Item Inventory' : 'All Rewards'}
+              </h4>
+            </div>
+            <button
+              onClick={() => setTabAndSave('menu')}
+              className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-slate-500 hover:text-indigo-300 transition-colors shrink-0"
+            >
+              <ArrowLeft size={13} />
+              Back to Log
+            </button>
+          </div>
+        </div>
+      ) : activeTab === 'economy' ? (
         <PageHeader 
           title="Economy Log"
           description="Comprehensive history of all Gold Coins and Experience Points acquired and spent."
@@ -198,14 +271,14 @@ useMemo(() => {
               className="p-2 sm:px-4 sm:py-2.5 bg-slate-900 rounded-xl border border-slate-800 text-slate-400 hover:text-white hover:border-indigo-500 transition-all flex items-center gap-2 group shrink-0"
             >
               <ArrowLeft size={18} className="group-hover:-translate-x-1 transition-transform" />
-              <span className="hidden sm:block text-xs font-bold uppercase tracking-widest">Back to Vault</span>
+              <span className="hidden sm:block text-xs font-bold uppercase tracking-widest">Back to Log</span>
             </button>
           }
         />
       ) : activeTab === 'inventory' ? (
         <PageHeader 
           title="Item Inventory"
-          description="View and manage your active consumable items, shards, and special medals."
+          description="View and manage your active consumable items, scrolls, and special medals."
           icon={Package}
           action={
             <button 
@@ -213,7 +286,7 @@ useMemo(() => {
               className="p-2 sm:px-4 sm:py-2.5 bg-slate-900 rounded-xl border border-slate-800 text-slate-400 hover:text-white hover:border-indigo-500 transition-all flex items-center gap-2 group shrink-0"
             >
               <ArrowLeft size={18} className="group-hover:-translate-x-1 transition-transform" />
-              <span className="hidden sm:block text-xs font-bold uppercase tracking-widest">Back to Vault</span>
+              <span className="hidden sm:block text-xs font-bold uppercase tracking-widest">Back to Log</span>
             </button>
           }
         />
@@ -228,7 +301,7 @@ useMemo(() => {
               className="p-2 sm:px-4 sm:py-2.5 bg-slate-900 rounded-xl border border-slate-800 text-slate-400 hover:text-white hover:border-indigo-500 transition-all flex items-center gap-2 group shrink-0"
             >
               <ArrowLeft size={18} className="group-hover:-translate-x-1 transition-transform" />
-              <span className="hidden sm:block text-xs font-bold uppercase tracking-widest">Back to Vault</span>
+              <span className="hidden sm:block text-xs font-bold uppercase tracking-widest">Back to Log</span>
             </button>
           }
         />
@@ -439,8 +512,8 @@ useMemo(() => {
                         {item.type === 'coins' ? <Coins size={18} className="text-amber-400" /> :
                          item.type === 'xp' ? <Zap size={18} className="text-indigo-400" /> :
                          item.type === 'item' ? (
-                           item.itemType === 'talent_shard' ? <Trophy size={18} className="text-purple-400" /> :
                            item.itemType === 'death_defying_medal' ? <Trophy size={18} className="text-amber-400" /> :
+                           item.itemType === 'talentPoint' ? <Trophy size={18} className="text-indigo-400" /> :
                            <Package size={18} className="text-indigo-400" />
                          ) :
                          <Scroll size={18} className="text-slate-400" />}
@@ -452,7 +525,7 @@ useMemo(() => {
                           <span className="font-bold text-slate-100 group-hover:text-indigo-400 transition-colors text-sm">
                             {item.name}
                           </span>
-                          {item.amount && item.amount > 1 && item.type !== 'coins' && item.type !== 'xp' && item.itemType !== 'xp_bonus_percent' && item.itemType !== 'coin_bonus_percent' && item.itemType !== 'double_xp' && item.itemType !== 'double_coin' && (
+                          {item.amount && item.amount > 1 && item.type !== 'coins' && item.type !== 'xp' && item.itemType !== 'xp_bonus_percent' && item.itemType !== 'double_xp' && (
                             <span className="text-[10px] font-black text-indigo-400">x{item.amount}</span>
                           )}
                         </div>
@@ -461,11 +534,9 @@ useMemo(() => {
                            item.type === 'xp' ? `+${item.amount} experience points` :
                            item.type === 'item' ? (
                              item.itemType === 'double_xp' ? "Double XP" :
-                             item.itemType === 'double_coin' ? "Double Coins" :
-                             item.itemType === 'talent_shard' ? "Unlock talents" :
                              item.itemType === 'death_defying_medal' ? "Streak shield" :
+                             item.itemType === 'talentPoint' ? "Talent Scroll" :
                              item.itemType === 'xp_bonus_percent' ? `+${item.amount}% XP` :
-                             item.itemType === 'coin_bonus_percent' ? `+${item.amount}% Coins` :
                              "Dungeon item"
                            ) : "Message reward"}
                         </span>

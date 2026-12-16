@@ -21,10 +21,10 @@ import {
 import { AppState, StudySession, ReflectionTemplate, ChartLayerSelection } from '../../../types';
 import { DatePicker } from '../../common/DatePicker';
 import { StatsOverviewCards } from './StatsOverviewCards';
-import { DailyPieChart } from '../DailyPieChart';
 import { DailyRecordCard } from './DailyRecordCard';
 import { ChartLayerFilterDropdown, DEFAULT_CHART_LAYERS } from './ChartLayerFilterDropdown';
 import { PopoverPortal } from '../../common/PopoverPortal';
+import { DurationText } from '../../common/DurationText';
 
 /**
  * Frame of the daily-column hover card.
@@ -70,7 +70,7 @@ interface StatsDailySectionProps {
   onOpenJournal?: (dateStr?: string) => void;
 }
 
-const CustomDailyTooltip = ({ active, payload, label, dateTimestamp, allData, activeChart, chartId, formatDuration }: any) => {
+const CustomDailyTooltip = ({ active, payload, label, dateTimestamp, allData, activeChart, chartId }: any) => {
   const containerRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
@@ -145,7 +145,7 @@ const CustomDailyTooltip = ({ active, payload, label, dateTimestamp, allData, ac
           {data.sessions > 0 ? (
             <div className="flex justify-between gap-4 text-xs mb-2">
               <span className="text-slate-400">Time</span>
-              <span className="text-indigo-400 font-bold">{formatDuration(data.sessions)}</span>
+              <span className="text-indigo-400"><DurationText minutes={data.sessions} /></span>
             </div>
           ) : (
             <p className="text-slate-500 italic text-xs mb-2">No activity</p>
@@ -228,9 +228,6 @@ export const StatsDailySection: React.FC<StatsDailySectionProps> = ({
   handleChartClick,
   dailyTimeAxis,
   formatTimeTick,
-  dailySessions,
-  dungeons = [],
-  majorDungeons = [],
   state,
   currentLog,
   showReflection,
@@ -527,23 +524,6 @@ export const StatsDailySection: React.FC<StatsDailySectionProps> = ({
           </div>
         )}
         
-        {(viewOpts.showDailyDonut) && (
-          <DailyPieChart 
-            date={dailyDate} 
-            sessions={dailySessions} 
-            dungeons={dungeons} 
-            majorDungeons={majorDungeons} 
-            tags={state.tags || []}
-            mode={viewOpts.dailyDonutMode || 'compact'} 
-            onChangeMode={
-              onUpdateState
-                ? (nextMode) => onUpdateState({ statsViewOpts: { ...viewOpts, dailyDonutMode: nextMode } })
-                : undefined
-            }
-            includeRestTimeInTasks={!!state.includeRestTimeInTasks}
-            timeSettings={state.timeSettings}
-          />
-        )}
       </div>
 
       {/* Daily Log Section */}

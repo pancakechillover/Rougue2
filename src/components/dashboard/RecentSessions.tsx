@@ -2,30 +2,111 @@ import React, { useState, useMemo, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { History, Clock, Trophy, Edit2, Trash2, Filter, Search, X, SearchX, Calendar, Sword, ChevronUp, ChevronDown, Zap, Layers, Download, Brain, Wind, Sunrise, Sun, Moon, Star } from 'lucide-react';
 import { StudySession, Dungeon, MajorDungeon, RewardCard, TimeSettings } from '../../types';
-import { cn, getSessionEffectiveMinutes, getSettlementStart, getSettlementEnd } from '../../lib/utils';
-import { format, parseISO, isAfter, isBefore } from 'date-fns';
+import { cn, getSessionEffectiveMinutes, getSessionStartTime, getSessionEndTime } from '../../lib/utils';
+import { format, parseISO } from 'date-fns';
+import {
+  filterRecentSessionsList,
+  getSessionsForRecentExport,
+  hasActiveRecentSessionFilter,
+  RecentSessionFilterCriteria,
+  resolveMatchingDungeonIds,
+} from '../../lib/recentSessionsFilter';
+export {
+  filterRecentSessionsList,
+  getSessionsForRecentExport,
+  hasActiveRecentSessionFilter,
+  resolveMatchingDungeonIds,
+};
+export type { RecentSessionFilterCriteria };
 import { SpinnerInput } from '../common/SpinnerInput';
 import { DatePicker } from '../common/DatePicker';
 import { BulkSessionModal } from '../modals/BulkSessionModal';
+import type { BulkCreatePayload } from '../../lib/bulkSessions';
 import { ConfirmModal } from '../modals/ConfirmModal';
 import { EditSessionModal } from '../modals/EditSessionModal';
+import { ExpeditionSelect } from '../common/ExpeditionSelect';
+
+function formatSessionSpan(session: StudySession): string {
+  const start = new Date(getSessionStartTime(session));
+  const end = new Date(getSessionEndTime(session));
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+    const fallback = getSessionEndTime(session);
+    return fallback ? format(parseISO(fallback), 'MM/dd HH:mm') : '—';
+  }
+  const sameDay = format(start, 'yyyy-MM-dd') === format(end, 'yyyy-MM-dd');
+  return sameDay
+    ? `${format(start, 'MM/dd HH:mm')}–${format(end, 'HH:mm')}`
+    : `${format(start, 'MM/dd HH:mm')}–${format(end, 'MM/dd HH:mm')}`;
+}
+
+export interface LiveSessionInfo {
+  startTime: number;
+  focusDuration: number;
+  restDuration: number;
+  dungeonId: string | null;
+}
 
 interface RecentSessionsProps {
   history: StudySession[];
+  liveSession?: LiveSessionInfo | null;
   dungeons: Dungeon[];
   majorDungeons: MajorDungeon[];
   updateSession: (id: string, updates: Partial<StudySession>) => void;
   deleteSession: (id: string) => void;
-  bulkCreateSessions?: (data: { count: number, objectiveId: string, startTime: string, endTime: string, focusDuration?: number, restDuration?: number }) => void;
+  bulkCreateSessions?: (data: BulkCreatePayload) => void;
   bulkDeleteSessions?: (data: { startTime?: string, endTime?: string, sessionIds?: string[] }) => void;
   bulkUpdateSessions?: (sessionIds: string[], updates: Partial<StudySession> | ((session: StudySession) => Partial<StudySession>)) => void;
   rewardPool: RewardCard[];
   timeSettings?: TimeSettings;
-  includeRestTimeInTasks?: boolean;
+  locations?: string[];
+  locationIcons?: Record<string, string>;
+}
+
+const RECENT_SESSIONS_PREFS_KEY = 'scholars_dungeon_recent_sessions_prefs';
+
+interface RecentSessionsPrefs {
+  searchTerm: string;
+  filterDungeon: string;
+  showFilters: boolean;
+  dateRange: { start: string; end: string };
+  durationRange: { min: string; max: string };
+  sortConfig: {
+    key: keyof StudySession | 'dungeon' | 'date';
+    direction: 'asc' | 'desc' | null;
+  };
+  showAll: boolean;
+}
+
+const DEFAULT_PREFS: RecentSessionsPrefs = {
+  searchTerm: '',
+  filterDungeon: 'all',
+  showFilters: false,
+  dateRange: { start: '', end: '' },
+  durationRange: { min: '', max: '' },
+  sortConfig: { key: 'date', direction: 'desc' },
+  showAll: false,
+};
+
+function loadRecentSessionsPrefs(): RecentSessionsPrefs {
+  try {
+    const raw = sessionStorage.getItem(RECENT_SESSIONS_PREFS_KEY);
+    if (!raw) return DEFAULT_PREFS;
+    const parsed = JSON.parse(raw);
+    return {
+      ...DEFAULT_PREFS,
+      ...parsed,
+      dateRange: { ...DEFAULT_PREFS.dateRange, ...(parsed?.dateRange || {}) },
+      durationRange: { ...DEFAULT_PREFS.durationRange, ...(parsed?.durationRange || {}) },
+      sortConfig: { ...DEFAULT_PREFS.sortConfig, ...(parsed?.sortConfig || {}) },
+    };
+  } catch {
+    return DEFAULT_PREFS;
+  }
 }
 
 export const RecentSessions: React.FC<RecentSessionsProps> = ({
   history,
+  liveSession,
   dungeons,
   majorDungeons,
   updateSession,
@@ -35,22 +116,38 @@ export const RecentSessions: React.FC<RecentSessionsProps> = ({
   bulkUpdateSessions,
   rewardPool,
   timeSettings,
-  includeRestTimeInTasks = false
+  locations,
+  locationIcons
 }) => {
-  const [showPeriodicSplits, setShowPeriodicSplits] = useState(true);
+  const initialPrefs = useMemo(() => loadRecentSessionsPrefs(), []);
   const [editingSession, setEditingSession] = useState<StudySession | null>(null);
   const [sessionToDelete, setSessionToDelete] = useState<StudySession | null>(null);
   const [viewingRewardName, setViewingRewardName] = useState<string | null>(null);
   const [showBulkModal, setShowBulkModal] = useState(false);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [filterDungeon, setFilterDungeon] = useState<string>('all');
-  const [showFilters, setShowFilters] = useState(false);
-  const [dateRange, setDateRange] = useState({ start: '', end: '' });
-  const [durationRange, setDurationRange] = useState({ min: '', max: '' });
-  const [sortConfig, setSortConfig] = useState<{ 
-    key: keyof StudySession | 'dungeon' | 'date'; 
-    direction: 'asc' | 'desc' | null 
-  }>({ key: 'date', direction: 'desc' });
+  const [searchTerm, setSearchTerm] = useState(initialPrefs.searchTerm);
+  const [filterDungeon, setFilterDungeon] = useState<string>(initialPrefs.filterDungeon);
+  const [showFilters, setShowFilters] = useState(initialPrefs.showFilters);
+  const [dateRange, setDateRange] = useState(initialPrefs.dateRange);
+  const [durationRange, setDurationRange] = useState(initialPrefs.durationRange);
+  const [sortConfig, setSortConfig] = useState<RecentSessionsPrefs['sortConfig']>(initialPrefs.sortConfig);
+  const [showAll, setShowAll] = useState(initialPrefs.showAll);
+
+  React.useEffect(() => {
+    try {
+      const prefs: RecentSessionsPrefs = {
+        searchTerm,
+        filterDungeon,
+        showFilters,
+        dateRange,
+        durationRange,
+        sortConfig,
+        showAll,
+      };
+      sessionStorage.setItem(RECENT_SESSIONS_PREFS_KEY, JSON.stringify(prefs));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [searchTerm, filterDungeon, showFilters, dateRange, durationRange, sortConfig, showAll]);
 
   // Extract all hashtags from history
   const allHashtags = useMemo(() => {
@@ -126,11 +223,17 @@ export const RecentSessions: React.FC<RecentSessionsProps> = ({
       let valB: any;
 
       if (sortConfig.key === 'date') {
-        valA = new Date(a.timestamp).getTime();
-        valB = new Date(b.timestamp).getTime();
+        valA = new Date(getSessionEndTime(a)).getTime();
+        valB = new Date(getSessionEndTime(b)).getTime();
       } else if (sortConfig.key === 'dungeon') {
-        const dA = dungeons.find(d => d.id === a.dungeonId)?.name || 'Free Study';
-        const dB = dungeons.find(d => d.id === b.dungeonId)?.name || 'Free Study';
+        const dA =
+          dungeons.find(d => d.id === a.dungeonId)?.name ||
+          majorDungeons.find(m => m.id === a.dungeonId)?.name ||
+          'Free Study';
+        const dB =
+          dungeons.find(d => d.id === b.dungeonId)?.name ||
+          majorDungeons.find(m => m.id === b.dungeonId)?.name ||
+          'Free Study';
         valA = dA.toLowerCase();
         valB = dB.toLowerCase();
       } else {
@@ -142,7 +245,7 @@ export const RecentSessions: React.FC<RecentSessionsProps> = ({
       if (valA > valB) return sortConfig.direction === 'asc' ? 1 : -1;
       return 0;
     });
-  }, [history, sortConfig, dungeons]);
+  }, [history, sortConfig, dungeons, majorDungeons]);
 
   const getPeriod = useCallback((timestamp: string) => {
     if (!timeSettings) return { name: 'Other', date: '', fullKey: 'Other' };
@@ -164,44 +267,32 @@ export const RecentSessions: React.FC<RecentSessionsProps> = ({
     return { name: pName, date: dateStr, fullKey: `${dateStr}-${pName}` };
   }, [timeSettings]);
 
-  const filteredSessions = useMemo(() => {
-    return sortedSessions.filter(session => {
-      const dungeon = dungeons.find(d => d.id === session.dungeonId);
-      const majorDungeon = dungeon?.parentId ? majorDungeons.find(m => m.id === dungeon.parentId) : null;
-      const dungeonName = dungeon?.name || 'Free Study';
-      const majorName = majorDungeon?.name || '';
-      
-      const matchesSearch = 
-        dungeonName.toLowerCase().includes(searchTerm.toLowerCase()) || 
-        majorName.toLowerCase().includes(searchTerm.toLowerCase()) || 
-        (session.rewardName?.toLowerCase().includes(searchTerm.toLowerCase())) ||
-        (session.note?.toLowerCase().includes(searchTerm.toLowerCase()));
-      
-      const matchesDungeon = filterDungeon === 'all' || session.dungeonId === filterDungeon;
-      
-      // Date Range Filter
-      let matchesDate = true;
-      const sessionDate = parseISO(session.timestamp);
-      if (dateRange.start) {
-        matchesDate = matchesDate && isAfter(sessionDate, getSettlementStart(parseISO(dateRange.start), timeSettings));
-      }
-      if (dateRange.end) {
-        matchesDate = matchesDate && isBefore(sessionDate, getSettlementEnd(parseISO(dateRange.end), timeSettings));
-      }
+  const filterCriteria = useMemo<RecentSessionFilterCriteria>(
+    () => ({
+      searchTerm,
+      filterDungeon,
+      dateRange,
+      durationRange,
+    }),
+    [searchTerm, filterDungeon, dateRange, durationRange]
+  );
 
-      // Duration Filter
-      let matchesDuration = true;
-      const effectiveDuration = getSessionEffectiveMinutes(session, includeRestTimeInTasks);
-      if (durationRange.min) {
-        matchesDuration = matchesDuration && effectiveDuration >= parseInt(durationRange.min);
-      }
-      if (durationRange.max) {
-        matchesDuration = matchesDuration && effectiveDuration <= parseInt(durationRange.max);
-      }
+  const isFilterActive = useMemo(
+    () => hasActiveRecentSessionFilter(filterCriteria),
+    [filterCriteria]
+  );
 
-      return matchesSearch && matchesDungeon && matchesDate && matchesDuration;
-    });
-  }, [sortedSessions, dungeons, majorDungeons, searchTerm, filterDungeon, dateRange, durationRange]);
+  const filteredSessions = useMemo(
+    () =>
+      filterRecentSessionsList({
+        sessions: sortedSessions,
+        criteria: filterCriteria,
+        dungeons,
+        majorDungeons,
+        timeSettings,
+      }),
+    [sortedSessions, filterCriteria, dungeons, majorDungeons, timeSettings]
+  );
 
   const rowSegments = useMemo(() => {
     const segments: (
@@ -211,12 +302,14 @@ export const RecentSessions: React.FC<RecentSessionsProps> = ({
 
     let currentBgVariant = 0;
 
-    filteredSessions.slice(0, 50).forEach((session, index, array) => {
-      const period = getPeriod(session.timestamp);
+    const visibleSessions = showAll ? filteredSessions : filteredSessions.slice(0, 50);
+
+    visibleSessions.forEach((session, index, array) => {
+      const period = getPeriod(getSessionEndTime(session));
       const prevSession = index > 0 ? array[index - 1] : null;
-      const prevPeriod = prevSession ? getPeriod(prevSession.timestamp) : null;
+      const prevPeriod = prevSession ? getPeriod(getSessionEndTime(prevSession)) : null;
       
-      if (showPeriodicSplits && prevPeriod && period.fullKey !== prevPeriod.fullKey) {
+      if (prevPeriod && period.fullKey !== prevPeriod.fullKey) {
         currentBgVariant = (currentBgVariant + 1) % 2;
         segments.push({ 
           type: 'separator', 
@@ -230,31 +323,54 @@ export const RecentSessions: React.FC<RecentSessionsProps> = ({
     });
 
     return segments;
-  }, [filteredSessions, getPeriod, showPeriodicSplits]);
+  }, [filteredSessions, getPeriod, showAll]);
+
+  const liveSessionDungeon = useMemo(() => {
+    if (!liveSession) return null;
+    const dungeon = dungeons.find(d => d.id === liveSession.dungeonId);
+    const directMajor = !dungeon ? majorDungeons.find(m => m.id === liveSession.dungeonId) : null;
+    const majorDungeon = dungeon?.parentId
+      ? majorDungeons.find(m => m.id === dungeon.parentId)
+      : null;
+    return { dungeon, directMajor, majorDungeon };
+  }, [liveSession, dungeons, majorDungeons]);
 
 useMemo(() => {
     return {
-      totalTime: history.reduce((acc, s) => acc + getSessionEffectiveMinutes(s, includeRestTimeInTasks), 0),
+      totalTime: history.reduce((acc, s) => acc + getSessionEffectiveMinutes(s), 0),
       totalGold: history.reduce((acc, s) => acc + s.coinsEarned, 0),
       totalXP: history.reduce((acc, s) => acc + s.xpEarned, 0),
     };
-  }, [history, includeRestTimeInTasks]);;
+  }, [history]);;
   const exportToCSV = useCallback(() => {
+    const { sessions: targetSessions, isFiltered } = getSessionsForRecentExport({
+      allSessions: sortedSessions,
+      criteria: filterCriteria,
+      dungeons,
+      majorDungeons,
+      timeSettings,
+    });
+
     // CSV Header
-    const headers = ['Date', 'Major Dungeon', 'Dungeon Goal', 'Focus (min)', 'Rest (min)', 'Total (min)', 'Reward', 'XP Earned', 'Gold Earned', 'Note'];
+    const headers = ['Start Time', 'End Time', 'Major Dungeon', 'Dungeon Goal', 'Location', 'Focus (min)', 'Rest (min)', 'Total (min)', 'Reward', 'XP Earned', 'Gold Earned', 'Note'];
     
     // Data Rows
-    const rows = filteredSessions.map(session => {
+    const rows = targetSessions.map(session => {
       const dungeon = dungeons.find(d => d.id === session.dungeonId);
+      const directMajor = !dungeon ? majorDungeons.find(m => m.id === session.dungeonId) : null;
       const majorDungeon = dungeon?.parentId ? majorDungeons.find(m => m.id === dungeon.parentId) : null;
+      const startIso = getSessionStartTime(session);
+      const endIso = getSessionEndTime(session);
       
       return [
-        format(parseISO(session.timestamp), 'yyyy-MM-dd HH:mm'),
-        majorDungeon?.name || '',
-        dungeon?.name || 'Free Study',
+        startIso ? format(parseISO(startIso), 'yyyy-MM-dd HH:mm') : '',
+        endIso ? format(parseISO(endIso), 'yyyy-MM-dd HH:mm') : '',
+        majorDungeon?.name || directMajor?.name || '',
+        dungeon?.name || directMajor?.name || 'Free Study',
+        session.location || '',
         session.focusDuration || session.duration || 0,
         session.restDuration || 0,
-        getSessionEffectiveMinutes(session, includeRestTimeInTasks),
+        getSessionEffectiveMinutes(session),
         session.rewardName || 'None',
         session.xpEarned,
         session.coinsEarned,
@@ -262,29 +378,32 @@ useMemo(() => {
       ];
     });
 
-    // Combine headers and rows
-    const csvContent = [
-      headers.join(','),
-      ...rows.map(r => r.map(field => `"${String(field).replace(/"/g, '""')}"`).join(','))
-    ].join('\n');
+    // Combine headers and rows (with UTF-8 BOM so Excel opens CJK text cleanly)
+    const csvContent =
+      '\uFEFF' +
+      [
+        headers.join(','),
+        ...rows.map(r => r.map(field => `"${String(field).replace(/"/g, '""')}"`).join(','))
+      ].join('\n');
 
     // Create and trigger download
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
     const url = URL.createObjectURL(blob);
+    const suffix = isFiltered ? 'filtered_' : '';
     link.setAttribute('href', url);
-    link.setAttribute('download', `recent_sessions_${format(new Date(), 'yyyyMMdd_HHmm')}.csv`);
+    link.setAttribute('download', `recent_sessions_${suffix}${format(new Date(), 'yyyyMMdd_HHmm')}.csv`);
     link.style.display = 'none';
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-  }, [filteredSessions, dungeons, majorDungeons]);
+  }, [sortedSessions, filterCriteria, dungeons, majorDungeons, timeSettings]);
 
   return (
-    <div id="recent-sessions-anchor" className="w-full space-y-6 mt-12 pb-20">
+    <div className="w-full space-y-6 mt-12 pb-20">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 px-2">
-        <h3 className="text-xl font-bold text-white flex items-center gap-2">
+        <h3 className="text-xl font-bold text-slate-100 flex items-center gap-2">
           <History className="text-indigo-400" />
           Recent Sessions
         </h3>
@@ -294,39 +413,34 @@ useMemo(() => {
             onClick={() => setShowFilters(!showFilters)}
             className={cn(
               "flex items-center gap-2 px-4 py-2 rounded-xl border transition-all text-sm font-bold",
-              showFilters || filterDungeon !== 'all' || searchTerm 
+              showFilters || isFilterActive
                 ? "bg-indigo-600 border-indigo-500 text-white" 
                 : "bg-slate-900/50 border-slate-800 text-slate-400 hover:border-slate-700"
             )}
           >
             <Filter size={16} />
             Filter
-            {(filterDungeon !== 'all' || searchTerm) && (
+            {isFilterActive && (
               <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
             )}
           </button>
 
           <button
             onClick={exportToCSV}
-            className="flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900/50 border border-slate-800 text-slate-400 hover:border-amber-500/50 hover:text-amber-400 transition-all text-sm font-bold active:scale-95 shadow-lg shadow-amber-500/5"
-            title="Export as CSV"
+            className={cn(
+              "flex items-center gap-2 px-4 py-2 rounded-xl border transition-all text-sm font-bold active:scale-95 shadow-lg shadow-amber-500/5",
+              isFilterActive
+                ? "bg-amber-500/10 border-amber-500/40 text-amber-400 hover:bg-amber-500/20"
+                : "bg-slate-900/50 border-slate-800 text-slate-400 hover:border-amber-500/50 hover:text-amber-400"
+            )}
+            title={
+              isFilterActive
+                ? `Export ${filteredSessions.length} filtered sessions as CSV`
+                : `Export all ${sortedSessions.length} sessions as CSV`
+            }
           >
             <Download size={16} />
-            CSV
-          </button>
-
-          <button
-            onClick={() => setShowPeriodicSplits(!showPeriodicSplits)}
-            className={cn(
-              "flex items-center gap-2 px-4 py-2 rounded-xl border transition-all text-sm font-bold active:scale-95 shadow-lg",
-              showPeriodicSplits 
-                ? "bg-indigo-600 border-indigo-500 text-white shadow-indigo-500/10" 
-                : "bg-slate-900/50 border-slate-800 text-slate-400 hover:border-slate-700 shadow-slate-900/5"
-            )}
-            title="Toggle Periodic Splits"
-          >
-            <Layers size={16} />
-            Splits
+            <span>{isFilterActive ? `CSV (${filteredSessions.length})` : 'CSV'}</span>
           </button>
 
           <button
@@ -339,15 +453,19 @@ useMemo(() => {
         </div>
       </div>
 
-      <BulkSessionModal 
+      <BulkSessionModal
         isOpen={showBulkModal}
         onClose={() => setShowBulkModal(false)}
         onBulkCreate={(data) => bulkCreateSessions?.(data)}
         onBulkDelete={(data) => bulkDeleteSessions?.(data)}
         onBulkUpdate={bulkUpdateSessions}
+        onEditSession={(session) => setEditingSession(session)}
         dungeons={dungeons}
+        majorDungeons={majorDungeons}
         history={history}
-        _allHashtags={allHashtags}
+        timeSettings={timeSettings}
+        locations={locations}
+        locationIcons={locationIcons}
       />
 
       <AnimatePresence>
@@ -396,17 +514,64 @@ useMemo(() => {
                     </div>
                   )}
                 </div>
-                <select
-                  value={filterDungeon}
-                  onChange={(e) => setFilterDungeon(e.target.value)}
-                  className="bg-slate-800 border-none rounded-xl py-2 px-4 text-sm text-white focus:ring-2 focus:ring-indigo-500 outline-none flex-1 mt-0 md:mt-0"
-                >
-                  <option value="all">All Dungeons</option>
-                  <option value="free_study">Free Study</option>
-                  {dungeons.map(d => (
-                    <option key={d.id} value={d.id}>{d.name}</option>
-                  ))}
-                </select>
+                <div className="flex-1 flex items-start gap-1.5 min-w-0">
+                  <div className="flex-1 min-w-0">
+                    <ExpeditionSelect
+                      dungeons={dungeons}
+                      majorDungeons={majorDungeons}
+                      selectedId={filterDungeon === 'all' ? undefined : filterDungeon}
+                      includeCompleted
+                      allowFreeStudy
+                      matchTriggerWidth
+                      onSelect={(item) => setFilterDungeon(item.id)}
+                      renderTrigger={({ open, toggle, triggerRef }) => {
+                        const selectedName =
+                          filterDungeon === 'all'
+                            ? 'All Dungeons'
+                            : filterDungeon === 'free_study'
+                              ? 'Free Study'
+                              : dungeons.find((d) => d.id === filterDungeon)?.name ||
+                                majorDungeons.find((m) => m.id === filterDungeon)?.name ||
+                                'All Dungeons';
+                        return (
+                          <button
+                            ref={triggerRef}
+                            type="button"
+                            onClick={toggle}
+                            className={cn(
+                              'w-full bg-slate-800 rounded-xl py-2 px-4 text-sm text-left flex items-center justify-between transition-all outline-none',
+                              open
+                                ? 'ring-2 ring-indigo-500 text-white'
+                                : 'text-white hover:bg-slate-700/80'
+                            )}
+                          >
+                            <span className={cn('truncate', filterDungeon === 'all' ? 'text-slate-300' : 'font-semibold')}>
+                              {selectedName}
+                            </span>
+                            <ChevronDown
+                              size={15}
+                              className={cn(
+                                'text-slate-400 transition-transform duration-200 shrink-0 ml-2',
+                                open && 'rotate-180'
+                              )}
+                            />
+                          </button>
+                        );
+                      }}
+                    />
+                  </div>
+                  {filterDungeon !== 'all' && (
+                    <button
+                      type="button"
+                      onClick={() => setFilterDungeon('all')}
+                      className="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition-colors shrink-0"
+                      title="Reset to All Dungeons"
+                      aria-label="Reset dungeon filter"
+                    >
+                      <X size={15} />
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -446,7 +611,7 @@ useMemo(() => {
                 </div>
               </div>
 
-              {(searchTerm || filterDungeon !== 'all' || dateRange.start || dateRange.end || durationRange.min || durationRange.max) && (
+              {isFilterActive && (
                 <div className="flex justify-end">
                   <button 
                     onClick={() => {
@@ -469,7 +634,7 @@ useMemo(() => {
 
       <div className="overflow-hidden border border-slate-800 rounded-3xl bg-slate-900/40 backdrop-blur-sm">
         <div className="overflow-x-auto">
-          {filteredSessions.length === 0 ? (
+          {filteredSessions.length === 0 && !liveSession ? (
             <div className="p-12 flex flex-col items-center text-center">
               <SearchX size={48} className="text-slate-700 mb-4" />
               <h4 className="text-slate-500 font-bold">No sessions found</h4>
@@ -615,6 +780,46 @@ useMemo(() => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/50">
+                {liveSession && (
+                  <tr className="bg-indigo-500/[0.06]">
+                    <td className="px-3 sm:px-6 py-4 whitespace-nowrap text-center">
+                      <div className="text-[10px] sm:text-xs font-bold text-indigo-300">
+                        {format(new Date(liveSession.startTime), 'MM/dd HH:mm')} → LIVE
+                      </div>
+                    </td>
+                    <td className="px-3 sm:px-6 py-4">
+                      <div className="flex flex-col min-w-0">
+                        {liveSessionDungeon?.majorDungeon && (
+                          <span className="text-[9px] sm:text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5 truncate">
+                            {liveSessionDungeon.majorDungeon.name}
+                          </span>
+                        )}
+                        <span className="text-xs sm:text-sm font-bold text-slate-100 truncate">
+                          {liveSessionDungeon?.dungeon?.name || liveSessionDungeon?.directMajor?.name || 'Free Study'}
+                        </span>
+                      </div>
+                    </td>
+                    <td className="px-3 sm:px-6 py-4 whitespace-nowrap text-center">
+                      <div className="text-[10px] sm:text-xs font-bold text-slate-300">
+                        <span className="text-indigo-400">{liveSession.focusDuration} min</span>
+                        <span className="text-slate-500"> + </span>
+                        <span className="text-emerald-400">{liveSession.restDuration} min</span>
+                      </div>
+                    </td>
+                    <td className="px-3 sm:px-6 py-4 text-center">
+                      <span className="text-[10px] sm:text-xs text-slate-500 italic">Pending</span>
+                    </td>
+                    <td className="px-3 sm:px-6 py-4 text-center">
+                      <span className="text-[10px] text-slate-600">—</span>
+                    </td>
+                    <td className="px-3 sm:px-6 py-3 whitespace-nowrap text-center">
+                      <span className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-widest text-indigo-300/80">
+                        <Clock size={11} />
+                        Running
+                      </span>
+                    </td>
+                  </tr>
+                )}
                 <AnimatePresence initial={false}>
                   {rowSegments.map((segment) => {
                     const getBgStyle = (variant: number) => ({
@@ -676,6 +881,7 @@ useMemo(() => {
 
                     const { session } = segment;
                     const dungeon = dungeons.find(d => d.id === session.dungeonId);
+                    const directMajor = !dungeon ? majorDungeons.find(m => m.id === session.dungeonId) : null;
                     const majorDungeon = dungeon?.parentId ? majorDungeons.find(m => m.id === dungeon.parentId) : null;
                     
                     return (
@@ -693,7 +899,7 @@ useMemo(() => {
                       >
                       <td className="px-3 sm:px-6 py-4 whitespace-nowrap text-center">
                           <div className="text-[10px] sm:text-xs font-bold text-slate-400">
-                            {format(parseISO(session.timestamp), 'MM/dd HH:mm')}
+                            {formatSessionSpan(session)}
                           </div>
                         </td>
                         <td className="px-3 sm:px-6 py-4">
@@ -704,11 +910,11 @@ useMemo(() => {
                                    {majorDungeon.name}
                                  </span>
                                )}
-                               <span className="text-xs sm:text-sm font-bold text-white truncate">
-                                 {dungeon?.name || 'Free Study'}
+                               <span className="text-xs sm:text-sm font-bold text-slate-100 truncate">
+                                 {dungeon?.name || directMajor?.name || 'Free Study'}
                                </span>
                                {session.note && (
-                                 <span className="text-[10px] text-slate-400 italic truncate max-w-[200px] mt-0.5" title={session.note}>
+                                 <span className="text-[10px] text-slate-400 italic truncate max-w-[200px] mt-0.5 pr-1.5" title={session.note}>
                                    {session.note}
                                  </span>
                                )}
@@ -791,6 +997,27 @@ useMemo(() => {
               </tbody>
             </table>
           )}
+          {filteredSessions.length > 50 && (
+            <div className="px-4 py-3.5 border-t border-slate-800/60 flex items-center justify-center bg-slate-900/30">
+              <button
+                type="button"
+                onClick={() => setShowAll((prev) => !prev)}
+                className="px-4 py-2 rounded-xl bg-slate-800/80 hover:bg-indigo-500/15 border border-slate-700/70 hover:border-indigo-500/40 text-xs font-bold text-slate-300 hover:text-indigo-400 transition-all flex items-center gap-2"
+              >
+                {showAll ? (
+                  <>
+                    <ChevronUp size={14} />
+                    Show Top 50 Only
+                  </>
+                ) : (
+                  <>
+                    <ChevronDown size={14} />
+                    Show All ({filteredSessions.length} Sessions)
+                  </>
+                )}
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -803,6 +1030,8 @@ useMemo(() => {
         dungeons={dungeons}
         majorDungeons={majorDungeons}
         allHashtags={allHashtags}
+        locations={locations}
+        locationIcons={locationIcons}
       />
       {/* Reward Details Modal */}
       <AnimatePresence>

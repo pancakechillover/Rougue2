@@ -3,6 +3,7 @@ import type { ErrorInfo, ReactNode } from 'react';
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
   Copy,
   Download,
   Home,
@@ -82,9 +83,21 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     this.props.onReset?.();
   };
 
+  /**
+   * The diagnostics are what makes a bug report actionable, so they are open
+   * from the start rather than hidden behind one more click. A stable ref keeps
+   * the panel from springing back open after the user collapses it: React only
+   * calls a ref callback on mount, and an inline arrow would be a new callback
+   * on every render.
+   */
+  private handleDetailsRef = (el: HTMLDetailsElement | null) => {
+    if (el) el.open = true;
+  };
+
   private handleCopyDiagnostics = () => {
     const details = [
       this.state.error?.name ? `${this.state.error.name}: ${this.state.error.message}` : this.state.error?.message,
+      this.state.error?.stack,
       this.state.componentStack
     ]
       .filter(Boolean)
@@ -203,12 +216,16 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             </div>
           </div>
 
-          <details className="relative z-10 group rounded-2xl border border-slate-800 bg-slate-950/80 overflow-hidden text-left">
+          <details
+            ref={this.handleDetailsRef}
+            className="relative z-10 group rounded-2xl border border-slate-800 bg-slate-950/80 overflow-hidden text-left"
+          >
             <summary className="px-3.5 py-2.5 text-[10px] font-black uppercase tracking-widest text-slate-400 hover:text-indigo-400 cursor-pointer select-none flex items-center justify-between transition-colors">
               <span>Technical Diagnostics</span>
-              <span className="text-[9px] font-mono text-slate-500 group-open:text-indigo-400">
-                Inspect
-              </span>
+              <ChevronDown
+                size={12}
+                className="text-slate-500 transition-transform duration-200 group-open:rotate-180 group-open:text-indigo-400"
+              />
             </summary>
             <div className="px-3.5 pb-3.5 pt-1 space-y-2 border-t border-slate-800/80">
               <div className="flex items-center justify-between gap-2">
@@ -235,6 +252,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               </div>
               <pre className="max-h-36 overflow-auto custom-scrollbar rounded-xl bg-slate-900/90 border border-slate-800 p-2.5 text-[10px] font-mono leading-relaxed text-slate-300 whitespace-pre-wrap break-words">
                 {this.state.error.message}
+                {this.state.error.stack ? `\n\n${this.state.error.stack}` : ''}
                 {this.state.componentStack}
               </pre>
             </div>

@@ -14,7 +14,7 @@ import {
   Compass, Bookmark, BookmarkCheck, Trash2, Calendar, X
 } from 'lucide-react';
 import { AppState, Dungeon, MajorDungeon } from '../../types';
-import { cn, getSessionEffectiveMinutes, getSettlementDay, isSettlementToday, getDayStartHour } from '../../lib/utils';
+import { cn, getSessionEffectiveMinutes, getSettlementDay, isSettlementToday, getDayStartHour, getSessionEndTime } from '../../lib/utils';
 import { DurationText } from '../common/DurationText';
 import { getEffectiveTargetFocusMinutes } from '../../lib/workstationUtils';
 import { DatePicker } from '../common/DatePicker';
@@ -23,6 +23,7 @@ import { BatchExportModal } from '../modals/BatchExportModal';
 import { MoodSelector } from '../common/MoodSelector';
 import { StarRating } from '../common/StarRating';
 import { ReflectionHeaderControls } from '../common/ReflectionHeaderControls';
+import { useEditorTypography, getTitleFontSize } from '../../hooks/useEditorTypography';
 
 import { playSound } from '../../lib/sound';
 
@@ -69,6 +70,10 @@ export const JournalView: React.FC<JournalViewProps> = ({
     }
   }, [initialDate]);
   const selectedDateStr = format(selectedDate, 'yyyy-MM-dd');
+
+  // The heading scales with the entry body, never below it.
+  const { fontSize: bodyFontSize } = useEditorTypography();
+  const titleFontSize = getTitleFontSize(bodyFontSize);
   const [pageFlipDirection, setPageFlipDirection] = useState<'left' | 'right'>('right');
 
   // Logs state
@@ -215,8 +220,9 @@ export const JournalView: React.FC<JournalViewProps> = ({
     const res: Record<string, { highlight?: boolean; star?: boolean }> = {};
     if (state.history) {
       for (const session of state.history) {
-        if (!session.timestamp) continue;
-        const d = session.timestamp.substring(0, 10);
+        const endIso = getSessionEndTime(session);
+        if (!endIso) continue;
+        const d = endIso.substring(0, 10);
         if (!res[d]) res[d] = {};
         res[d].highlight = true;
       }
@@ -286,8 +292,9 @@ export const JournalView: React.FC<JournalViewProps> = ({
   // Selected date statistics (focus minutes & distractions)
   const selectedDayStats = useMemo(() => {
     const sessions = (state.history || []).filter(s => {
-      if (!s.timestamp) return false;
-      const d = parseISO(s.timestamp);
+      const endIso = getSessionEndTime(s);
+      if (!endIso) return false;
+      const d = parseISO(endIso);
       if (!isValid(d)) return false;
       const info = getPeriodInfo(d);
       return format(info.assignedDate, 'yyyy-MM-dd') === selectedDateStr;
@@ -298,7 +305,7 @@ export const JournalView: React.FC<JournalViewProps> = ({
     let completedSessionsCount = 0;
 
     sessions.forEach(s => {
-      effectiveMinutes += getSessionEffectiveMinutes(s, !!state.includeRestTimeInTasks);
+      effectiveMinutes += getSessionEffectiveMinutes(s);
       if (s.duration > 0 || (s.focusDuration && s.focusDuration > 0)) {
         completedSessionsCount++;
       }
@@ -329,7 +336,7 @@ export const JournalView: React.FC<JournalViewProps> = ({
       conversionRate: targetFocusStats.conversionRate,
       completionPercent: Math.min(100, Math.round((effectiveMinutes / (defaultTargetHours * 60)) * 100))
     };
-  }, [state.history, state.workstationLogs, state.activeWorkstationSession, state.includeRestTimeInTasks, state.useSameDailyProgressGoalEveryDay, state.dailyProgressGoal, state.dailyProgressGoalConfig, state.standardSessionMinutes, state.standardRestMinutes, selectedDate, selectedDateStr, getPeriodInfo]);
+  }, [state.history, state.workstationLogs, state.activeWorkstationSession, state.useSameDailyProgressGoalEveryDay, state.dailyProgressGoal, state.dailyProgressGoalConfig, selectedDate, selectedDateStr, getPeriodInfo]);
 
   // Navigate day helper with page flip animation
   const navigateDay = (direction: 'prev' | 'next') => {
@@ -898,19 +905,10 @@ export const JournalView: React.FC<JournalViewProps> = ({
                                   value={title}
                                   onChange={(e) => handleTitleChange(e.target.value)}
                                   placeholder={format(selectedDate, 'MMM dd')}
-                                  className="w-full bg-transparent text-xs sm:text-sm font-bold text-slate-200 placeholder:text-slate-300 placeholder:font-bold outline-none hover:bg-slate-800/40 focus:bg-slate-800/60 px-2 py-1 rounded-lg border border-transparent focus:border-indigo-500/50 transition-all truncate"
+                                  className="w-full bg-transparent font-bold text-slate-200 placeholder:text-slate-300 placeholder:font-bold outline-none hover:bg-slate-800/40 focus:bg-slate-800/60 px-2 py-1 rounded-lg border border-transparent focus:border-indigo-500/50 transition-all truncate"
+                                  style={{ fontSize: `${titleFontSize}px` }}
                                   title="Journal Title (Click to customize)"
                                 />
-                                {title && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleTitleChange('')}
-                                    className="p-1 text-slate-500 hover:text-slate-300 rounded transition-colors shrink-0"
-                                    title="Reset to default date title"
-                                  >
-                                    <X size={12} />
-                                  </button>
-                                )}
                               </div>
                             </div>
 

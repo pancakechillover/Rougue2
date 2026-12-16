@@ -1,17 +1,24 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, Reorder, useDragControls } from 'motion/react';
 import { Dungeon, MajorDungeon, DungeonReward, Tag, TagColor } from '../../types';
-import { Plus, Target, Sword, CheckCircle2, ChevronRight, Trash2, ChevronDown, Gift, X, Edit2, Coins, Zap, Trophy, Square, CheckSquare, Archive, Search, Calendar, GripVertical, Scroll, RefreshCcw, ArrowUp, ArrowDown, ArrowUpToLine, Tags, FolderInput } from 'lucide-react';
+import { Plus, Target, Sword, CheckCircle2, ChevronRight, Trash2, ChevronDown, Gift, X, Edit2, Coins, Zap, Trophy, Square, CheckSquare, Archive, Search, Calendar, GripVertical, Scroll, RefreshCcw, PauseCircle, PlayCircle, ArrowUp, ArrowDown, ArrowUpToLine, Tags, FolderInput, MapPin } from 'lucide-react';
 import { RowActionsMenu } from './RowActionsMenu';
-import { cn, getDungeonHierarchyStats, getTierProgressColor } from '../../lib/utils';
+import { cn, formatDuration, getDungeonHierarchyStats, getTierProgressColor, getSessionUnitMinutes, getDungeonTargetMinutes, getNextRoutineResetDate, isDungeonRoutinePaused } from '../../lib/utils';
 import { SpinnerInput } from '../common/SpinnerInput';
 import { ConfirmModal } from '../modals/ConfirmModal';
 import { PresetControl, getAutoLoadedPreset } from '../dashboard/PresetControl';
 import { DatePicker } from '../common/DatePicker';
 import { TagBadge, TagPicker } from '../common/TagBadge';
+import { LocationIcon } from '../workstation/LocationIcon';
+import { DEFAULT_WORKSTATION_LOCATIONS, getInheritedDungeonLocation } from '../../lib/workstationUtils';
 import { getInheritedTagIds, getEffectiveDungeonTagIds, canMoveSubDungeonToParent, generateTagId } from '../../lib/tags';
+import { useExpeditionViewPrefs } from '../../hooks/useExpeditionViewPrefs';
+import { DurationText } from '../common/DurationText';
 import { format } from 'date-fns';
+
+const EXPANDED_MAJORS_KEY = 'expedition_expanded_majors';
+const EXPANDED_SUBS_KEY = 'expedition_expanded_subs';
 
 const DraggableItem = ({ item, isEditMode, children, className, handleClassName, _onMove: __onMove, onDragStart }: any) => {
   const controls = useDragControls();
@@ -21,7 +28,7 @@ const DraggableItem = ({ item, isEditMode, children, className, handleClassName,
       dragListener={false} 
       dragControls={controls} 
       className={className}
-      layout
+      layout="position"
       whileDrag={{ 
         scale: 1.02, 
         backgroundColor: "rgba(30, 41, 59, 0.4)",
@@ -235,14 +242,11 @@ interface DungeonManagerProps {
   onUpdateTags?: (tags: Tag[]) => void;
   onOpenTagManager?: () => void;
   currentDungeonId: string | null;
-  standardSessionMinutes?: number;
-  standardRestMinutes?: number;
-  includeRestTimeInTasks?: boolean;
   isAddingMajor: boolean;
   setIsAddingMajor: (val: boolean) => void;
   onSelect: (id: string) => void;
-  onCreateMajor: (name: string, description: string, rewards?: DungeonReward[], isRoutine?: boolean, routineType?: 'daily' | 'weekly' | 'monthly', deadline?: string, tags?: string[]) => void;
-  onCreateSub: (dungeon: Omit<Dungeon, 'id' | 'completedSessions' | 'status'>) => void;
+  onCreateMajor: (name: string, description: string, rewards?: DungeonReward[], isRoutine?: boolean, routineType?: 'daily' | 'weekly' | 'monthly', deadline?: string, tags?: string[], defaultLocation?: string) => void;
+  onCreateSub: (dungeon: Omit<Dungeon, 'id' | 'totalSessions' | 'completedSessions' | 'status'>) => void;
   onUpdateMajor: (id: string, updates: Partial<MajorDungeon>) => void;
   onUpdateSub: (id: string, updates: Partial<Dungeon>) => void;
   onDeleteMajor: (id: string) => void;
@@ -260,6 +264,8 @@ interface DungeonManagerProps {
   activeTab: 'active' | 'archive';
   timeSettings?: any;
   defaultOpenEndedDungeon?: boolean;
+  locations?: string[];
+  locationIcons?: Record<string, string>;
 }
 
 export const DungeonManager = React.memo<DungeonManagerProps>(({
@@ -269,9 +275,6 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
   onUpdateTags,
   onOpenTagManager,
   currentDungeonId,
-  standardSessionMinutes = 25,
-  standardRestMinutes = 5,
-  includeRestTimeInTasks = false,
   defaultOpenEndedDungeon,
   isAddingMajor,
   setIsAddingMajor,
@@ -293,13 +296,51 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
   onForceCompleteSub,
   isEditMode = false,
   activeTab,
-  timeSettings
+  timeSettings,
+  locations = [...DEFAULT_WORKSTATION_LOCATIONS],
+  locationIcons
 }) => {
   const [isAddingSub, setIsAddingSub] = useState<{ parentId: string } | null>(null);
+  // Device-local view preferences set from the gear menu on the Expedition page.
+  const { hideTags, hideCompleted } = useExpeditionViewPrefs();
   const [editingMajor, setEditingMajor] = useState<MajorDungeon | null>(null);
   const [editingSub, setEditingSub] = useState<Dungeon | null>(null);
-  const [expandedMajors, setExpandedMajors] = useState<string[]>([]);
-  const [expandedSubDungeons, setExpandedSubDungeons] = useState<string[]>([]);
+  /**
+   * Branch state survives leaving the page. A list of goals is useless if
+   * coming back from the timer always collapses it back to eight closed rows;
+   * the ids are stable, so remembering them is just a string array.
+   */
+  const readExpanded = (key: string): string[] => {
+    try {
+      const raw = localStorage.getItem(key);
+      const parsed = raw ? JSON.parse(raw) : null;
+      return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [];
+    } catch {
+      return [];
+    }
+  };
+  const [expandedMajors, setExpandedMajors] = useState<string[]>(() =>
+    readExpanded(EXPANDED_MAJORS_KEY)
+  );
+  const [expandedSubDungeons, setExpandedSubDungeons] = useState<string[]>(() =>
+    readExpanded(EXPANDED_SUBS_KEY)
+  );
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(EXPANDED_MAJORS_KEY, JSON.stringify(expandedMajors));
+    } catch {
+      /* storage disabled */
+    }
+  }, [expandedMajors]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(EXPANDED_SUBS_KEY, JSON.stringify(expandedSubDungeons));
+    } catch {
+      /* storage disabled */
+    }
+  }, [expandedSubDungeons]);
   const [filterTagId, setFilterTagId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [batchActionMode, setBatchActionMode] = useState<'none' | 'tag' | 'move'>('none');
@@ -319,26 +360,28 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
   const [newMajor, setNewMajor] = useState({ 
     name: '', 
     description: '', 
-    rewards: [{ type: 'coins', amount: 100 }] as DungeonReward[],
+    rewards: [] as DungeonReward[],
     isRoutine: false,
     routineType: 'daily' as 'daily' | 'weekly' | 'monthly',
     deadline: undefined as string | undefined,
-    tags: [] as string[]
+    tags: [] as string[],
+    defaultLocation: undefined as string | undefined
   });
   const [newSub, setNewSub] = useState({
     name: '',
     description: '',
-    totalSessions: 10,
+    targetMinutes: 60,
     isOpenEnded: defaultOpenEndedDungeon || false,
     rewardCoins: 0,
     rewardXP: 0,
     rewardText: '',
-    rewards: [{ type: 'coins', amount: 100 }] as DungeonReward[],
+    rewards: [] as DungeonReward[],
     isLongTerm: false,
     isRoutine: false,
     routineType: 'daily' as 'daily' | 'weekly' | 'monthly',
     deadline: undefined as string | undefined,
-    tags: [] as string[]
+    tags: [] as string[],
+    defaultLocation: undefined as string | undefined
   });
 
   React.useEffect(() => {
@@ -380,29 +423,52 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
     return () => window.removeEventListener('expandDungeon', handleExpandMode as EventListener);
   }, [majorDungeons, dungeons]);
 
-  React.useEffect(() => {
-    if (activeTab === 'active') {
-      if (majorDungeons.length > 0) {
-        setExpandedMajors(prev => {
-          const allIds = majorDungeons.map(m => m.id);
-          const needsUpdate = allIds.some(id => !prev.includes(id));
-          if (needsUpdate) {
-            return Array.from(new Set([...prev, ...allIds]));
-          }
-          return prev;
-        });
+  /**
+   * The old version of this effect re-expanded *everything* whenever any id was
+   * missing from the open set — which is exactly what a user collapsing a
+   * branch looks like. Collapsing never stuck, and nothing could survive a
+   * page change. Now only genuinely new ids are opened; an id the user closed
+   * stays closed.
+   */
+  const firstExpansionPassRef = useRef(true);
+  const seenDungeonIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (activeTab !== 'active') return;
+
+    const allIds = [...majorDungeons.map((m) => m.id), ...dungeons.map((d) => d.id)];
+
+    if (firstExpansionPassRef.current) {
+      firstExpansionPassRef.current = false;
+      seenDungeonIdsRef.current = new Set(allIds);
+
+      // A first-ever visit opens the whole list, the way it always started.
+      // Once anything has been stored, the stored state wins.
+      let hasStoredState = false;
+      try {
+        hasStoredState =
+          localStorage.getItem(EXPANDED_MAJORS_KEY) !== null ||
+          localStorage.getItem(EXPANDED_SUBS_KEY) !== null;
+      } catch {
+        hasStoredState = false;
       }
-      
-      if (dungeons.length > 0) {
-        setExpandedSubDungeons(prev => {
-          const allSubIds = dungeons.map(d => d.id);
-          const needsUpdate = allSubIds.some(id => !prev.includes(id));
-          if (needsUpdate) {
-            return Array.from(new Set([...prev, ...allSubIds]));
-          }
-          return prev;
-        });
-      }
+      if (hasStoredState) return;
+      if (majorDungeons.length > 0) setExpandedMajors(majorDungeons.map((m) => m.id));
+      if (dungeons.length > 0) setExpandedSubDungeons(dungeons.map((d) => d.id));
+      return;
+    }
+
+    const fresh = allIds.filter((id) => !seenDungeonIdsRef.current.has(id));
+    if (fresh.length === 0) return;
+    fresh.forEach((id) => seenDungeonIdsRef.current.add(id));
+
+    const freshMajors = fresh.filter((id) => majorDungeons.some((m) => m.id === id));
+    const freshSubs = fresh.filter((id) => dungeons.some((d) => d.id === id));
+    if (freshMajors.length > 0) {
+      setExpandedMajors((prev) => Array.from(new Set([...prev, ...freshMajors])));
+    }
+    if (freshSubs.length > 0) {
+      setExpandedSubDungeons((prev) => Array.from(new Set([...prev, ...freshSubs])));
     }
   }, [majorDungeons, dungeons, activeTab]);
 
@@ -411,11 +477,12 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
       setNewMajor({ 
         name: '', 
         description: '', 
-        rewards: [{ type: 'coins', amount: 100 }],
+        rewards: [],
         isRoutine: false,
         routineType: 'daily',
         deadline: undefined,
-        tags: []
+        tags: [],
+        defaultLocation: undefined
       });
     }
   }, [isAddingMajor, editingMajor]);
@@ -427,11 +494,12 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
         setNewMajor({
           name: '',
           description: preset.description || '',
-          rewards: preset.rewards || [{ type: 'coins', amount: 100 }],
+          rewards: preset.rewards || [],
           isRoutine: preset.isRoutine || false,
           routineType: preset.routineType || 'daily',
           deadline: undefined,
-          tags: preset.tags || []
+          tags: preset.tags || [],
+          defaultLocation: preset.defaultLocation || undefined
         });
         return;
       }
@@ -439,11 +507,12 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
       setNewMajor({
         name: '',
         description: '',
-        rewards: [{ type: 'coins', amount: 100 }],
+        rewards: [],
         isRoutine: false,
         routineType: 'daily',
         deadline: undefined,
-        tags: []
+        tags: [],
+        defaultLocation: undefined
       });
     }
   }, [isAddingMajor]);
@@ -455,17 +524,18 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
         setNewSub({
           name: '',
           description: preset.description || '',
-          totalSessions: preset.totalSessions || 10,
+          targetMinutes: preset.targetMinutes || preset.totalSessions * (getSessionUnitMinutes()) || 60,
           isOpenEnded: defaultOpenEndedDungeon || false,
           rewardCoins: preset.rewardCoins || 0,
           rewardXP: preset.rewardXP || 0,
           rewardText: preset.rewardText || '',
-          rewards: preset.rewards || [{ type: 'coins', amount: 100 }],
+          rewards: preset.rewards || [],
           isLongTerm: preset.isLongTerm || false,
           isRoutine: preset.isRoutine || false,
           routineType: preset.routineType || 'daily',
           deadline: undefined,
-          tags: preset.tags || []
+          tags: preset.tags || [],
+          defaultLocation: preset.defaultLocation || undefined
         });
         return;
       }
@@ -473,17 +543,18 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
       setNewSub({
         name: '',
         description: '',
-        totalSessions: 10,
+        targetMinutes: 60,
         isOpenEnded: defaultOpenEndedDungeon || false,
         rewardCoins: 0,
         rewardXP: 0,
         rewardText: '',
-        rewards: [{ type: 'coins', amount: 100 }],
+        rewards: [],
         isLongTerm: false,
         isRoutine: false,
         routineType: 'daily',
         deadline: undefined,
-        tags: []
+        tags: [],
+        defaultLocation: undefined
       });
     }
   }, [isAddingSub]);
@@ -600,7 +671,12 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
   };
 
   const renderSubDungeons = (parentId: string, level: number = 1) => {
-    const parentSubs = dungeons.filter(d => d.parentId === parentId);
+    // Completed branches disappear when the view asks for it. The reorder
+    // handler below still works off the full child list, so hidden rows can
+    // never be dropped from the save file by a drag.
+    const parentSubs = dungeons.filter(
+      d => d.parentId === parentId && !(hideCompleted && d.status === 'completed')
+    );
     if (parentSubs.length === 0 && level > 1) return null;
 
     return (
@@ -645,6 +721,8 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
           const hasChildren = dungeons.some(d => d.parentId === sub.id);
           const isExpanded = expandedSubDungeons.includes(sub.id);
           const currentDepth = getSubDungeonDepth(sub.id);
+          const timePerRoomRow = getSessionUnitMinutes();
+          const stats = getDungeonHierarchyStats(sub.id, dungeons, timePerRoomRow);
 
           return (
             <DraggableItem 
@@ -664,7 +742,18 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                   "p-2.5 sm:px-2.5 flex items-center justify-between gap-2.5 transition-colors group/sub rounded-lg relative bg-slate-900/40 select-none",
                   currentDungeonId === sub.id ? "bg-indigo-500/10" : "hover:bg-slate-800/40"
                 )}
-                onClick={() => onSelect(sub.id)}
+                onClick={() => {
+                  // A task with children is a pure summary node: activating it
+                  // would run a timer against a progress bar that only mirrors its
+                  // children. Clicking it just toggles the branch open/closed.
+                  if (hasChildren) {
+                    setExpandedSubDungeons(prev =>
+                      prev.includes(sub.id) ? prev.filter(s => s !== sub.id) : [...prev, sub.id]
+                    );
+                  } else {
+                    onSelect(sub.id);
+                  }
+                }}
               >
                 <div 
                   className="min-w-0 flex-1 flex items-center gap-1.5"
@@ -693,7 +782,7 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                         onClick={(e) => toggleSubDungeon(sub.id, e)}
                         className="p-0.5 hover:bg-slate-800 rounded transition-colors text-slate-600 hover:text-indigo-400"
                       >
-                        <ChevronRight size={12} className={cn("transition-transform", isExpanded && "rotate-90")} />
+                        {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                       </button>
                     )}
                   </div>
@@ -716,29 +805,43 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                         </div>
                       )}
                       
-                      {sub.isRoutine && (
-                        <div className="flex items-center gap-1 px-1.5 h-5 rounded border border-indigo-500/30 bg-indigo-500/10 text-indigo-400 text-[9px] font-black uppercase shadow-sm shrink-0" title="Refreshes progress on reset">
-                          <RefreshCcw size={8} />
-                          <span>{sub.routineType}</span>
-                          {sub.lastRoutineReset && (
-                            <span className="opacity-75 font-normal ml-0.5 border-l border-indigo-500/30 pl-1 py-[1px]">
-                              {(() => {
-                                const lastReset = new Date(sub.lastRoutineReset!);
-                                const next = new Date(lastReset);
-                                if (sub.routineType === 'daily') {
-                                  next.setDate(next.getDate() + 1);
-                                } else if (sub.routineType === 'weekly') {
-                                  next.setDate(next.getDate() + 7);
-                                } else if (sub.routineType === 'monthly') {
-                                  next.setMonth(next.getMonth() + 1);
-                                  next.setDate(1);
-                                }
-                                return `${next.getMonth() + 1}/${next.getDate()}`;
-                              })()}
-                            </span>
-                          )}
-                        </div>
-                      )}
+                      {sub.isRoutine && (() => {
+                        const selfPaused = !!sub.isRoutinePaused;
+                        const effectivelyPaused = isDungeonRoutinePaused(sub.id, dungeons, majorDungeons);
+                        return (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onUpdateSub(sub.id, { isRoutinePaused: !selfPaused });
+                            }}
+                            className={cn(
+                              "flex items-center gap-1 px-1.5 h-5 rounded border text-[9px] font-black uppercase shadow-sm shrink-0 transition-colors cursor-pointer",
+                              effectivelyPaused
+                                ? "border-amber-500/35 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20"
+                                : "border-indigo-500/30 bg-indigo-500/10 text-indigo-400 hover:bg-indigo-500/20"
+                            )}
+                            title={
+                              selfPaused
+                                ? "Routine paused — hidden from Agenda & Records (click to resume)"
+                                : effectivelyPaused
+                                  ? "Paused via parent routine"
+                                  : "Active routine — click to pause"
+                            }
+                          >
+                            {effectivelyPaused ? <PauseCircle size={9} /> : <RefreshCcw size={8} />}
+                            <span>{effectivelyPaused ? `Paused · ${sub.routineType}` : sub.routineType}</span>
+                            {!effectivelyPaused && sub.lastRoutineReset && (
+                              <span className="opacity-75 font-normal ml-0.5 border-l border-indigo-500/30 pl-1 py-[1px]">
+                                {(() => {
+                                  const next = getNextRoutineResetDate(sub, timeSettings);
+                                  return next ? `${next.getMonth() + 1}/${next.getDate()}` : '';
+                                })()}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })()}
 
                       {(() => {
                         // Only this task's own tags. The parent's tags used to be
@@ -746,6 +849,7 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                         // turned a list of five sub-tasks into five copies of the
                         // same pill stacked down the column. The branch reads as
                         // one group under the goal that carries the tag.
+                        if (hideTags) return null;
                         const ownTagIds = sub.tags || [];
                         if (ownTagIds.length === 0) return null;
                         return (
@@ -770,22 +874,12 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                 <div className="flex items-center gap-2 md:gap-3 shrink-0">
                   <div className="hidden sm:flex items-center gap-2 opacity-85">
                     {(() => {
-                      const timePerRoom = standardSessionMinutes + (includeRestTimeInTasks ? standardRestMinutes : 0);
-                      const stats = getDungeonHierarchyStats(sub.id, dungeons, timePerRoom);
-
-                      const formatTime = (mins: number) => {
-                        if (mins < 60) return <>{Math.floor(mins)}<span className="text-[9px] opacity-70 ml-[1px]">m</span></>;
-                        const h = Math.floor(mins / 60);
-                        const m = Math.floor(mins % 60);
-                        return m > 0 
-                          ? <>{h}<span className="text-[9px] opacity-70 ml-[1px]">h</span> {m}<span className="text-[9px] opacity-70 ml-[1px]">m</span></>
-                          : <>{h}<span className="text-[9px] opacity-70 ml-[1px]">h</span></>;
-                      };
+                      const formatTime = (mins: number) => <DurationText minutes={mins} />;
 
                       if (stats.isOpenEnded) {
                         return (
-                          <span className="text-[10px] font-bold text-slate-400 tabular-nums flex items-center justify-start w-20 font-mono whitespace-nowrap overflow-hidden text-ellipsis mr-auto">
-                            {Math.round(stats.completedMinutes)}m focused
+                          <span className="text-[10px] font-bold text-slate-400 tabular-nums flex items-center justify-start w-[5.9rem] font-mono whitespace-nowrap overflow-hidden text-ellipsis mr-auto">
+                            <DurationText minutes={stats.completedMinutes} /> focused
                           </span>
                         );
                       }
@@ -804,7 +898,7 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                             )}
                             title={
                               stats.tierSegments.length > 0
-                                ? `Total: ${stats.completedMinutes}m (${stats.tierSegments.map(s => `${s.label}: ${s.minutes}m`).join(', ')})`
+                                ? `Total: ${formatDuration(stats.completedMinutes)} (${stats.tierSegments.map(s => `${s.label}: ${formatDuration(s.minutes)}`).join(', ')})`
                                 : undefined
                             }
                           >
@@ -820,7 +914,7 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                             ))}
                           </div>
                           <span className={cn(
-                            "text-[10px] tabular-nums flex items-center justify-start w-20 font-mono",
+                            "text-[10px] tabular-nums flex items-center justify-start w-[5.9rem] font-mono",
                             isCompleted ? "font-bold text-emerald-400" : isParent ? "font-semibold text-slate-300" : "font-bold text-slate-300"
                           )}>
                             {formatTime(stats.completedMinutes)}
@@ -840,6 +934,13 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                           label: 'Edit',
                           icon: Edit2,
                           onClick: () => setEditingSub(sub),
+                        },
+                        {
+                          key: 'pause-routine',
+                          label: sub.isRoutinePaused ? 'Resume routine' : 'Pause routine',
+                          icon: sub.isRoutinePaused ? PlayCircle : PauseCircle,
+                          hidden: !sub.isRoutine,
+                          onClick: () => onUpdateSub(sub.id, { isRoutinePaused: !sub.isRoutinePaused }),
                         },
                         {
                           key: 'add',
@@ -891,7 +992,13 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
 
                     <div className="shrink-0 flex items-center justify-center w-6 h-6">
                       <div className={currentDungeonId === sub.id ? "text-indigo-500" : "text-slate-800"}>
-                        {sub.status === 'completed' ? (
+                        {hasChildren ? (
+                          // A parent task has no independent progress to complete —
+                          // its "done" state is derived entirely from its children.
+                          stats.isAllCompleted ? (
+                            <CheckSquare size={16} className="text-emerald-500" />
+                          ) : null
+                        ) : sub.status === 'completed' ? (
                           <CheckSquare size={16} className="text-emerald-500" />
                         ) : (
                           <button 
@@ -910,7 +1017,7 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                                 setModalConfig({
                                   isOpen: true,
                                   title: "Force Complete Task",
-                                  message: `Are you sure you want to magically force complete "${sub.name}"? This will grant the remaining rewards immediately without completing the required sessions.`,
+                                  message: `Are you sure you want to magically force complete "${sub.name}"? This will grant the remaining rewards immediately without completing the required time.`,
                                   confirmText: "Force Complete",
                                   type: "warning",
                                   onConfirm: () => onForceCompleteSub?.(sub.id)
@@ -939,7 +1046,9 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
 
   const filteredMajors = React.useMemo(() => {
     if (activeTab === 'active') {
-      const activeList = majorDungeons.filter(m => m.status !== 'archived');
+      const activeList = majorDungeons.filter(
+        m => m.status !== 'archived' && !(hideCompleted && m.status === 'completed')
+      );
       if (!filterTagId) return activeList;
       return activeList.filter(m => {
         if (m.tags?.includes(filterTagId)) return true;
@@ -975,7 +1084,7 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
       
       return matchesSearch;
     });
-  }, [majorDungeons, dungeons, activeTab, archiveSearch, dateFilter, filterTagId]);
+  }, [majorDungeons, dungeons, activeTab, archiveSearch, dateFilter, filterTagId, hideCompleted]);
 
   const validParentOptionsForSub = React.useMemo<ParentHierarchyOption[]>(() => {
     const activeMajors = majorDungeons.filter(m => m.status !== 'archived' && !m.isFinalized);
@@ -993,7 +1102,7 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
 
       const tier1Subs = dungeons.filter(d => d.parentId === major.id);
       for (const t1 of tier1Subs) {
-        if (editingSub && !canMoveSubDungeonToParent(editingSub.id, t1.id, dungeons, majorDungeons)) continue;
+        if (editingSub && !canMoveSubDungeonToParent(editingSub.id, t1.id, dungeons, majorDungeons).valid) continue;
         options.push({
           id: t1.id,
           name: t1.name,
@@ -1005,7 +1114,7 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
 
         const tier2Subs = dungeons.filter(d => d.parentId === t1.id);
         for (const t2 of tier2Subs) {
-          if (editingSub && !canMoveSubDungeonToParent(editingSub.id, t2.id, dungeons, majorDungeons)) continue;
+          if (editingSub && !canMoveSubDungeonToParent(editingSub.id, t2.id, dungeons, majorDungeons).valid) continue;
           options.push({
             id: t2.id,
             name: t2.name,
@@ -1049,17 +1158,17 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                       _defaultData={(isAddingMajor ? {
                         name: '',
                         description: '',
-                        rewards: [{ type: 'coins', amount: 100 }],
+                        rewards: [],
                         isRoutine: false,
                         routineType: 'daily'
                       } : {
                         name: '',
                         description: '',
-                        totalSessions: 10,
+                        targetMinutes: 250,
                         rewardCoins: 0,
                         rewardXP: 0,
                         rewardText: '',
-                        rewards: [{ type: 'coins', amount: 100 }],
+                        rewards: [],
                         isLongTerm: false,
                         isRoutine: false,
                         routineType: 'daily'
@@ -1207,39 +1316,21 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                   )}
                 </div>
 
-                {/* Row 3: Target Sessions & Repeat Cycle */}
+                {/* Row 3: Target Time & Repeat Cycle */}
                 <div className={cn("grid grid-cols-1 gap-3.5", (editingSub || isAddingSub) && "sm:grid-cols-2")}>
                   {(editingSub || isAddingSub) && (() => {
                     const isOpenEnded = isAddingSub ? !!newSub.isOpenEnded : !!editingSub?.isOpenEnded;
                     const hasChildren = editingSub ? dungeons.some(d => d.parentId === editingSub.id) : false;
-                    const timePerRoom = standardSessionMinutes + (includeRestTimeInTasks ? standardRestMinutes : 0);
+                    const timePerRoom = getSessionUnitMinutes();
                     const hierStats = (hasChildren && editingSub) ? getDungeonHierarchyStats(editingSub.id, dungeons, timePerRoom) : null;
-
-                    const durationText = (() => {
-                      if (isOpenEnded) return 'Unlimited duration';
-                      const rooms = hasChildren
-                        ? hierStats?.totalSessions
-                        : isAddingSub ? (newSub.totalSessions || 0) : (editingSub?.totalSessions || 0);
-                      if (!rooms) return null;
-                      const totalMinutes = hasChildren ? (hierStats?.targetMinutes || 0) : rooms * timePerRoom;
-                      if (totalMinutes < 60) return `${totalMinutes} min`;
-                      const h = Math.floor(totalMinutes / 60);
-                      const m = totalMinutes % 60;
-                      return m > 0 ? `${h}h ${m}m` : `${h}h`;
-                    })();
 
                     return (
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between">
                           <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
                             <Target size={12} className="text-indigo-400 shrink-0" />
-                            <span>Target Sessions</span>
+                            <span>Target Time</span>
                           </label>
-                          {durationText && (
-                            <span className="text-[10px] font-bold text-indigo-400 tabular-nums">
-                              {durationText}
-                            </span>
-                          )}
                         </div>
                         <div className="flex items-center gap-2">
                           <div className="bg-slate-800/90 p-1 rounded-xl border border-slate-700 flex items-center shrink-0 h-[38px]">
@@ -1254,7 +1345,7 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                                 !isOpenEnded ? "bg-indigo-600 text-white shadow-sm" : "text-slate-400 hover:text-slate-200"
                               )}
                             >
-                              Rooms
+                              Timed
                             </button>
                             <button
                               type="button"
@@ -1274,20 +1365,48 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                           {!isOpenEnded ? (
                             hasChildren && hierStats ? (
                               <div className="flex-1 min-w-0 bg-slate-800/60 border border-slate-700/60 rounded-xl px-3 h-[38px] flex items-center justify-between">
-                                <span className="font-mono font-bold text-xs text-white">{hierStats.totalSessions}</span>
+                                <span className="font-mono text-xs text-white"><DurationText minutes={hierStats.targetMinutes} /></span>
                                 <span className="text-[10px] text-indigo-400 italic pr-1 truncate ml-1">From children</span>
                               </div>
                             ) : (
-                              <div className="flex-1 min-w-0">
-                                <SpinnerInput
-                                  min={1}
-                                  value={isAddingSub ? (newSub.totalSessions === undefined ? '' : newSub.totalSessions) : (editingSub?.totalSessions === undefined ? '' : editingSub.totalSessions)}
-                                  onChange={(val) => {
-                                    if (isAddingSub) setNewSub({ ...newSub, totalSessions: typeof val === 'number' ? Math.max(1, val) : '' as any });
-                                    else if (editingSub) setEditingSub({ ...editingSub, totalSessions: typeof val === 'number' ? Math.max(1, val) : '' as any });
-                                  }}
-                                  className="text-sm focus:border-indigo-500 h-[38px]"
-                                />
+                              <div className="flex-1 min-w-0 flex items-center gap-1.5">
+                                {(() => {
+                                  const raw = isAddingSub
+                                    ? (newSub.targetMinutes ?? 0)
+                                    : (editingSub ? (typeof editingSub.targetMinutes === 'number' ? editingSub.targetMinutes : getDungeonTargetMinutes(editingSub, timePerRoom)) : 0);
+                                  const h = Math.floor(raw / 60);
+                                  const m = raw % 60;
+                                  const commit = (nextH: number, nextM: number) => {
+                                    const total = Math.max(1, Math.round(nextH * 60 + nextM));
+                                    if (isAddingSub) setNewSub({ ...newSub, targetMinutes: total });
+                                    else if (editingSub) setEditingSub({ ...editingSub, targetMinutes: total });
+                                  };
+                                  return (
+                                    <>
+                                      <div className="flex-1 min-w-0">
+                                        <SpinnerInput
+                                          min={0}
+                                          step={1}
+                                          value={h}
+                                          onChange={(v) => commit(typeof v === 'number' ? Math.max(0, v) : 0, m)}
+                                          className="text-sm focus:border-indigo-500 h-[38px]"
+                                        />
+                                      </div>
+                                      <span className="text-sm font-bold text-indigo-400 shrink-0">h</span>
+                                      <div className="flex-1 min-w-0">
+                                        <SpinnerInput
+                                          min={0}
+                                          max={59}
+                                          step={5}
+                                          value={m}
+                                          onChange={(v) => commit(h, typeof v === 'number' ? Math.min(59, Math.max(0, v)) : 0)}
+                                          className="text-sm focus:border-indigo-500 h-[38px]"
+                                        />
+                                      </div>
+                                      <span className="text-sm font-bold text-indigo-400 shrink-0">m</span>
+                                    </>
+                                  );
+                                })()}
                               </div>
                             )
                           ) : (
@@ -1304,25 +1423,49 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                   {(() => {
                     const isRoutine = isAddingMajor ? newMajor.isRoutine : isAddingSub ? newSub.isRoutine : editingMajor ? editingMajor.isRoutine : !!editingSub?.isRoutine;
                     const routineType = (isAddingMajor ? newMajor.routineType : isAddingSub ? newSub.routineType : editingMajor ? editingMajor.routineType : editingSub?.routineType) || 'daily';
+                    const isPaused = editingMajor ? !!editingMajor.isRoutinePaused : editingSub ? !!editingSub.isRoutinePaused : false;
+                    const canPause = Boolean(isRoutine && (editingMajor || editingSub));
 
                     const setCycle = (nextRoutine: boolean, nextType?: 'daily' | 'weekly' | 'monthly') => {
                       const typeToUse = nextType || routineType;
                       if (isAddingMajor) setNewMajor({ ...newMajor, isRoutine: nextRoutine, routineType: typeToUse });
                       else if (isAddingSub) setNewSub({ ...newSub, isRoutine: nextRoutine, routineType: typeToUse });
-                      else if (editingMajor) setEditingMajor({ ...editingMajor, isRoutine: nextRoutine, routineType: typeToUse });
-                      else if (editingSub) setEditingSub({ ...editingSub, isRoutine: nextRoutine, routineType: typeToUse });
+                      else if (editingMajor) setEditingMajor({ ...editingMajor, isRoutine: nextRoutine, routineType: typeToUse, isRoutinePaused: nextRoutine ? editingMajor.isRoutinePaused : false });
+                      else if (editingSub) setEditingSub({ ...editingSub, isRoutine: nextRoutine, routineType: typeToUse, isRoutinePaused: nextRoutine ? editingSub.isRoutinePaused : false });
+                    };
+
+                    const togglePaused = () => {
+                      if (editingMajor) setEditingMajor({ ...editingMajor, isRoutinePaused: !isPaused });
+                      else if (editingSub) setEditingSub({ ...editingSub, isRoutinePaused: !isPaused });
                     };
 
                     return (
                       <div className="space-y-1.5">
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-2">
                           <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
                             <RefreshCcw size={12} className="text-indigo-400 shrink-0" />
                             <span>Repeat Cycle</span>
                           </label>
-                          <span className="text-[10px] text-slate-500">
-                            {isRoutine ? `Resets ${routineType}` : 'One-time goal'}
-                          </span>
+                          {canPause ? (
+                            <button
+                              type="button"
+                              onClick={togglePaused}
+                              className={cn(
+                                "inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold transition-colors cursor-pointer",
+                                isPaused
+                                  ? "border-amber-500/40 bg-amber-500/15 text-amber-400 hover:bg-amber-500/25"
+                                  : "border-slate-700 bg-slate-800/80 text-slate-300 hover:text-amber-400 hover:border-amber-500/40"
+                              )}
+                              title="Paused routines are hidden from Agenda and Records"
+                            >
+                              {isPaused ? <PlayCircle size={11} /> : <PauseCircle size={11} />}
+                              <span>{isPaused ? 'Paused (Resume)' : 'Pause Routine'}</span>
+                            </button>
+                          ) : (
+                            <span className="text-[10px] text-slate-500">
+                              {isRoutine ? `Resets ${routineType}` : 'One-time goal'}
+                            </span>
+                          )}
                         </div>
                         <div className="bg-slate-800/90 p-1 rounded-xl border border-slate-700 grid grid-cols-4 gap-1 h-[38px]">
                           <button
@@ -1382,6 +1525,83 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                     onCreateTag={handleCreateNewTag}
                   />
                 </div>
+
+                {/* Row 4.5: Default Location Binding (auto-starts check-in on timer start) */}
+                {(() => {
+                  const selectedLoc = isAddingMajor
+                    ? newMajor.defaultLocation
+                    : isAddingSub
+                    ? newSub.defaultLocation
+                    : editingMajor
+                    ? editingMajor.defaultLocation
+                    : editingSub?.defaultLocation;
+                  const inheritedLoc = isAddingSub
+                    ? getInheritedDungeonLocation(isAddingSub.parentId, dungeons, majorDungeons)
+                    : editingSub
+                    ? getInheritedDungeonLocation(editingSub.parentId, dungeons, majorDungeons)
+                    : undefined;
+                  const setLoc = (nextLoc: string | undefined) => {
+                    if (isAddingMajor) setNewMajor({ ...newMajor, defaultLocation: nextLoc });
+                    else if (isAddingSub) setNewSub({ ...newSub, defaultLocation: nextLoc });
+                    else if (editingMajor) setEditingMajor({ ...editingMajor, defaultLocation: nextLoc });
+                    else if (editingSub) setEditingSub({ ...editingSub, defaultLocation: nextLoc });
+                  };
+                  const locationOptions =
+                    selectedLoc && !locations.includes(selectedLoc)
+                      ? [selectedLoc, ...locations]
+                      : locations;
+
+                  return (
+                    <div className="pt-1 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                          <MapPin size={12} className="text-indigo-400" />
+                          Default Location
+                        </span>
+                        <span className="text-[10px] text-slate-500">
+                          {selectedLoc
+                            ? 'Auto check-in on start'
+                            : inheritedLoc
+                            ? `Inherits: ${inheritedLoc}`
+                            : 'Optional'}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setLoc(undefined)}
+                          className={cn(
+                            'px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors cursor-pointer',
+                            !selectedLoc
+                              ? 'bg-slate-700/80 border-slate-600/80 text-white'
+                              : 'bg-slate-800/40 border-transparent text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                          )}
+                        >
+                          {inheritedLoc ? `Inherit (${inheritedLoc})` : 'None'}
+                        </button>
+                        {locationOptions.map((loc) => {
+                          const active = selectedLoc === loc;
+                          return (
+                            <button
+                              key={loc}
+                              type="button"
+                              onClick={() => setLoc(active ? undefined : loc)}
+                              className={cn(
+                                'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors cursor-pointer',
+                                active
+                                  ? 'bg-indigo-500/20 border-indigo-500/50 text-indigo-200 shadow-sm'
+                                  : 'bg-slate-800/40 border-transparent text-slate-300 hover:bg-slate-800 hover:text-slate-100'
+                              )}
+                            >
+                              <LocationIcon locName={loc} customIcons={locationIcons} size={12} />
+                              <span>{loc}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Row 5: Finalization Check & Completion Rewards */}
                 <div className="space-y-3 pt-1">
@@ -1484,17 +1704,15 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                                 <div className="grid grid-cols-2 gap-2">
                                   <select
                                     disabled={isRewardLocked}
-                                    value={reward.itemType || 'talent_shard'}
+                                    value={reward.itemType || 'double_xp'}
                                     onChange={e => updateReward(idx, 'itemType', e.target.value as any, isMajorModal)}
                                     className={cn(
                                       "bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs focus:outline-none focus:border-indigo-500",
                                       isRewardLocked ? "text-slate-500 cursor-not-allowed opacity-70" : "text-white"
                                     )}
                                   >
-                                    <option value="talent_shard">Talent Shard</option>
                                     <option value="death_defying_medal">Death Defying Medal</option>
                                     <option value="double_xp">2x XP Potion</option>
-                                    <option value="double_coin">2x Coin Potion</option>
                                   </select>
                                   <input
                                     type="text"
@@ -1548,18 +1766,32 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                     };
 
                     if (isAddingSub || editingSub) {
-                      const totalSessions = isAddingSub ? newSub.totalSessions : editingSub?.totalSessions;
-                      const isOpenEnded = isAddingSub ? newSub.isOpenEnded : editingSub?.isOpenEnded;
-                      if (!isOpenEnded && (totalSessions === '' as any || isNaN(totalSessions as number) || (totalSessions as number) <= 0)) {
-                        setModalConfig({
-                          isOpen: true,
-                          title: "Invalid Input",
-                          message: "Please enter a valid number for Total Rooms.",
-                          confirmText: "Got it",
-                          type: "warning",
-                          isAlert: true
-                        });
-                        return;
+                      const isOpenEnded = isAddingSub ? !!newSub.isOpenEnded : !!editingSub?.isOpenEnded;
+                      // A tier that owns children derives its target from them and never
+                      // renders the hours/minutes inputs, so the raw field stays undefined
+                      // on legacy saves. Validating it would reject every such save.
+                      const hasChildren = editingSub ? dungeons.some(d => d.parentId === editingSub.id) : false;
+                      if (!isOpenEnded && !hasChildren) {
+                        const timePerRoom = getSessionUnitMinutes();
+                        const rawTarget = isAddingSub ? newSub.targetMinutes : editingSub?.targetMinutes;
+                        // Mirror the value the inputs display: fall back to the legacy
+                        // totalSessions-derived target instead of reading the raw field.
+                        const resolvedTarget = typeof rawTarget === 'number' && !isNaN(rawTarget)
+                          ? rawTarget
+                          : editingSub
+                            ? getDungeonTargetMinutes(editingSub, timePerRoom)
+                            : 0;
+                        if (resolvedTarget <= 0) {
+                          setModalConfig({
+                            isOpen: true,
+                            title: "Invalid Input",
+                            message: "Please enter a valid number of minutes for the target.",
+                            confirmText: "Got it",
+                            type: "warning",
+                            isAlert: true
+                          });
+                          return;
+                        }
                       }
                       const rewards = isAddingSub ? newSub.rewards : editingSub?.rewards;
                       if (rewards && !validateRewards(rewards)) {
@@ -1591,10 +1823,10 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                     }
 
                     if (isAddingMajor) {
-                      onCreateMajor(newMajor.name, newMajor.description, newMajor.rewards, newMajor.isRoutine, newMajor.routineType, newMajor.deadline, newMajor.tags);
+                      onCreateMajor(newMajor.name, newMajor.description, newMajor.rewards, newMajor.isRoutine, newMajor.routineType, newMajor.deadline, newMajor.tags, newMajor.defaultLocation);
                       setIsAddingMajor(false);
                     } else if (isAddingSub) {
-                      onCreateSub({ ...newSub, parentId: isAddingSub.parentId, tags: newSub.tags });
+                      onCreateSub({ ...newSub, parentId: isAddingSub.parentId, tags: newSub.tags, defaultLocation: newSub.defaultLocation });
                       setIsAddingSub(null);
                     } else if (editingMajor) {
                       onUpdateMajor(editingMajor.id, { 
@@ -1603,25 +1835,49 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                         rewards: editingMajor.rewards,
                         isRoutine: editingMajor.isRoutine,
                         routineType: editingMajor.routineType,
+                        isRoutinePaused: editingMajor.isRoutine ? editingMajor.isRoutinePaused : false,
                         deadline: editingMajor.deadline,
-                        tags: editingMajor.tags
+                        tags: editingMajor.tags,
+                        defaultLocation: editingMajor.defaultLocation
                       });
                       setEditingMajor(null);
                     } else if (editingSub) {
                       const origSub = dungeons.find(d => d.id === editingSub.id);
                       if (origSub && editingSub.parentId && origSub.parentId !== editingSub.parentId) {
+                        // Say WHY instead of swallowing the move: the picker no longer
+                        // offers illegal targets, but a stale modal (target deleted or
+                        // moved meanwhile) can still end up here.
+                        const check = canMoveSubDungeonToParent(
+                          editingSub.id,
+                          editingSub.parentId,
+                          dungeons,
+                          majorDungeons
+                        );
+                        if (!check.valid) {
+                          setModalConfig({
+                            isOpen: true,
+                            title: "Cannot Move",
+                            message: check.reason || "That destination is not allowed.",
+                            confirmText: "Got it",
+                            type: "warning",
+                            isAlert: true
+                          });
+                          return;
+                        }
                         onMoveItem(editingSub.id, editingSub.parentId);
                       }
                       onUpdateSub(editingSub.id, { 
                         name: editingSub.name, 
                         description: editingSub.description, 
-                        totalSessions: editingSub.totalSessions, 
+                        targetMinutes: editingSub.targetMinutes, 
                         isOpenEnded: editingSub.isOpenEnded,
                         rewards: editingSub.rewards,
                         isRoutine: editingSub.isRoutine,
                         routineType: editingSub.routineType,
+                        isRoutinePaused: editingSub.isRoutine ? editingSub.isRoutinePaused : false,
                         deadline: editingSub.deadline,
                         tags: editingSub.tags,
+                        defaultLocation: editingSub.defaultLocation,
                         parentId: editingSub.parentId
                       });
                       setEditingSub(null);
@@ -1639,8 +1895,8 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
         document.body
       )}
 
-      {/* Tag Filter Bar */}
-      {activeTab === 'active' && (validTags.filter(t => !t.archived).length > 0 || isEditMode) && (
+      {/* Tag Filter Bar — the filter itself is pointless once tags are hidden */}
+      {activeTab === 'active' && !hideTags && (validTags.filter(t => !t.archived).length > 0 || isEditMode) && (
         <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900/40 border border-slate-800/60 rounded-2xl px-3.5 py-2.5">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 mr-1 flex items-center gap-1">
@@ -1814,7 +2070,7 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                   onDragStart?.();
                   setDungeons(prev => prev.map(d => {
                     if (!selectedIds.includes(d.id)) return d;
-                    if (!canMoveSubDungeonToParent(d.id, targetParentId, prev, majorDungeons)) return d;
+                    if (!canMoveSubDungeonToParent(d.id, targetParentId, prev, majorDungeons).valid) return d;
                     return { ...d, parentId: targetParentId };
                   }));
                   setBatchActionMode('none');
@@ -1835,6 +2091,16 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
             </div>
             <h3 className="text-2xl font-bold text-white mb-2 italic pr-1 tracking-tight">No Dungeons Found</h3>
             <p className="text-slate-500 text-center max-w-xs text-sm font-medium">Your journey is just beginning. Create your first dungeon goal to start tracking your progress!</p>
+          </div>
+          ) : filteredMajors.length === 0 && hideCompleted ? (
+          <div className="flex flex-col items-center justify-center py-16 px-6 bg-slate-900/30 rounded-[3rem] border border-slate-800 border-dashed text-center">
+            <div className="w-16 h-16 bg-slate-900 rounded-full flex items-center justify-center mb-4 text-slate-700 border border-slate-800">
+              <CheckCircle2 size={28} />
+            </div>
+            <h3 className="text-xl font-bold text-white mb-2 tracking-tight">Everything is done</h3>
+            <p className="text-slate-500 max-w-xs text-sm font-medium">
+              Completed tasks are hidden by your view settings. Turn off &ldquo;Hide completed tasks&rdquo; to see them again.
+            </p>
           </div>
         ) : (
           <>
@@ -1915,7 +2181,7 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                           <span>{major.deadline}</span>
                         </div>
                       )}
-                      {(major.tags || []).length > 0 && (
+                      {!hideTags && (major.tags || []).length > 0 && (
                         <div className="flex flex-wrap items-center gap-1">
                           {(major.tags || []).map(tId => {
                             const tagObj = validTags.find(t => t.id === tId);
@@ -1929,33 +2195,35 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                       )}
                       
                       {major.isRoutine && (
-                        <div className="flex items-center gap-1 px-1.5 h-5 rounded border border-indigo-500/30 bg-indigo-500/10 text-indigo-400 text-[10px] font-black uppercase shadow-sm" title="Refreshes progress on reset">
-                          <RefreshCcw size={10} />
-                          <span>{major.routineType}</span>
-                          {major.lastRoutineReset && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onUpdateMajor(major.id, { isRoutinePaused: !major.isRoutinePaused });
+                          }}
+                          className={cn(
+                            "flex items-center gap-1 px-1.5 h-5 rounded border text-[10px] font-black uppercase shadow-sm transition-colors cursor-pointer",
+                            major.isRoutinePaused
+                              ? "border-amber-500/35 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20"
+                              : "border-indigo-500/30 bg-indigo-500/10 text-indigo-400 hover:bg-indigo-500/20"
+                          )}
+                          title={
+                            major.isRoutinePaused
+                              ? "Routine paused — hidden from Agenda & Records (click to resume)"
+                              : "Active routine — click to pause"
+                          }
+                        >
+                          {major.isRoutinePaused ? <PauseCircle size={10} /> : <RefreshCcw size={10} />}
+                          <span>{major.isRoutinePaused ? `Paused · ${major.routineType}` : major.routineType}</span>
+                          {!major.isRoutinePaused && major.lastRoutineReset && (
                             <span className="opacity-75 font-normal ml-0.5 border-l border-indigo-500/30 pl-1">
                               Resets {(() => {
-                                const lastReset = new Date(major.lastRoutineReset!);
-                                const resetHour = timeSettings?.night?.end || 0;
-                                const logicalLastReset = new Date(lastReset);
-                                if (logicalLastReset.getHours() < resetHour) {
-                                  logicalLastReset.setDate(logicalLastReset.getDate() - 1);
-                                }
-                                
-                                const next = new Date(logicalLastReset);
-                                if (major.routineType === 'daily') {
-                                  next.setDate(next.getDate() + 1);
-                                } else if (major.routineType === 'weekly') {
-                                  next.setDate(next.getDate() + 7);
-                                } else if (major.routineType === 'monthly') {
-                                  next.setDate(1);
-                                  next.setMonth(next.getMonth() + 1);
-                                }
-                                return `${next.getMonth() + 1}/${next.getDate()}`;
+                                const next = getNextRoutineResetDate(major, timeSettings);
+                                return next ? `${next.getMonth() + 1}/${next.getDate()}` : '';
                               })()}
                             </span>
                           )}
-                        </div>
+                        </button>
                       )}
 
                       {renderRewards(major)}
@@ -1994,24 +2262,17 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                 <div className="flex items-center gap-2 md:gap-3 shrink-0">
                   <div className="hidden sm:flex items-center gap-2 opacity-85">
                     {(() => {
-                      const timePerRoom = standardSessionMinutes + (includeRestTimeInTasks ? standardRestMinutes : 0);
+                      const timePerRoom = getSessionUnitMinutes();
                       const stats = getDungeonHierarchyStats(major.id, dungeons, timePerRoom);
 
                       if (!stats.hasChildren) return null;
 
-                      const formatTime = (mins: number) => {
-                        if (mins < 60) return <>{Math.floor(mins)}<span className="text-[9px] opacity-70 ml-[1px]">m</span></>;
-                        const h = Math.floor(mins / 60);
-                        const m = Math.floor(mins % 60);
-                        return m > 0 
-                          ? <>{h}<span className="text-[9px] opacity-70 ml-[1px]">h</span> {m}<span className="text-[9px] opacity-70 ml-[1px]">m</span></>
-                          : <>{h}<span className="text-[9px] opacity-70 ml-[1px]">h</span></>;
-                      };
+                      const formatTime = (mins: number) => <DurationText minutes={mins} />;
 
                       if (stats.isOpenEnded) {
                         return (
-                          <span className="text-[10px] font-bold text-slate-400 tabular-nums flex items-center justify-start w-20 font-mono whitespace-nowrap overflow-hidden text-ellipsis mr-auto">
-                            {Math.round(stats.completedMinutes)}m focused
+                          <span className="text-[10px] font-bold text-slate-400 tabular-nums flex items-center justify-start w-[5.9rem] font-mono whitespace-nowrap overflow-hidden text-ellipsis mr-auto">
+                            <DurationText minutes={stats.completedMinutes} /> focused
                           </span>
                         );
                       }
@@ -2027,7 +2288,7 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                             )}
                             title={
                               stats.tierSegments.length > 0
-                                ? `Total: ${stats.completedMinutes}m (${stats.tierSegments.map(s => `${s.label}: ${s.minutes}m`).join(', ')})`
+                                ? `Total: ${formatDuration(stats.completedMinutes)} (${stats.tierSegments.map(s => `${s.label}: ${formatDuration(s.minutes)}`).join(', ')})`
                                 : undefined
                             }
                           >
@@ -2043,7 +2304,7 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                             ))}
                           </div>
                           <span className={cn(
-                            "text-[10px] tabular-nums flex items-center justify-start w-20 font-mono",
+                            "text-[10px] tabular-nums flex items-center justify-start w-[5.9rem] font-mono",
                             isCompleted ? "font-bold text-emerald-400" : "font-semibold text-amber-400"
                           )}>
                             {formatTime(stats.completedMinutes)}
@@ -2063,6 +2324,13 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                           label: 'Edit',
                           icon: Edit2,
                           onClick: () => setEditingMajor(major),
+                        },
+                        {
+                          key: 'pause-routine',
+                          label: major.isRoutinePaused ? 'Resume routine' : 'Pause routine',
+                          icon: major.isRoutinePaused ? PlayCircle : PauseCircle,
+                          hidden: !major.isRoutine,
+                          onClick: () => onUpdateMajor(major.id, { isRoutinePaused: !major.isRoutinePaused }),
                         },
                         {
                           key: 'top',

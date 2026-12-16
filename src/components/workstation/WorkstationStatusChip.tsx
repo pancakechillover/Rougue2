@@ -1,13 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { differenceInMinutes } from 'date-fns';
-import { Check, Clock, Settings2, Square } from 'lucide-react';
+import { differenceInMinutes, format } from 'date-fns';
+import { Check, Clock, MapPin, Settings2, Square } from 'lucide-react';
 import { AppState } from '../../types';
 import { useWorkstation } from '../../hooks/useWorkstation';
+import { useTimerStore } from '../../hooks/useTimerStore';
 import {
   getActiveSessionDurationFormatted,
   getMaxWorkstationSessionMinutes,
   getWorkstationLocations,
   getWorkstationTotalMinutes,
+  resolveWorkstationSnapEnd,
+  WORKSTATION_SNAP_WINDOW_MS,
 } from '../../lib/workstationUtils';
 import { cn, getSettlementDay } from '../../lib/utils';
 import { LocationIcon } from './LocationIcon';
@@ -19,6 +22,11 @@ interface WorkstationStatusChipProps {
   setState: React.Dispatch<React.SetStateAction<AppState>>;
   syncToCloud?: (forceOverwrite?: boolean, specificState?: AppState, syncMethod?: any) => void;
   onOpenDeskLog?: () => void;
+  /** Controlled trigger from App.tsx when a new timer starts without an active check-in. */
+  promptOpen?: boolean;
+  onDismissPrompt?: () => void;
+  isTimerRunning?: boolean;
+  onLocationChanged?: (oldName: string, nextName: string | undefined) => void;
 }
 
 /**
@@ -34,6 +42,10 @@ export const WorkstationStatusChip: React.FC<WorkstationStatusChipProps> = ({
   setState,
   syncToCloud,
   onOpenDeskLog,
+  promptOpen = false,
+  onDismissPrompt,
+  isTimerRunning = false,
+  onLocationChanged,
 }) => {
   const { active, punchIn, punchOut, switchLocation } = useWorkstation({
     state,
@@ -41,6 +53,7 @@ export const WorkstationStatusChip: React.FC<WorkstationStatusChipProps> = ({
     syncToCloud,
   });
 
+  const runStartTime = useTimerStore((s) => s.runStartTime);
   const [now, setNow] = useState<Date>(() => new Date());
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isManageOpen, setIsManageOpen] = useState(false);
@@ -63,23 +76,38 @@ export const WorkstationStatusChip: React.FC<WorkstationStatusChipProps> = ({
     }
   }, [locations, preferredLocation]);
 
-  // Only tick while a session is running; the daily total is static otherwise.
+  // Open check-in menu automatically when prompted by a newly started timer
+  const effectiveMenuOpen = isMenuOpen || (promptOpen && !active);
+
+  // Only tick while a session is running or menu is open; the daily total is static otherwise.
   useEffect(() => {
-    if (!active) return;
+    if (!active && !effectiveMenuOpen) return;
+    setNow(new Date());
     const timer = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(timer);
-  }, [active]);
+  }, [active, effectiveMenuOpen]);
 
   useEffect(() => {
-    if (!isMenuOpen) return;
+    if (!effectiveMenuOpen) return;
     const handleOutside = (event: MouseEvent) => {
       if (wrapperRef.current && !wrapperRef.current.contains(event.target as Node)) {
         setIsMenuOpen(false);
+        if (promptOpen) onDismissPrompt?.();
+      }
+    };
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsMenuOpen(false);
+        if (promptOpen) onDismissPrompt?.();
       }
     };
     document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
-  }, [isMenuOpen]);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [effectiveMenuOpen, promptOpen, onDismissPrompt]);
 
   const todayStr = useMemo(
     () => getSettlementDay(new Date(), state.timeSettings),
@@ -122,6 +150,27 @@ export const WorkstationStatusChip: React.FC<WorkstationStatusChipProps> = ({
   const displayLocation = active?.location || preferredLocation;
   const isRunning = Boolean(active);
 
+  const snapEndOption = useMemo(() => {
+    if (!active?.startTime || isTimerRunning) return null;
+    const res = resolveWorkstationSnapEnd({
+      activeSession: active,
+      history: state.history || [],
+      now,
+      mode: 'manual',
+    });
+    if (!res.snapped) return null;
+    // Only show a distinct snapped option when it differs from "now" by at least 1 minute
+    if (Math.abs(now.getTime() - res.endTime.getTime()) < 60_000) return null;
+    return res;
+  }, [active, isTimerRunning, state.history, now]);
+
+  const timerSnapStartLabel = useMemo(() => {
+    if (isRunning || !runStartTime) return null;
+    const diff = now.getTime() - runStartTime;
+    if (diff < 0 || diff > WORKSTATION_SNAP_WINDOW_MS) return null;
+    return format(new Date(runStartTime), 'HH:mm');
+  }, [isRunning, runStartTime, now]);
+
   const handleSelectLocation = (location: string) => {
     try {
       localStorage.setItem('scholars_last_ws_location', location);
@@ -136,14 +185,28 @@ export const WorkstationStatusChip: React.FC<WorkstationStatusChipProps> = ({
       punchIn({ location });
     }
     setIsMenuOpen(false);
+    if (promptOpen) onDismissPrompt?.();
   };
 
-  const handleCheckOut = () => {
-    punchOut({ fallbackLocation: preferredLocation });
+  const handleCheckOut = (useSnap: boolean = false) => {
+    if (useSnap && snapEndOption?.snapped) {
+      punchOut({
+        endTime: snapEndOption.endTime,
+        durationMinutes: snapEndOption.durationMinutes,
+        fallbackLocation: preferredLocation,
+      });
+    } else {
+      punchOut({ fallbackLocation: preferredLocation });
+    }
     setIsMenuOpen(false);
   };
 
   const handleClick = () => {
+    if (promptOpen && !isRunning) {
+      onDismissPrompt?.();
+      setIsMenuOpen(false);
+      return;
+    }
     setIsMenuOpen((prev) => !prev);
   };
 
@@ -159,7 +222,8 @@ export const WorkstationStatusChip: React.FC<WorkstationStatusChipProps> = ({
         }
         className={cn(
           'flex items-center gap-1.5 p-1 -m-1 rounded-lg transition-all active:scale-95',
-          isRunning ? 'hover:bg-indigo-500/10' : 'hover:bg-slate-500/10'
+          isRunning ? 'hover:bg-indigo-500/10' : 'hover:bg-slate-500/10',
+          promptOpen && !isRunning && 'ring-1 ring-indigo-400/70 bg-indigo-500/10'
         )}
       >
         <LocationIcon
@@ -179,8 +243,35 @@ export const WorkstationStatusChip: React.FC<WorkstationStatusChipProps> = ({
         </span>
       </button>
 
-      {isMenuOpen && (
-        <div className="absolute left-0 top-full mt-1.5 w-56 rounded-2xl border border-slate-800 bg-slate-900 text-slate-100 shadow-2xl p-2 z-[100] animate-in fade-in zoom-in-95 duration-150">
+      {effectiveMenuOpen && (
+        <div className="absolute left-0 top-full mt-1.5 w-60 rounded-2xl border border-slate-800 bg-slate-900 text-slate-100 shadow-2xl p-2 z-[100] animate-in fade-in zoom-in-95 duration-150">
+          {/* Prompt Banner when triggered automatically on timer start */}
+          {promptOpen && !isRunning && (
+            <div className="mb-2 p-2.5 rounded-xl bg-indigo-500/10 border border-indigo-500/30 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-indigo-300 flex items-center gap-1.5">
+                  <MapPin size={12} />
+                  Where are you studying?
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMenuOpen(false);
+                    onDismissPrompt?.();
+                  }}
+                  className="text-[10px] font-semibold text-slate-400 hover:text-slate-200 px-1.5 py-0.5 rounded hover:bg-slate-800/70 transition-colors"
+                >
+                  Skip
+                </button>
+              </div>
+              {timerSnapStartLabel && (
+                <p className="text-[10px] text-slate-400">
+                  Check-in aligns to timer start ({timerSnapStartLabel})
+                </p>
+              )}
+            </div>
+          )}
+
           {/* Active Session Banner & Check Out */}
           {isRunning && active?.startTime && (
             <div className="mb-2 p-2.5 rounded-xl bg-indigo-500/10 border border-indigo-500/30 space-y-2">
@@ -199,19 +290,46 @@ export const WorkstationStatusChip: React.FC<WorkstationStatusChipProps> = ({
                 </span>
               </div>
 
-              <button
-                type="button"
-                onClick={handleCheckOut}
-                className="w-full py-1.5 px-2.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-all active:scale-95 shadow-sm"
-              >
-                <Square size={11} className="fill-current" />
-                <span>Check Out</span>
-              </button>
+              {snapEndOption ? (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleCheckOut(true)}
+                    title={`Snap check-out to last focus session end (${format(snapEndOption.endTime, 'HH:mm')})`}
+                    className="flex-1 py-1.5 px-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold flex items-center justify-center gap-1.5 transition-all active:scale-95 shadow-sm"
+                  >
+                    <Square size={10} className="fill-current shrink-0" />
+                    <span className="truncate">Check Out · {format(snapEndOption.endTime, 'HH:mm')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleCheckOut(false)}
+                    title="Check out at current time"
+                    className="py-1.5 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold transition-all active:scale-95 shrink-0"
+                  >
+                    Now
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => handleCheckOut(false)}
+                  className="w-full py-1.5 px-2.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-all active:scale-95 shadow-sm"
+                >
+                  <Square size={11} className="fill-current" />
+                  <span>Check Out</span>
+                </button>
+              )}
             </div>
           )}
 
-          <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-            {isRunning ? 'Switch location' : 'Check in location'}
+          <div className="px-2 py-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            <span>{isRunning ? 'Switch location' : 'Check in location'}</span>
+            {!isRunning && !promptOpen && timerSnapStartLabel && (
+              <span className="normal-case font-medium text-indigo-400/80">
+                from {timerSnapStartLabel}
+              </span>
+            )}
           </div>
           <div className="space-y-0.5">
             {locations.map((loc) => {
@@ -287,6 +405,7 @@ export const WorkstationStatusChip: React.FC<WorkstationStatusChipProps> = ({
         state={state}
         setState={setState}
         syncToCloud={syncToCloud}
+        onLocationChanged={onLocationChanged}
       />
     </div>
   );

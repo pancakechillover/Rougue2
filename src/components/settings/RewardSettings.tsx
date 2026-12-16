@@ -411,17 +411,14 @@ export const RewardSettings = ({ pool, onUpdate, onReset, appState, onModeChange
                               <label className="text-[10px] font-bold text-indigo-400/60 uppercase tracking-wider ml-1">Item Function</label>
                               <select value={editing.itemType || 'double_xp'} onChange={e => setEditing({...editing, itemType: e.target.value as any})} className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2 text-white text-xs">
                                 <option value="double_xp">Double XP Card (x2)</option>
-                                <option value="double_coin">Double Coins Card (x2)</option>
-                                <option value="talent_shard">Talent Shard</option>
                                 <option value="death_defying_medal">Death Defying Medal</option>
                                 <option value="xp_bonus_percent">Next XP Bonus %</option>
-                                <option value="coin_bonus_percent">Next Coins Bonus %</option>
                               </select>
                             </div>
-                            {(editing.itemType === 'xp_bonus_percent' || editing.itemType === 'coin_bonus_percent' || editing.itemType === 'talent_shard' || editing.itemType === 'death_defying_medal') && (
+                            {(editing.itemType === 'xp_bonus_percent' || editing.itemType === 'death_defying_medal') && (
                               <div className="space-y-1.5">
                                 <label className="text-[10px] font-bold text-indigo-400/60 uppercase tracking-wider ml-1">
-                                  {(editing.itemType === 'xp_bonus_percent' || editing.itemType === 'coin_bonus_percent') ? 'Bonus %' : 'Quantity'}
+                                  {editing.itemType === 'xp_bonus_percent' ? 'Bonus %' : 'Quantity'}
                                 </label>
                                 <SpinnerInput placeholder="Value" value={editing.amount === undefined || editing.amount === null ? '' : editing.amount} onChange={(val) => setEditing({...editing, amount: typeof val === 'number' ? val : ('' as any)})} />
                               </div>

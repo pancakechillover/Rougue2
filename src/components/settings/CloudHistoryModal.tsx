@@ -131,7 +131,7 @@ export function CloudHistoryModal({ onClose, state, onRestore }: CloudHistoryMod
             <div className="space-y-4">
               {history.map((record, index) => {
                 const updatedObj = new Date(record.lastUpdated || (record.state && record.state.lastUpdated) || 0);
-                const updatedStr = updatedObj.getTime() ? updatedObj.toLocaleString() : 'Unknown';
+                const updatedStr = updatedObj.getTime() ? updatedObj.toLocaleString('en-GB', { hour12: false }) : 'Unknown';
                 const nick = record.savedBy || record.state?.deviceNickname || 'Unknown Device';
                 const dCode = record.savedByDeviceCode || record.state?.deviceCode || record.deviceCode || '???';
                 

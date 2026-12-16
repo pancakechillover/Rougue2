@@ -6,11 +6,11 @@ import { DungeonReward } from '../../types';
 interface RewardCompletionModalProps {
   rewardData: {
     dungeonName: string;
-    type: 'dungeon' | 'quest' | 'achievement';
+    type: 'dungeon';
     rewards: DungeonReward[];
   } | null;
   onClose: () => void;
-  onNavigate: (tab: string, subTab?: 'list' | 'quests' | 'achievements') => void;
+  onNavigate: (tab: string) => void;
 }
 
 export const RewardCompletionModal: React.FC<RewardCompletionModalProps> = ({ rewardData, onClose, onNavigate }) => {
@@ -32,9 +32,7 @@ export const RewardCompletionModal: React.FC<RewardCompletionModalProps> = ({ re
                 <Trophy size={48} className="text-white -rotate-12" />
               </div>
               <h2 className="text-sm font-black text-indigo-400 uppercase tracking-[0.3em] mb-2">
-                {rewardData.type === 'dungeon' ? 'Dungeon Cleared!' : 
-                 rewardData.type === 'quest' ? 'Quest Completed!' : 
-                 'Achievement Unlocked!'}
+                Dungeon Cleared!
               </h2>
               <h3 className="text-3xl font-bold text-white tracking-tighter mb-8 italic pr-1">{rewardData.dungeonName}</h3>
             </motion.div>
@@ -69,20 +67,13 @@ export const RewardCompletionModal: React.FC<RewardCompletionModalProps> = ({ re
             
             <div className="flex flex-col gap-3">
               <button onClick={onClose} className="w-full py-5 bg-white text-slate-900 rounded-2xl font-black uppercase tracking-widest hover:bg-indigo-400 transition-colors shadow-xl">
-                {rewardData.type === 'dungeon' ? 'Claim Dungeon Rewards' : 
-                 rewardData.type === 'quest' ? 'Claim Quest Rewards' : 
-                 'Claim Achievement Rewards'}
+                Claim Dungeon Rewards
               </button>
               <button 
-                onClick={() => {
-                  const subTab = rewardData.type === 'quest' ? 'quests' : (rewardData.type === 'achievement' ? 'achievements' : undefined);
-                  onNavigate('dungeons', subTab);
-                }} 
+                onClick={() => onNavigate('dungeons')} 
                 className="w-full py-4 bg-slate-800 text-white rounded-2xl font-black uppercase tracking-widest hover:bg-slate-700 transition-colors"
               >
-                {rewardData.type === 'dungeon' ? 'Back to Dungeon' : 
-                 rewardData.type === 'quest' ? 'View Quests' : 
-                 'View Achievements'}
+                Back to Expedition
               </button>
             </div>
           </div>

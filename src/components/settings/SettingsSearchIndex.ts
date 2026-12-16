@@ -15,18 +15,18 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchItem[] = [
   // General Audio
   { id: 'setting-sound', tab: 'general', title: 'Sound Effects', description: 'Play sounds for actions like gacha and rewards', keywords: ['audio', 'music', 'volume'] },
 
-  // General Time-Based Calculation
-  { id: 'setting-time-based', tab: 'timer', title: 'Time-Based Calculation', description: 'Compute tasks by time instead of sessions', keywords: ['compute', 'session duration', 'minutes', 'rest time', 'include rest'] },
+  // General Time-Based Calculation (the block itself was removed in v1.0.0;
+  // the only thing left to find is where the per-minute rates live)
   { id: 'setting-workstation', tab: 'general', title: 'Workstation Check-in', description: 'Configure workstation auto-cutoff limit and check-in locations', keywords: ['workstation', 'desk', 'check in', 'auto cutoff', 'locations', 'presence'] },
   { id: 'setting-open-ended', tab: 'general', title: 'Tasks Default to Open-Ended', description: 'Tasks default to tracking total time with no specific session limits', keywords: ['rooms', 'endless', 'open-ended', 'default'] },
   
   // General Heatmap
-  { id: 'setting-heatmap', tab: 'general', title: 'Performance Heatmap', description: 'Heatmap saturation range configuration', keywords: ['0-8 mode', '0-16 mode', 'darkest color'] },
   
   // General End of the Day
   { id: 'setting-markdown', tab: 'general', title: 'Default Markdown', description: 'Enable Markdown in Daily Reflection by default', keywords: ['editor', 'text formatting'] },
+  { id: 'setting-start-of-day', tab: 'general', title: 'Start of the Day Prompt', description: 'Sunrise animation and the Start of the Day screen on a new day', keywords: ['sunrise', 'morning', 'new day', 'startup', 'prompt'] },
   { id: 'setting-moods', tab: 'general', title: 'Mood Configuration', description: 'Selected moods available in daily summary', keywords: ['emoji', 'emotion', 'feeling'] },
-  { id: 'setting-daily-goal', tab: 'general', title: 'Daily Progress Goal', description: 'Target focus session count progress', keywords: ['target', 'sessions', 'objective'] },
+  { id: 'setting-daily-goal', tab: 'general', title: 'Daily Progress Goal', description: 'Daily focus target, measured in minutes', keywords: ['target', 'minutes', 'goal', 'objective', 'daily'] },
   
   // General Push Notifications
   { id: 'setting-push', tab: 'general', title: 'Push Notifications', description: 'Receive browser notifications for events', keywords: ['alerts', 'mobile push', 'service worker'] },
@@ -34,10 +34,16 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchItem[] = [
   // Data Management
   { id: 'setting-data-management', tab: 'cloud', title: 'Data Management', description: 'Export backup, import JSON file, reset local data', keywords: ['download data', 'upload data', 'wipe data', 'clear storage', 'reset'] },
 
+  // Log
+  { id: 'setting-vault', tab: 'vault', title: 'Reward Log', description: 'Rewards, inventory, and the economy log', keywords: ['vault', 'reward log', 'rewards', 'inventory', 'economy log', 'treasures', 'redeem', 'gold', 'xp'] },
+
   // Timer Settings
   { id: 'setting-banner', tab: 'timer', title: 'Compact Timer Banner', description: 'Display a minimalist floating countdown banner globally', keywords: ['floating timer', 'minimal', 'overlay', 'global'] },
   { id: 'setting-manual-start', tab: 'timer', title: 'Manual Focus Start', description: 'Require explicit button click to begin next focus', keywords: ['auto start', 'continuous', 'pause', 'wait'] },
   { id: 'setting-skip-victory', tab: 'timer', title: 'Skip Victory Screen', description: 'Bypass the victory screen after focus finishes', keywords: ['auto resume', 'finish', 'end screen'] },
+  { id: 'setting-timer-startup', tab: 'timer', title: 'Timer Startup Behavior', description: 'Automate window and display mode when the timer starts', keywords: ['pip', 'fullscreen', 'auto window', 'startup', 'desktop'] },
+  { id: 'setting-session-reward', tab: 'timer', title: 'Session Reward Settings', description: 'XP and Gold per focused minute, fixed or random', keywords: ['xp per minute', 'gold per minute', 'coin rate', 'xp rate', 'payout', 'reward settings', 'random'] },
+  { id: 'setting-chest-interval', tab: 'timer', title: 'Reward Chest Interval', description: 'How many focused minutes buy one reward chest', keywords: ['chest', 'chests per session', 'chest frequency', 'loot', 'draw', 'interval'] },
 
   // Level Rewards
   { id: 'setting-milestones', tab: 'level', title: 'Milestone List', description: 'Customize level-up bonuses, gold, and talent scrolls', keywords: ['levels', 'rewards', 'experience', 'xp requirement'] },

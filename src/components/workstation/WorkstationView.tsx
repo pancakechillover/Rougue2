@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
+import { TimePicker } from '../common/TimePicker';
 import { motion } from 'motion/react';
 import { 
   Building2, 
@@ -25,7 +26,7 @@ import {
   differenceInMinutes 
 } from 'date-fns';
 import { AppState, WorkstationInterval } from '../../types';
-import { cn, formatDuration, getSessionEffectiveMinutes, getSettlementDay } from '../../lib/utils';
+import { cn, formatDuration, getSessionEffectiveMinutes, getSettlementDay, getSessionEndTime } from '../../lib/utils';
 import { 
   getWorkstationLocations,
   getWorkstationTotalMinutes, 
@@ -34,6 +35,7 @@ import {
 import { playSound } from '../../lib/sound';
 import { useWorkstation } from '../../hooks/useWorkstation';
 import { DatePicker } from '../common/DatePicker';
+import { DurationText } from '../common/DurationText';
 import { LocationIcon } from './LocationIcon';
 import { ManageLocationsModal } from './ManageLocationsModal';
 
@@ -96,8 +98,11 @@ export const WorkstationView: React.FC<WorkstationViewProps> = ({
 
   // Focus duration on selected date
   const selectedDateFocusMinutes = (state.history || [])
-    .filter(s => getSettlementDay(new Date(s.timestamp), state.timeSettings) === selectedDate)
-    .reduce((acc, s) => acc + getSessionEffectiveMinutes(s, state.includeRestTimeInTasks ?? false), 0);
+    .filter(s => {
+      const endIso = getSessionEndTime(s);
+      return endIso && getSettlementDay(new Date(endIso), state.timeSettings) === selectedDate;
+    })
+    .reduce((acc, s) => acc + getSessionEffectiveMinutes(s), 0);
 
   const totalPresenceMinutes = getWorkstationTotalMinutes(selectedDate, state, now);
 
@@ -736,24 +741,24 @@ export const WorkstationView: React.FC<WorkstationViewProps> = ({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-bold uppercase tracking-wider block mb-1.5 opacity-70">
-                    Start Time (24H: {formStartTime || '--:--'})
+                    Start Time
                   </label>
-                  <input
-                    type="time"
+                  <TimePicker
                     value={formStartTime}
-                    onChange={e => setFormStartTime(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border text-sm font-mono font-bold outline-none focus:border-indigo-500 bg-slate-800 border-slate-700 text-slate-100"
+                    minuteStep={1}
+                    onChange={setFormStartTime}
+                    className="w-full px-3 py-2 rounded-xl text-sm font-mono font-bold bg-slate-800 border-slate-700 text-slate-100"
                   />
                 </div>
                 <div>
                   <label className="text-xs font-bold uppercase tracking-wider block mb-1.5 opacity-70">
-                    End Time (24H: {formEndTime || '--:--'})
+                    End Time
                   </label>
-                  <input
-                    type="time"
+                  <TimePicker
                     value={formEndTime}
-                    onChange={e => setFormEndTime(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border text-sm font-mono font-bold outline-none focus:border-indigo-500 bg-slate-800 border-slate-700 text-slate-100"
+                    minuteStep={1}
+                    onChange={setFormEndTime}
+                    className="w-full px-3 py-2 rounded-xl text-sm font-mono font-bold bg-slate-800 border-slate-700 text-slate-100"
                   />
                 </div>
               </div>
@@ -766,13 +771,11 @@ export const WorkstationView: React.FC<WorkstationViewProps> = ({
                   let totalDiff = (eH * 60 + eM) - (sH * 60 + sM);
                   const isCrossDay = totalDiff <= 0;
                   if (isCrossDay) totalDiff += 24 * 60;
-                  const durH = Math.floor(totalDiff / 60);
-                  const durM = totalDiff % 60;
                   return (
                     <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-950/60 border border-slate-800 text-xs font-mono">
                       <span className="text-slate-400 font-sans font-semibold">Calculated Duration:</span>
                       <div className="flex items-center gap-2">
-                        <span className="font-bold text-indigo-400">{durH}h {durM}m</span>
+                        <span className="font-bold text-indigo-400"><DurationText minutes={totalDiff} /></span>
                         <span className="text-[11px] text-slate-500 font-sans">
                           ({formStartTime} → {formEndTime}{isCrossDay ? ' +1 day' : ''})
                         </span>

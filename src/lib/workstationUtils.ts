@@ -1,6 +1,13 @@
 import { parseISO, isValid, differenceInMinutes, differenceInSeconds } from 'date-fns';
-import { AppState } from '../types';
-import { getSettlementDay } from './utils';
+import {
+  ActiveWorkstationSession,
+  AppState,
+  Dungeon,
+  MajorDungeon,
+  StudySession,
+  WorkstationInterval,
+} from '../types';
+import { getSettlementDay, getSessionStartTime, getSessionEndTime } from './utils';
 
 export const DEFAULT_WORKSTATION_LOCATIONS = [
   'Home',
@@ -10,6 +17,9 @@ export const DEFAULT_WORKSTATION_LOCATIONS = [
 
 export const MAX_WORKSTATION_SESSION_MINUTES = 240; // 4 hours default maximum single session
 export const MAX_WORKSTATION_SESSION_MS = MAX_WORKSTATION_SESSION_MINUTES * 60 * 1000;
+/** Default ±1 hour snap window for auto-aligning workstation check-in/out with focus sessions. */
+export const WORKSTATION_SNAP_WINDOW_MINUTES = 60;
+export const WORKSTATION_SNAP_WINDOW_MS = WORKSTATION_SNAP_WINDOW_MINUTES * 60 * 1000;
 
 /**
  * Returns the configured maximum workstation session minutes (defaults to 240 = 4 hours).
@@ -126,11 +136,11 @@ export function getEffectiveTargetFocusMinutes(
   const parsedDate = parseISO(dateStr);
   const day = isValid(parsedDate) ? parsedDate.getDay() : new Date().getDay();
   const dailyGoalCount = (state.useSameDailyProgressGoalEveryDay ?? true)
-    ? (state.dailyProgressGoal ?? 8)
-    : (state.dailyProgressGoalConfig?.[day] ?? 8);
+    ? (state.dailyProgressGoal ?? 200)
+    : (state.dailyProgressGoalConfig?.[day] ?? 200);
 
-  const pomodoroDuration = (state.standardSessionMinutes || 25) + (state.standardRestMinutes || 5);
-  const fallbackGoalMinutes = Math.max(1, dailyGoalCount * pomodoroDuration);
+  // The daily goal is expressed directly in minutes now, so no unit conversion.
+  const fallbackGoalMinutes = Math.max(1, dailyGoalCount);
 
   const mode = state.efficiencyRatingConfig?.targetTimeMode || 'workstation';
 
@@ -206,4 +216,332 @@ export function getActiveSessionDurationFormatted(
   }
 
   return { hours, minutes, seconds, textShort, textClock };
+}
+
+/**
+ * Resolves the inherited default location from ancestor sub-dungeons / major dungeon.
+ */
+export function getInheritedDungeonLocation(
+  parentId: string | undefined,
+  dungeons: Pick<Dungeon, 'id' | 'parentId' | 'defaultLocation'>[] = [],
+  majorDungeons: Pick<MajorDungeon, 'id' | 'defaultLocation'>[] = []
+): string | undefined {
+  const visited = new Set<string>();
+  let cur = parentId;
+  while (cur && !visited.has(cur)) {
+    visited.add(cur);
+    const parentSub = dungeons.find((d) => d.id === cur);
+    if (parentSub) {
+      const loc = parentSub.defaultLocation?.trim();
+      if (loc) return loc;
+      cur = parentSub.parentId;
+      continue;
+    }
+    const parentMajor = majorDungeons.find((m) => m.id === cur);
+    if (parentMajor) {
+      const loc = parentMajor.defaultLocation?.trim();
+      if (loc) return loc;
+    }
+    break;
+  }
+  return undefined;
+}
+
+/**
+ * Resolves the effective bound location for a dungeon or major dungeon:
+ * own `defaultLocation` first, then inherited from ancestors.
+ */
+export function getEffectiveDungeonLocation(
+  dungeonId: string | null | undefined,
+  dungeons: Pick<Dungeon, 'id' | 'parentId' | 'defaultLocation'>[] = [],
+  majorDungeons: Pick<MajorDungeon, 'id' | 'defaultLocation'>[] = []
+): string | undefined {
+  if (!dungeonId || dungeonId === 'free_study') return undefined;
+  const sub = dungeons.find((d) => d.id === dungeonId);
+  if (sub) {
+    const own = sub.defaultLocation?.trim();
+    if (own) return own;
+    return getInheritedDungeonLocation(sub.parentId, dungeons, majorDungeons);
+  }
+  const major = majorDungeons.find((m) => m.id === dungeonId);
+  return major?.defaultLocation?.trim() || undefined;
+}
+
+export interface SnapStartResult {
+  startTime: Date;
+  snappedFrom: 'timer' | 'session' | 'now';
+  /** Unlocated sessions covered by the snapped start that should receive the check-in location. */
+  snappedSessionIds: string[];
+}
+
+/**
+ * Computes the check-in start time when a user punches in, snapping backward up to `snapWindowMs` (±1h):
+ * 1. If a focus timer is currently running and started within `snapWindowMs`, snap to timer start.
+ * 2. Otherwise, if recent same-day unlocated (or same-location) sessions started within `snapWindowMs`
+ *    after the last completed workstation interval, snap to their earliest start.
+ */
+export function resolveWorkstationSnapStart({
+  now = new Date(),
+  runStartTimeMs,
+  history = [],
+  workstationLogs,
+  location,
+  timeSettings,
+  snapWindowMs = WORKSTATION_SNAP_WINDOW_MS,
+}: {
+  now?: Date;
+  runStartTimeMs?: number | null;
+  history?: StudySession[];
+  workstationLogs?: Record<string, WorkstationInterval[]>;
+  location?: string;
+  timeSettings?: AppState['timeSettings'];
+  snapWindowMs?: number;
+}): SnapStartResult {
+  const nowMs = now.getTime();
+  const targetLoc = location?.trim() || '';
+  const todayStr = getSettlementDay(now, timeSettings);
+
+  // Never snap earlier than the end of the latest completed workstation interval today
+  let minAllowedMs = nowMs - snapWindowMs;
+  const todayLogs = workstationLogs?.[todayStr] || [];
+  for (const iv of todayLogs) {
+    if (!iv.endTime) continue;
+    const endMs = new Date(iv.endTime).getTime();
+    if (Number.isFinite(endMs) && endMs <= nowMs && endMs > minAllowedMs) {
+      minAllowedMs = endMs;
+    }
+  }
+
+  // 1. Active running timer within snap window
+  if (
+    typeof runStartTimeMs === 'number' &&
+    Number.isFinite(runStartTimeMs) &&
+    runStartTimeMs <= nowMs &&
+    nowMs - runStartTimeMs <= snapWindowMs
+  ) {
+    const clampedStart = Math.max(runStartTimeMs, minAllowedMs);
+    if (clampedStart < nowMs) {
+      return {
+        startTime: new Date(clampedStart),
+        snappedFrom: 'timer',
+        snappedSessionIds: [],
+      };
+    }
+  }
+
+  // 2. Recent completed sessions within snap window (unlocated or matching location)
+  const candidates = history
+    .map((s) => {
+      const startIso = getSessionStartTime(s);
+      const endIso = getSessionEndTime(s);
+      const startMs = startIso ? new Date(startIso).getTime() : NaN;
+      const endMs = endIso ? new Date(endIso).getTime() : NaN;
+      return { session: s, startMs, endMs };
+    })
+    .filter(({ session, startMs, endMs }) => {
+      if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return false;
+      if (startMs < minAllowedMs || startMs > nowMs) return false;
+      if (endMs > nowMs + snapWindowMs) return false;
+      const sLoc = session.location?.trim();
+      if (sLoc && targetLoc && sLoc !== targetLoc) return false;
+      return true;
+    })
+    .sort((a, b) => a.startMs - b.startMs);
+
+  if (candidates.length > 0) {
+    const earliest = candidates[0].startMs;
+    const unlocatedIds = candidates
+      .filter(({ session }) => !session.location?.trim())
+      .map(({ session }) => session.id);
+    return {
+      startTime: new Date(earliest),
+      snappedFrom: 'session',
+      snappedSessionIds: unlocatedIds,
+    };
+  }
+
+  return {
+    startTime: now,
+    snappedFrom: 'now',
+    snappedSessionIds: [],
+  };
+}
+
+export interface SnapEndResult {
+  snapped: boolean;
+  endTime: Date;
+  durationMinutes: number;
+  lastSessionEndMs: number | null;
+}
+
+/**
+ * Finds the last focus session belonging to `activeSession` (matching location or unlocated,
+ * ending after `activeSession.startTime` and within `now + snapWindowMs`) and computes a
+ * snapped checkout end time.
+ *
+ * - `mode: 'manual'` snaps only if `|now - lastSessionEnd| <= snapWindowMs` (±1h).
+ * - `mode: 'auto'` (forgotten check-out) snaps to `lastSessionEnd` whenever any matching
+ *   session occurred during the check-in.
+ */
+export function resolveWorkstationSnapEnd({
+  activeSession,
+  history = [],
+  now = new Date(),
+  snapWindowMs = WORKSTATION_SNAP_WINDOW_MS,
+  mode = 'manual',
+}: {
+  activeSession: ActiveWorkstationSession;
+  history?: StudySession[];
+  now?: Date;
+  snapWindowMs?: number;
+  mode?: 'manual' | 'auto';
+}): SnapEndResult {
+  const activeStart = parseISO(activeSession.startTime);
+  const startMs = isValid(activeStart) ? activeStart.getTime() : now.getTime();
+  const nowMs = now.getTime();
+  const activeLoc = activeSession.location?.trim() || '';
+
+  let latestEndMs: number | null = null;
+  for (const s of history) {
+    const endIso = getSessionEndTime(s);
+    const startIso = getSessionStartTime(s);
+    const sEndMs = endIso ? new Date(endIso).getTime() : NaN;
+    const sStartMs = startIso ? new Date(startIso).getTime() : sEndMs;
+    if (!Number.isFinite(sEndMs)) continue;
+
+    // Must belong to this check-in window (allow ±1h overlap tolerance at start, and end > start)
+    if (sEndMs <= startMs) continue;
+    if (sEndMs > nowMs + snapWindowMs) continue;
+    if (Number.isFinite(sStartMs) && sStartMs < startMs - snapWindowMs) continue;
+
+    const sLoc = s.location?.trim();
+    if (sLoc && activeLoc && sLoc !== activeLoc) continue;
+
+    if (latestEndMs === null || sEndMs > latestEndMs) {
+      latestEndMs = sEndMs;
+    }
+  }
+
+  if (latestEndMs !== null) {
+    const withinWindow = Math.abs(nowMs - latestEndMs) <= snapWindowMs;
+    if (mode === 'auto' || withinWindow) {
+      return {
+        snapped: true,
+        endTime: new Date(latestEndMs),
+        durationMinutes: Math.max(1, Math.round((latestEndMs - startMs) / 60_000)),
+        lastSessionEndMs: latestEndMs,
+      };
+    }
+  }
+
+  return {
+    snapped: false,
+    endTime: now,
+    durationMinutes: Math.max(1, Math.round((nowMs - startMs) / 60_000)),
+    lastSessionEndMs: latestEndMs,
+  };
+}
+
+export interface ForgottenCheckoutDecision {
+  reason: 'idle_after_session' | 'max_duration' | 'new_settlement_day';
+  endTime: Date;
+  durationMinutes: number;
+  snappedToLastSession: boolean;
+}
+
+/**
+ * Determines whether an active workstation check-in appears forgotten and should be auto-closed.
+ * Never triggers idle auto-close while a focus timer is actively running.
+ */
+export function evaluateForgottenWorkstationCheckout({
+  activeSession,
+  history = [],
+  isTimerRunning = false,
+  now = new Date(),
+  maxSessionMinutes = MAX_WORKSTATION_SESSION_MINUTES,
+  timeSettings,
+  snapWindowMs = WORKSTATION_SNAP_WINDOW_MS,
+}: {
+  activeSession: ActiveWorkstationSession | null | undefined;
+  history?: StudySession[];
+  isTimerRunning?: boolean;
+  now?: Date;
+  maxSessionMinutes?: number;
+  timeSettings?: AppState['timeSettings'];
+  snapWindowMs?: number;
+}): ForgottenCheckoutDecision | null {
+  if (!activeSession?.startTime) return null;
+  const start = parseISO(activeSession.startTime);
+  if (!isValid(start)) return null;
+
+  const startMs = start.getTime();
+  const nowMs = now.getTime();
+  const maxSessionMs = maxSessionMinutes * 60_000;
+  const elapsedMs = nowMs - startMs;
+
+  const autoSnap = resolveWorkstationSnapEnd({
+    activeSession,
+    history,
+    now,
+    snapWindowMs,
+    mode: 'auto',
+  });
+
+  // 1. Crossed into a new settlement day while still checked in (and no live timer)
+  if (
+    !isTimerRunning &&
+    elapsedMs >= snapWindowMs &&
+    getSettlementDay(start, timeSettings) !== getSettlementDay(now, timeSettings)
+  ) {
+    if (autoSnap.snapped) {
+      return {
+        reason: 'new_settlement_day',
+        endTime: autoSnap.endTime,
+        durationMinutes: autoSnap.durationMinutes,
+        snappedToLastSession: true,
+      };
+    }
+    const cappedEndMs = Math.min(nowMs, startMs + maxSessionMs);
+    return {
+      reason: 'new_settlement_day',
+      endTime: new Date(cappedEndMs),
+      durationMinutes: Math.max(1, Math.round((cappedEndMs - startMs) / 60_000)),
+      snappedToLastSession: false,
+    };
+  }
+
+  // 2. Idle > 1h after the last focus session ended (and no timer currently running)
+  if (
+    !isTimerRunning &&
+    autoSnap.snapped &&
+    autoSnap.lastSessionEndMs !== null &&
+    nowMs - autoSnap.lastSessionEndMs >= snapWindowMs
+  ) {
+    return {
+      reason: 'idle_after_session',
+      endTime: autoSnap.endTime,
+      durationMinutes: autoSnap.durationMinutes,
+      snappedToLastSession: true,
+    };
+  }
+
+  // 3. Exceeded configured safety cap (e.g. 4 hours)
+  if (elapsedMs >= maxSessionMs) {
+    if (autoSnap.snapped) {
+      return {
+        reason: 'max_duration',
+        endTime: autoSnap.endTime,
+        durationMinutes: autoSnap.durationMinutes,
+        snappedToLastSession: true,
+      };
+    }
+    return {
+      reason: 'max_duration',
+      endTime: new Date(startMs + maxSessionMs),
+      durationMinutes: maxSessionMinutes,
+      snappedToLastSession: false,
+    };
+  }
+
+  return null;
 }

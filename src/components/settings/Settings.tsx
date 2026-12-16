@@ -3,8 +3,8 @@ import { rafThrottle } from '../../lib/timing';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { RewardCard, ShopItem, GachaPool } from '../../types';
-import { X, ChevronRight, Sparkles, Trophy, Timer as TimerIcon, Package, AlertTriangle, Scroll, Settings as SettingsIcon, ShoppingBag, Database, Target, User, Layers, Cloud, Wrench, History, Ticket, ArrowLeft, Search } from 'lucide-react';
-import { APP_VERSION, LAST_UPDATE_DATE, RELEASE_HISTORY } from '../../version';
+import { X, ChevronRight, Sparkles, Trophy, Timer as TimerIcon, Package, AlertTriangle, Scroll, Settings as SettingsIcon, ShoppingBag, Database, Target, User, Layers, Cloud, Wrench, Ticket, ArrowLeft, Search } from 'lucide-react';
+import { APP_VERSION, LAST_UPDATE_DATE } from '../../version';
 import { cn } from '../../lib/utils';
 import { SettingsNav, type SettingsNavGroup } from './SettingsNav';
 import { SETTINGS_SEARCH_INDEX } from './SettingsSearchIndex';
@@ -21,101 +21,13 @@ import { DeveloperSettings } from './DeveloperSettings';
 import { CalcSettingsSection } from './CalcSettingsSection';
 import { SageSettingsSection } from './SageSettingsSection';
 import { CloudSettingsSection } from './CloudSettingsSection';
+import { VaultView } from '../vault/VaultView';
 
-interface VersionGroupProps {
-  group: string;
-  logs: typeof RELEASE_HISTORY;
-  isInitialExpanded: boolean;
-}
-
-const VersionGroup: React.FC<VersionGroupProps> = ({ group, logs, isInitialExpanded }) => {
-  const [isExpanded, setIsExpanded] = useState(isInitialExpanded);
-  
-  return (
-    <div className="bg-slate-900/40 rounded-2xl border border-slate-800 overflow-hidden">
-      <button 
-        onClick={() => setIsExpanded(!isExpanded)}
-        className="w-full flex items-center justify-between p-4 hover:bg-slate-800/50 transition-colors group"
-      >
-        <div className="flex items-center gap-3">
-          <Layers size={16} className={cn("transition-colors", isExpanded ? "text-indigo-400" : "text-slate-500")} />
-          <span className="text-sm font-black uppercase tracking-widest text-slate-200">Release {group}.x Series</span>
-        </div>
-        <div className="flex items-center gap-3">
-          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-tighter">{logs.length} Updates</span>
-          <ChevronRight size={16} className={cn("text-slate-600 transition-transform duration-300", isExpanded && "rotate-90")} />
-        </div>
-      </button>
-
-      <AnimatePresence>
-        {isExpanded && (
-          <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.3 }}
-          >
-            <div className="px-6 pb-6 pt-2 space-y-8 border-t border-slate-800/50">
-              {logs.map((log, index, array) => {
-                const isLast = index === array.length - 1;
-                return (
-                <div key={log.version} className="space-y-2 relative pl-6">
-                  {/* Vertical connecting line */}
-                  {!isLast && (
-                     <div className={cn(
-                       "absolute top-[10px] left-0 w-[2px] h-[calc(100%+32px)] z-0",
-                       log.version === APP_VERSION ? "bg-indigo-500/50" : "bg-slate-700/50"
-                     )} />
-                  )}
-                  {/* Horizontal branch */}
-                  <div className={cn(
-                     "absolute top-[10px] left-0 w-4 h-[2px] z-0",
-                     log.version === APP_VERSION ? "bg-indigo-500/50" : "bg-slate-700/50"
-                  )} />
-                  {/* Node point */}
-                  <div className={cn(
-                    "absolute top-[6px] left-[12px] w-2 h-2 rounded-full z-10",
-                    log.version === APP_VERSION ? "bg-indigo-400 shadow-[0_0_8px_rgba(99,102,241,0.5)]" : "bg-slate-600"
-                  )} />
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <span className={cn(
-                      "text-lg",
-                      log.version === APP_VERSION ? "font-black text-white" : "font-bold text-slate-300"
-                    )}>{log.version}</span>
-                    <div className="flex items-center gap-2">
-                      <span className="text-slate-500 text-xs font-bold font-mono">{log.date}</span>
-                      {log.time && (
-                        <span className="text-indigo-500/60 text-[10px] font-bold font-mono px-1.5 py-0.5 bg-indigo-500/5 rounded border border-indigo-500/10">
-                          {log.time}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <h5 className={cn(
-                    log.version === APP_VERSION ? "font-bold text-indigo-300" : "font-medium text-slate-400"
-                  )}>{log.title}</h5>
-                  <ul className="text-slate-400 text-sm space-y-2 list-disc ml-4">
-                    {log.items.map((item, i) => (
-                      <li key={i}>
-                        <span className="text-indigo-400 font-bold">{item.category}:</span> {item.description}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-                );
-              })}
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
-  );
-};
-
-/** Nav grouping — four buckets, in the order the rail shows them. */
+/** Nav grouping — five buckets, in the order the rail shows them. */
 const SETTINGS_GROUP_LAYOUT: { id: string; label: string; ids: string[] }[] = [
   { id: 'personal', label: 'Personal', ids: ['general', 'sage'] },
   { id: 'data', label: 'Data', ids: ['cloud'] },
+  { id: 'log', label: 'Log', ids: ['vault'] },
   { id: 'gameplay', label: 'Gameplay', ids: ['timer', 'level', 'merchant', 'calculator'] },
   { id: 'about', label: 'About', ids: ['dev', 'about'] },
 ];
@@ -138,6 +50,15 @@ const SETTINGS_COMPARTMENTS = [
     borderColor: 'hover:border-blue-500',
     iconColor: 'text-blue-400',
     bgColor: 'bg-blue-300/10 border-blue-500/20'
+  },
+  {
+    id: 'vault' as const,
+    title: 'Reward Log',
+    desc: 'Reward history, inventory, and the economy log.',
+    icon: Package,
+    borderColor: 'hover:border-cyan-500',
+    iconColor: 'text-cyan-400',
+    bgColor: 'bg-cyan-300/10 border-cyan-500/20'
   },
   {
     id: 'timer' as const,
@@ -207,6 +128,8 @@ const SETTINGS_COMPARTMENTS = [
 export interface SettingsProps {
   state: any;
   setState: React.Dispatch<React.SetStateAction<any>>;
+  toggleRewardRedeemed: (id: string) => void;
+  consumeInventoryItem: (id: string) => void;
   rewardPool: RewardCard[];
   shopItems: ShopItem[];
   gachaPools: GachaPool[];
@@ -218,16 +141,25 @@ export interface SettingsProps {
   getNow: () => Date;
   activeSection: string;
   setActiveSection: (sec: string) => void;
-  onTabChange?: (tab: any) => void;
   onOpenAstralArchives?: () => void;
   triggerSyncCheck?: (forceModal?: boolean) => void;
   isSyncing?: boolean;
   hasUnsyncedChanges?: boolean;
+  dungeons?: any[];
+  majorDungeons?: any[];
+  /** Used by the Developer panel's duplicate audit. */
+  onDeleteSessions?: (sessionIds: string[]) => void;
+  /** Used by the duplicate audit's "adjust times" option. */
+  onAdjustSessions?: (updates: { sessionId: string; timestamp: string; startTime?: string; endTime?: string }[]) => void;
+  /** Dev-only bulk clean-up: drops every coin reward attached to an expedition. */
+  onClearExpeditionCoinRewards?: () => void;
 }
 
 export const Settings = React.memo<SettingsProps & { onOpenAstralArchives?: () => void }>(({
   state,
   setState,
+  toggleRewardRedeemed,
+  consumeInventoryItem,
   rewardPool,
   shopItems,
   gachaPools,
@@ -239,11 +171,15 @@ export const Settings = React.memo<SettingsProps & { onOpenAstralArchives?: () =
   getNow,
   activeSection,
   setActiveSection,
-  onTabChange,
   onOpenAstralArchives,
   triggerSyncCheck,
   isSyncing,
-  hasUnsyncedChanges
+  hasUnsyncedChanges,
+  dungeons,
+  majorDungeons,
+  onDeleteSessions,
+  onAdjustSessions,
+  onClearExpeditionCoinRewards
 }) => {
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
@@ -534,7 +470,7 @@ export const Settings = React.memo<SettingsProps & { onOpenAstralArchives?: () =
             </div>
           </div>
         )}
-        <div className={cn('max-w-[760px]', activeTab === 'menu' && 'hidden lg:block')}>
+        <div className={cn(activeTab === 'menu' && 'hidden lg:block')}>
           {searchResultsNode}
           <div className={cn('space-y-8', searchResultsNode && 'hidden')}>
             {/* Mobile only — on desktop the rail already shows where you are. */}
@@ -571,7 +507,6 @@ export const Settings = React.memo<SettingsProps & { onOpenAstralArchives?: () =
                   _rewardPool={rewardPool}
                   _onUpdateRewards={onUpdateRewards}
                   onResetRewards={onResetRewards}
-                  onTabChange={onTabChange}
                 />
               )}
               {effectiveTab === 'cloud' && (
@@ -585,6 +520,16 @@ export const Settings = React.memo<SettingsProps & { onOpenAstralArchives?: () =
                   hasUnsyncedChanges={hasUnsyncedChanges}
                   setShowClearConfirm={setShowClearConfirm}
                 />
+              )}
+              {effectiveTab === 'vault' && (
+                <div id="setting-vault">
+                  <VaultView
+                    state={state}
+                    toggleRewardRedeemed={toggleRewardRedeemed}
+                    consumeInventoryItem={consumeInventoryItem}
+                    embedded
+                  />
+                </div>
               )}
               {(effectiveTab === 'level' || effectiveTab === 'levelRewards') && (
                 <LevelRewardsSettings state={state} setState={setState} />
@@ -712,7 +657,17 @@ export const Settings = React.memo<SettingsProps & { onOpenAstralArchives?: () =
                 <SageSettingsSection state={state} setState={setState} />
               )}
               {effectiveTab === 'dev' && (
-                <DeveloperSettings state={state} setState={setState} addXP={addXP} getNow={getNow} />
+                <DeveloperSettings
+                  state={state}
+                  setState={setState}
+                  addXP={addXP}
+                  getNow={getNow}
+                  dungeons={dungeons || []}
+                  majorDungeons={majorDungeons || []}
+                  onDeleteSessions={onDeleteSessions}
+                  onAdjustSessions={onAdjustSessions}
+                  onClearExpeditionCoinRewards={onClearExpeditionCoinRewards}
+                />
               )}
               {effectiveTab === 'about' && (
                 <div className="space-y-8 py-4">
@@ -733,7 +688,7 @@ export const Settings = React.memo<SettingsProps & { onOpenAstralArchives?: () =
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
                     <div className="bg-slate-800/30 p-8 rounded-3xl border border-slate-700/50 space-y-4">
                       <div className="flex items-center gap-2.5 text-indigo-400 mb-6 pb-2">
                         <Scroll size={20} />
@@ -752,94 +707,35 @@ export const Settings = React.memo<SettingsProps & { onOpenAstralArchives?: () =
                       </div>
                       
                       <div className="space-y-4">
-                        <div className="flex items-center justify-between">
-                          <span className="text-slate-500 text-sm font-bold uppercase tracking-wider">Author</span>
-                          <span className="text-white font-bold">Karakn</span>
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-slate-500 text-sm font-bold uppercase tracking-wider leading-none">Author</span>
+                          <span className="text-white font-bold leading-none">Karakn</span>
                         </div>
-                        <div className="flex items-center justify-between">
-                          <span className="text-slate-500 text-sm font-bold uppercase tracking-wider">Email</span>
-                          <a href="mailto:pankechill@outlool.com" className="text-indigo-400 hover:text-indigo-300 transition-colors font-mono text-sm">pankechill@outlool.com</a>
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-slate-500 text-sm font-bold uppercase tracking-wider leading-none">Email</span>
+                          <a href="mailto:pankechill@outlool.com" className="text-indigo-400 hover:text-indigo-300 transition-colors font-mono text-sm leading-none">pankechill@outlool.com</a>
                         </div>
                         <div className="pt-4 space-y-3">
                           <a 
                             href="https://github.com/pancakechillover/ScholarDungeon" 
                             target="_blank" 
                             rel="noopener noreferrer"
-                            className="flex items-center justify-between p-3 bg-slate-900 rounded-xl border border-slate-700 hover:border-indigo-500 transition-all group"
+                            className="flex items-center justify-between gap-3 p-3 bg-slate-900 rounded-xl border border-slate-700 hover:border-indigo-500 transition-all group"
                           >
-                            <span className="text-slate-300 text-sm font-bold">GitHub Repository</span>
-                            <ChevronRight size={16} className="text-slate-500 group-hover:text-indigo-400 transition-colors" />
+                            <span className="text-slate-300 text-sm font-bold leading-none">GitHub Repository</span>
+                            <ChevronRight size={16} className="text-slate-500 group-hover:text-indigo-400 transition-colors shrink-0" />
                           </a>
                           <a 
                             href="https://github.com/pancakechillover/ScholarDungeon/blob/main/README.md" 
                             target="_blank" 
                             rel="noopener noreferrer"
-                            className="flex items-center justify-between p-3 bg-slate-900 rounded-xl border border-slate-700 hover:border-indigo-500 transition-all group"
+                            className="flex items-center justify-between gap-3 p-3 bg-slate-900 rounded-xl border border-slate-700 hover:border-indigo-500 transition-all group"
                           >
-                            <span className="text-slate-300 text-sm font-bold">Documentation (README)</span>
-                            <ChevronRight size={16} className="text-slate-500 group-hover:text-indigo-400 transition-colors" />
+                            <span className="text-slate-300 text-sm font-bold leading-none">Documentation (README)</span>
+                            <ChevronRight size={16} className="text-slate-500 group-hover:text-indigo-400 transition-colors shrink-0" />
                           </a>
                         </div>
                       </div>
-                    </div>
-                  </div>
-
-                  <div className="bg-slate-800/30 p-8 rounded-3xl border border-slate-700/50 space-y-6">
-                    <div className="flex items-center gap-2.5 text-indigo-400 mb-6 pb-2">
-                      <History size={20} />
-                      <h4 className="text-lg font-bold uppercase tracking-widest pr-1">Release History</h4>
-                    </div>
-                    
-                    <div className="space-y-6 relative ml-3">
-                      {(() => {
-                        if (RELEASE_HISTORY.length === 0) {
-                          return (
-                            <div className="flex flex-col items-center justify-center p-8 text-center space-y-3 bg-slate-900/40 rounded-2xl border border-slate-800">
-                              <History size={32} className="text-slate-700" />
-                              <div>
-                                <div className="text-slate-300 font-bold">No release history available yet</div>
-                                <div className="text-slate-500 text-xs mt-1">Check back later for future updates.</div>
-                              </div>
-                            </div>
-                          );
-                        }
-
-                        // Group history by Minor Version (e.g., v4.5, v4.4)
-                        const grouped = RELEASE_HISTORY.reduce((acc, log) => {
-                          const parts = log.version.replace('v', '').split('.');
-                          const groupKey = `v${parts[0]}.${parts[1]}`;
-                          if (!acc[groupKey]) acc[groupKey] = [];
-                          acc[groupKey].push(log);
-                          return acc;
-                        }, {} as Record<string, typeof RELEASE_HISTORY>);
-
-                        return Object.entries(grouped).map(([group, logs], index, array) => {
-                          const isLast = index === array.length - 1;
-                          return (
-                            <div key={group} className="relative pl-8">
-                              {/* Connecting branch to the box */}
-                              <div className="absolute top-[26px] left-0 w-8 h-[2px] bg-slate-800" />
-                              
-                              {/* Vertical line connecting to the next item */}
-                              {!isLast && (
-                                <div className="absolute top-[27px] -left-px w-[2px] h-[calc(100%+24px)] bg-slate-800" />
-                              )}
-
-                              {/* Node point */}
-                              <div className={cn(
-                                "absolute top-[21px] -left-1.5 w-3 h-3 rounded-full border-2 border-slate-900 z-10",
-                                logs.some(l => l.version === APP_VERSION) ? "bg-indigo-500 shadow-[0_0_8px_rgba(99,102,241,0.5)]" : "bg-slate-600"
-                              )} />
-                              
-                              <VersionGroup 
-                                group={group} 
-                                logs={logs} 
-                                isInitialExpanded={logs.some(l => l.version === APP_VERSION)} 
-                              />
-                            </div>
-                          );
-                        });
-                      })()}
                     </div>
                   </div>
 

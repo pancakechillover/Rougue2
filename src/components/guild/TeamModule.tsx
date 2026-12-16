@@ -9,6 +9,7 @@ import {
 import { AppState, Team, TeamMessage, TeamEvent, TeamMember } from '../../types';
 import { cn, getTitleForLevel } from '../../lib/utils';
 import { getTeamCycleState, calculateUserTotalFocus, calculateUserCycleFocus, getCycleKey, getCycleBounds } from '../../lib/teamUtils';
+import { DurationText } from '../common/DurationText';
 
 interface TeamModuleProps {
   state: AppState;
@@ -88,11 +89,9 @@ export const formatChatDate = (timestamp: number): string => {
 };
 
 export const formatChatTime = (timestamp: number): string => {
-  return new Date(timestamp).toLocaleTimeString('en-US', {
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true
-  });
+  const d = new Date(timestamp);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 };
 
 export const isSameChatDay = (ts1: number, ts2: number): boolean => {
@@ -270,8 +269,8 @@ export const TeamModule: React.FC<TeamModuleProps> = ({ state, setState, onRequi
     try {
       const targetType = team?.config?.targetType || state.lastTeamData?.team?.config?.targetType || 'total_time';
       const resetTime = team?.config?.resetTime || state.lastTeamData?.team?.config?.resetTime || '00:00';
-      const userTotalFocus = calculateUserTotalFocus(state.history, state.includeRestTimeInTasks);
-      const userCycleFocus = calculateUserCycleFocus(state.history, targetType, resetTime, state.includeRestTimeInTasks);
+      const userTotalFocus = calculateUserTotalFocus(state.history);
+      const userCycleFocus = calculateUserCycleFocus(state.history, targetType, resetTime);
       const userCycleKey = getCycleKey(targetType, resetTime);
 
       const res = await fetch(`/api/teams?id=${state.teamId}`, {
@@ -369,8 +368,8 @@ export const TeamModule: React.FC<TeamModuleProps> = ({ state, setState, onRequi
       return;
     }
     const targetType = 'total_time';
-    const userTotalFocus = calculateUserTotalFocus(state.history, state.includeRestTimeInTasks);
-    const userCycleFocus = calculateUserCycleFocus(state.history, targetType, '00:00', state.includeRestTimeInTasks);
+    const userTotalFocus = calculateUserTotalFocus(state.history);
+    const userCycleFocus = calculateUserCycleFocus(state.history, targetType, '00:00');
     const userCycleKey = getCycleKey(targetType, '00:00');
 
     setLoading(true);
@@ -511,7 +510,7 @@ export const TeamModule: React.FC<TeamModuleProps> = ({ state, setState, onRequi
         title: isMe ? (state.userTitle || getTitleForLevel(state.level || 1)) : 'Wandering Scholar',
         bio: isMe ? state.userBio : undefined,
         uniqueId: isMe ? state.userUniqueId : undefined,
-        totalFocusTime: isMe ? calculateUserTotalFocus(state.history, state.includeRestTimeInTasks) : 0,
+        totalFocusTime: isMe ? calculateUserTotalFocus(state.history) : 0,
         joinedAt: m.timestamp || Date.now(),
         isCaptain: false,
       };
@@ -669,8 +668,8 @@ export const TeamModule: React.FC<TeamModuleProps> = ({ state, setState, onRequi
     );
     
     // Calc total progress
-    const userTotalFocus = calculateUserTotalFocus(state.history, state.includeRestTimeInTasks);
-    const userCycleFocus = calculateUserCycleFocus(state.history, team.config.targetType, team.config.resetTime, state.includeRestTimeInTasks);
+    const userTotalFocus = calculateUserTotalFocus(state.history);
+    const userCycleFocus = calculateUserCycleFocus(state.history, team.config.targetType, team.config.resetTime);
     const { cycleProgress: totalProgress } = getTeamCycleState(team, {
       cycleFocus: userCycleFocus,
       totalFocus: userTotalFocus,
@@ -1060,7 +1059,7 @@ export const TeamModule: React.FC<TeamModuleProps> = ({ state, setState, onRequi
                         </div>
                         <div className="flex flex-col">
                           <span className="text-xs font-medium text-slate-300">{e.content}</span>
-                          <span className="text-[9px] text-slate-500 font-mono">{new Date(e.timestamp).toLocaleString()}</span>
+                          <span className="text-[9px] text-slate-500 font-mono">{new Date(e.timestamp).toLocaleString('en-GB', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })}</span>
                         </div>
                       </div>
                     ))}
@@ -1222,8 +1221,8 @@ export const TeamModule: React.FC<TeamModuleProps> = ({ state, setState, onRequi
            onCreate={async (cfg: any) => {
              const targetType = cfg.config?.targetType || 'total_time';
              const resetTime = cfg.config?.resetTime || '00:00';
-             const userTotalFocus = calculateUserTotalFocus(state.history, state.includeRestTimeInTasks);
-             const userCycleFocus = calculateUserCycleFocus(state.history, targetType, resetTime, state.includeRestTimeInTasks);
+             const userTotalFocus = calculateUserTotalFocus(state.history);
+             const userCycleFocus = calculateUserCycleFocus(state.history, targetType, resetTime);
              const userCycleKey = getCycleKey(targetType, resetTime);
 
              const res = await fetch('/api/teams?action=create', {
@@ -1992,8 +1991,8 @@ const PlazaModal = ({ onClose }: { onClose: () => void }) => {
 
 
 const DetailedGoalModal = ({ team, state, onClose }: { team: Team, state?: AppState, onClose: () => void }) => {
-  const userTotalFocus = state ? calculateUserTotalFocus(state.history, state.includeRestTimeInTasks) : undefined;
-  const userCycleFocus = state ? calculateUserCycleFocus(state.history, team.config.targetType, team.config.resetTime, state.includeRestTimeInTasks) : undefined;
+  const userTotalFocus = state ? calculateUserTotalFocus(state.history) : undefined;
+  const userCycleFocus = state ? calculateUserCycleFocus(state.history, team.config.targetType, team.config.resetTime) : undefined;
   const { cycleProgress: totalProgress, memberProgress } = getTeamCycleState(team, state ? {
     cycleFocus: userCycleFocus,
     totalFocus: userTotalFocus,
@@ -2111,7 +2110,7 @@ const DetailedGoalModal = ({ team, state, onClose }: { team: Team, state?: AppSt
                          </div>
                          <div className="text-xs font-bold text-white clamp-1 truncate max-w-[80px]">{m.name}</div>
                        </div>
-                       <div className="text-xs font-black text-indigo-500 tabular-nums shrink-0">{memberProgress[m.userId] || 0} <span className="text-[9px] text-slate-500">m</span></div>
+                       <div className="text-xs font-black text-indigo-500 tabular-nums shrink-0"><DurationText minutes={memberProgress[m.userId] || 0} digitClassName="font-black" /></div>
                     </div>
                  ))}
                </div>

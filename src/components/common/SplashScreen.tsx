@@ -1,6 +1,5 @@
 import { useEffect } from 'react';
 import { motion } from 'motion/react';
-import { Sun, Sparkles } from 'lucide-react';
 import { APP_VERSION } from '../../version';
 import { AppIcon } from '../icons/AppIcon';
 import { cn } from '../../lib/utils';
@@ -127,17 +126,9 @@ export function SplashScreen({ onComplete, variant = 'default' }: SplashScreenPr
             transition={{ duration: 1, delay: 0.8, ease: "easeInOut" }}
           />
 
-          {isSunrise ? (
-            <p className="text-slate-400 mt-4 text-sm tracking-widest uppercase font-medium flex items-center justify-center gap-2">
-              <Sun size={14} className="text-indigo-400" />
-              <span>Start of the Day</span>
-              <Sparkles size={12} className="text-indigo-400" />
-            </p>
-          ) : (
-            <p className="text-slate-400 mt-4 text-sm tracking-widest uppercase font-medium">
-              Forge Your Legend
-            </p>
-          )}
+          <p className="text-slate-400 mt-4 text-sm tracking-widest uppercase font-medium">
+            {isSunrise ? 'Start of the Day' : 'Forge Your Legend'}
+          </p>
 
           <motion.div 
             initial={{ opacity: 0 }}

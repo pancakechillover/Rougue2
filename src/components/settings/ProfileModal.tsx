@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { AppState } from '../../types';
-import { cn, getXPForLevel, getDefaultRewardForLevel, getTitleForLevel } from '../../lib/utils';
+import { cn, getXPForLevel, getDefaultRewardForLevel, getTitleForLevel, getSessionEndTime } from '../../lib/utils';
 import { format, parseISO } from 'date-fns';
 import { ConfirmModal } from '../modals/ConfirmModal';
 import { StreakRecordModal } from '../record/StreakRecordModal';
@@ -168,7 +168,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const hasStudiedToday = (() => {
     const dates = new Set<string>();
     state.history.forEach(session => {
-      dates.add(format(parseISO(session.timestamp), 'yyyy-MM-dd'));
+      const endIso = getSessionEndTime(session);
+      if (endIso) dates.add(format(parseISO(endIso), 'yyyy-MM-dd'));
     });
     (state.patchedDays || []).forEach(d => dates.add(d));
     const todayStr = format(new Date(), 'yyyy-MM-dd');
@@ -469,7 +470,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   <div className="flex justify-between items-center text-xs">
                     <span className="text-slate-500 font-medium">Last Updated</span>
                     <span className="text-slate-300 font-medium">
-                        {state.lastUpdated ? new Date(state.lastUpdated).toLocaleString() : 'Never'}
+                        {state.lastUpdated ? new Date(state.lastUpdated).toLocaleString('en-GB', { hour12: false }) : 'Never'}
                     </span>
                   </div>
                 </div>

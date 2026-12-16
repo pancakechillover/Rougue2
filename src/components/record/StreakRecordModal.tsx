@@ -3,7 +3,7 @@ import { motion } from 'motion/react';
 import { X, Flame, Search, HelpCircle } from 'lucide-react';
 import { AppState } from '../../types';
 import { format, subDays } from 'date-fns';
-import { cn, getSettlementDay } from '../../lib/utils';
+import { cn, getSettlementDay, getSessionEndTime } from '../../lib/utils';
 import { ConfirmModal } from '../modals/ConfirmModal';
 
 interface StreakRecordModalProps {
@@ -20,7 +20,9 @@ export const StreakRecordModal: React.FC<StreakRecordModalProps> = ({ state, onC
   const streakData = (() => {
     const dates = new Set<string>();
     state.history.forEach(session => {
-      let sessionDate = new Date(session.timestamp);
+      const endIso = getSessionEndTime(session);
+      if (!endIso) return;
+      let sessionDate = new Date(endIso);
       if (state.timezone) {
         try {
           sessionDate = new Date(sessionDate.toLocaleString('en-US', { timeZone: state.timezone }));

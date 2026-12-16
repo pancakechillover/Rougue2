@@ -37,6 +37,7 @@ import { CURRENT_SCHEMA_VERSION, PRE_MIGRATION_BACKUP_KEY, backupRaw } from '../
 import { ConfirmModal } from '../modals/ConfirmModal';
 import { CloudHistoryModal } from './CloudHistoryModal';
 import { scrubExportData } from '../../utils/exportScrubber';
+import { resolveAutoSyncMode } from '../../utils/syncMode';
 import {
   PRE_DEMO_BACKUP_KEY,
   loadPreviewDemoDataIntoStorage,
@@ -72,7 +73,10 @@ export const CloudSettingsSection: React.FC<CloudSettingsSectionProps> = ({
   hasUnsyncedChanges,
   setShowClearConfirm
 }) => {
-  const syncMode = state.autoSyncMode === 'manual' ? 'manual' : state.autoSyncMode ? 'debounce' : 'manual';
+  // Same resolver the sync loops use. The old expression showed an unset
+  // preference as "Manual" while the loops treated it as automatic, so the
+  // label promised silence that never happened.
+  const syncMode = resolveAutoSyncMode(state) === 'manual' ? 'manual' : 'debounce';
 
   const [showWebdavModal, setShowWebdavModal] = useState(false);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
@@ -775,7 +779,7 @@ export const CloudSettingsSection: React.FC<CloudSettingsSectionProps> = ({
                     Last Updated
                   </span>
                   <span className="text-[11px] font-mono text-slate-400 mt-1 whitespace-nowrap bg-slate-950/40 px-2 py-0.5 rounded border border-slate-800/50">
-                    {state.lastUpdated ? new Date(state.lastUpdated).toLocaleString() : 'Never'}
+                    {state.lastUpdated ? new Date(state.lastUpdated).toLocaleString('en-GB', { hour12: false }) : 'Never'}
                   </span>
                 </div>
               </div>
@@ -1018,7 +1022,7 @@ export const CloudSettingsSection: React.FC<CloudSettingsSectionProps> = ({
               <div className="flex items-center gap-3">
                 <span className="text-[10px] text-slate-500 font-medium">Last Synced:</span>
                 <span className="text-[11px] font-black text-indigo-400 tracking-tight">
-                  {state.lastUpdated ? new Date(state.lastUpdated).toLocaleString() : 'Never'}
+                  {state.lastUpdated ? new Date(state.lastUpdated).toLocaleString('en-GB', { hour12: false }) : 'Never'}
                 </span>
               </div>
             </div>
@@ -1049,9 +1053,10 @@ export const CloudSettingsSection: React.FC<CloudSettingsSectionProps> = ({
                           <span className="text-[11px] text-slate-400 font-mono">
                             {new Date(log.timestamp).toLocaleDateString()}{' '}
                             <span className="text-slate-500">
-                              {new Date(log.timestamp).toLocaleTimeString([], {
+                              {new Date(log.timestamp).toLocaleTimeString('en-GB', {
                                 hour: '2-digit',
-                                minute: '2-digit'
+                                minute: '2-digit',
+                                hour12: false
                               })}
                             </span>
                           </span>

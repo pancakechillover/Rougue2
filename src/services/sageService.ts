@@ -47,18 +47,11 @@ export async function getSageAdvice({ state, prompt, history = [], signal }: Sag
       reflection: log.reflection
     }));
 
-  const questsData = (state.quests || []).map(q => ({
-    title: q.title,
-    progress: `${Math.floor(q.progress + 0.0001)}/${q.target}`,
-    reward: q.reward?.amount,
-    rarity: q.completed ? 'COMPLETED' : 'ACTIVE'
-  }));
-
   const timerConfig = {
-    xpYield: state.devBaseXP || 50,
-    goldYield: state.devBaseCoins || 10,
-    xpMode: state.devXpMode,
-    coinMode: state.devCoinMode
+    xpYield: state.xpPerMinute ?? 1,
+    goldYield: state.coinsPerFocusMinute ?? 1,
+    xpMode: state.xpPerMinuteMode,
+    coinMode: state.coinPerMinuteMode
   };
 
   const personalityType = state.sagePersonality || 'sage';
@@ -98,23 +91,22 @@ Current User Status:
 - Total Sessions: ${(state.history || []).length}
 - Current Streak: ${state.streak}
 - Balance Settings (Rewards): ${JSON.stringify(timerConfig)}
-- Active Quests: ${JSON.stringify(questsData)}
 - Recent Logs (Last 30 Days): ${JSON.stringify(recentLogs)}
 
 ### AUTOMATION & TASK CREATION:
 If the user explicitly asks you to create a plan, expedition, or set of tasks (e.g., "design an IELTS review expedition with tiers"):
 Instead of just responding with text, you MUST output a structured JSON block representing the proposed Expedition and Tiers. 
-IMPORTANT: The user calls the requirement unit "Total Rooms" or "Sessions". You MUST specify the exact number of required sessions in the \`sessions\` property for each tier!
+IMPORTANT: A tier's target is a length of time, measured in MINUTES. You MUST set \`targetMinutes\` to the exact number of focused minutes required for each tier (a 25-minute session is 25). Do NOT use a session/room count, and do NOT emit a \`sessions\` field.
 Format it EXACTLY as a markdown JSON block with the tag "json expedition_plan". 
 Example:
 \`\`\`json expedition_plan
 {
   "title": "IELTS 1 Month Challenge",
   "description": "Intensive IELTS listening, reading, writing, and speaking review",
-  "reward": { "amount": 500, "xp": 2000, "shards": 0 },
+  "reward": { "amount": 500, "xp": 2000 },
   "tiers": [
-    { "name": "Week 1: Vocabulary & Foundations", "requirement": "Complete 14 sessions", "sessions": 14, "reward": {"amount": 100, "xp": 400, "shards": 0} },
-    { "name": "Week 2: Reading & Listening Practice", "requirement": "Complete 14 sessions", "sessions": 14, "reward": {"amount": 100, "xp": 400, "shards": 0} }
+    { "name": "Week 1: Vocabulary & Foundations", "requirement": "Complete 350 minutes", "targetMinutes": 350, "reward": {"amount": 100, "xp": 400} },
+    { "name": "Week 2: Reading & Listening Practice", "requirement": "Complete 350 minutes", "targetMinutes": 350, "reward": {"amount": 100, "xp": 400} }
   ]
 }
 \`\`\`

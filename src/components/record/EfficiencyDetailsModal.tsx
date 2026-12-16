@@ -16,6 +16,7 @@ import {
   Building2
 } from 'lucide-react';
 import { cn, formatDuration } from '../../lib/utils';
+import { DurationText } from '../common/DurationText';
 import { AppState, EfficiencyRatingConfig } from '../../types';
 import { RecalculateHistoryModal } from './RecalculateHistoryModal';
 
@@ -349,8 +350,8 @@ export const EfficiencyDetailsModal: React.FC<EfficiencyDetailsModalProps> = ({
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 <div className="bg-slate-900/70 p-3 rounded-xl border border-slate-800 flex flex-col">
                   <span className="text-[10px] uppercase font-bold text-slate-400">Actual Focus</span>
-                  <span className="text-sm font-bold text-indigo-300 mt-1">
-                    {formatDuration(effectiveMinutes)}
+                  <span className="text-sm text-indigo-300 mt-1">
+                    <DurationText minutes={effectiveMinutes} />
                   </span>
                   <span className="text-[10px] text-slate-400">({actualHours.toFixed(2)}h)</span>
                 </div>

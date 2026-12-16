@@ -6,31 +6,46 @@ import { AppState } from '../../types';
 interface SettingsViewProps {
   state: AppState;
   setState: React.Dispatch<React.SetStateAction<AppState>>;
+  toggleRewardRedeemed: (id: string) => void;
+  consumeInventoryItem: (id: string) => void;
   resetLootPool: () => void;
   addXP: (amount: number) => void;
   getNow: () => Date;
-  activeSection: 'menu' | 'general' | 'timer' | 'rewards' | 'shop' | 'gacha' | 'dev' | 'levelRewards' | 'about' | 'level' | 'merchant' | 'cloud' | 'calculator' | 'sage';
-  setActiveSection: (section: 'menu' | 'general' | 'timer' | 'rewards' | 'shop' | 'gacha' | 'dev' | 'levelRewards' | 'about' | 'level' | 'merchant' | 'cloud' | 'calculator' | 'sage') => void;
-  onTabChange?: (tab: any) => void;
+  activeSection: 'menu' | 'general' | 'timer' | 'rewards' | 'shop' | 'gacha' | 'dev' | 'levelRewards' | 'about' | 'level' | 'merchant' | 'cloud' | 'calculator' | 'sage' | 'vault';
+  setActiveSection: (section: 'menu' | 'general' | 'timer' | 'rewards' | 'shop' | 'gacha' | 'dev' | 'levelRewards' | 'about' | 'level' | 'merchant' | 'cloud' | 'calculator' | 'sage' | 'vault') => void;
   onOpenAstralArchives?: () => void;
   triggerSyncCheck?: (forceModal?: boolean) => void;
   isSyncing?: boolean;
   hasUnsyncedChanges?: boolean;
+  dungeons?: any[];
+  majorDungeons?: any[];
+  /** Used by the Developer panel's duplicate audit. */
+  onDeleteSessions?: (sessionIds: string[]) => void;
+  /** Used by the duplicate audit's "adjust times" option. */
+  onAdjustSessions?: (updates: { sessionId: string; timestamp: string; startTime?: string; endTime?: string }[]) => void;
+  /** Dev-only bulk clean-up: drops every coin reward attached to an expedition. */
+  onClearExpeditionCoinRewards?: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   state,
   setState,
+  toggleRewardRedeemed,
+  consumeInventoryItem,
   resetLootPool,
   addXP,
   getNow,
   activeSection,
   setActiveSection,
-  onTabChange,
   onOpenAstralArchives,
   triggerSyncCheck,
   isSyncing,
-  hasUnsyncedChanges
+  hasUnsyncedChanges,
+  dungeons,
+  majorDungeons,
+  onDeleteSessions,
+  onAdjustSessions,
+  onClearExpeditionCoinRewards
 }) => {
   return (
     <motion.div
@@ -43,6 +58,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <Settings 
         state={state}
         setState={setState}
+        toggleRewardRedeemed={toggleRewardRedeemed}
+        consumeInventoryItem={consumeInventoryItem}
         rewardPool={state.rewardPool || []}
         shopItems={state.shopItems || []}
         gachaPools={state.gachaPools || []}
@@ -54,11 +71,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         getNow={getNow}
         activeSection={activeSection}
         setActiveSection={setActiveSection}
-        onTabChange={onTabChange}
         onOpenAstralArchives={onOpenAstralArchives}
         triggerSyncCheck={triggerSyncCheck}
         isSyncing={isSyncing}
         hasUnsyncedChanges={hasUnsyncedChanges}
+        dungeons={dungeons}
+        majorDungeons={majorDungeons}
+        onDeleteSessions={onDeleteSessions}
+        onAdjustSessions={onAdjustSessions}
+        onClearExpeditionCoinRewards={onClearExpeditionCoinRewards}
       />
     </motion.div>
   );

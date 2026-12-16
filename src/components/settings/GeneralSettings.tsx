@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import { MOOD_OPTIONS, DEFAULT_ENABLED_MOODS } from '../../constants';
-import { Trash2, Volume2, VolumeX, Sun, Moon, Smile, Trees, Waves, Target, Gift, Eye, Palette, Check, Bell, BellOff, RefreshCw, Sunrise, CloudSun, Lollipop, History, Globe, CalendarCheck, Clock, MapPin, Settings2 } from 'lucide-react';
+import { Trash2, Volume2, VolumeX, Sun, Moon, Smile, Trees, Waves, Target, Eye, Palette, Check, Bell, BellOff, RefreshCw, Sunrise, CloudSun, Lollipop, History, Globe, CalendarCheck, Clock, MapPin, Settings2 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { playSound } from '../../lib/sound';
 import { ConfirmModal } from '../modals/ConfirmModal';
@@ -760,7 +760,7 @@ export const GeneralSettings = ({ state, setState }: { state: any, setState: (fn
                <div className="flex-1 pr-4">
                  <div className="text-[13px] font-semibold text-slate-100 mb-0.5">Tasks Default to Open-Ended</div>
                  <div className="text-[11px] text-slate-500 leading-snug">
-                   New tasks will not require a "Total Rooms" goal. They will run endlessly and track total focus time until manually completed.
+                   New tasks will not require a target time. They will run endlessly and track total focus time until manually completed.
                  </div>
                </div>
              </div>
@@ -906,14 +906,14 @@ export const GeneralSettings = ({ state, setState }: { state: any, setState: (fn
                 </button>
               </div>
               
-              <p className="text-xs text-slate-500 italic">Sets the target focus session count to track your completion progress in daily summaries.</p>
+              <p className="text-xs text-slate-500 italic">Sets the daily focus target in minutes. Progress bars and daily summaries compare focused minutes against it.</p>
 
               {state.useSameDailyProgressGoalEveryDay ?? true ? (
                 <div className="flex items-center justify-between bg-slate-950/50 p-4 rounded-xl border border-slate-800">
-                   <span className="text-sm font-bold text-slate-300">Goal per day:</span>
+                   <span className="text-sm font-bold text-slate-300">Goal per day (minutes):</span>
                    <SpinnerInput
-                      value={state.dailyProgressGoal ?? 8}
-                      onChange={(val) => setState(prev => ({ ...prev, dailyProgressGoal: typeof val === 'number' ? val : 8 }))}
+                      value={state.dailyProgressGoal ?? 200}
+                      onChange={(val) => setState(prev => ({ ...prev, dailyProgressGoal: typeof val === 'number' ? val : 200 }))}
                       min={1}
                     />
                 </div>
@@ -925,7 +925,7 @@ export const GeneralSettings = ({ state, setState }: { state: any, setState: (fn
                         {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][day]}
                       </label>
                       <SpinnerInput
-                        value={state.dailyProgressGoalConfig?.[day] ?? 8}
+                        value={state.dailyProgressGoalConfig?.[day] ?? 200}
                         onChange={(val) => {
                           const num = typeof val === 'number' ? val : 1;
                           setState(prev => ({
@@ -1036,55 +1036,6 @@ export const GeneralSettings = ({ state, setState }: { state: any, setState: (fn
         </div>
       </div>
 
-
-      <div className="space-y-6 pt-6 border-t border-slate-800">
-        <div className="flex items-center gap-2.5 text-amber-400 mb-6 pb-2">
-          <Target size={20} />
-          <h4 className="text-lg font-bold uppercase tracking-widest pr-1">Quest UI Notifications</h4>
-        </div>
-
-        <div className="space-y-4">
-          <label className="text-xs font-bold text-slate-500 uppercase tracking-widest">Completion Notification</label>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <button
-              onClick={() => setState(prev => ({ ...prev, questNotificationStyle: 'red_dot' }))}
-              className={cn(
-                "flex items-center gap-4 p-4 rounded-2xl border-2 transition-all text-left",
-                state.questNotificationStyle === 'red_dot' 
-                  ? "bg-amber-500/10 border-amber-500 shadow-[0_0_15px_rgba(245,158,11,0.2)]" 
-                  : "bg-slate-900 border-slate-800 hover:border-slate-700"
-              )}
-            >
-              <div className="relative p-2 bg-slate-800 rounded-xl text-slate-400">
-                <Target size={20} />
-                <div className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-indigo-500 rounded-full border-2 border-slate-950" />
-              </div>
-              <div>
-                <div className={cn("font-bold", state.questNotificationStyle === 'red_dot' ? "text-amber-400" : "text-white")}>Red Dot</div>
-                <div className="text-[10px] text-slate-500">Show indicator on tab icon</div>
-              </div>
-            </button>
-
-            <button
-              onClick={() => setState(prev => ({ ...prev, questNotificationStyle: 'popup' }))}
-              className={cn(
-                "flex items-center gap-4 p-4 rounded-2xl border-2 transition-all text-left",
-                state.questNotificationStyle === 'popup' 
-                  ? "bg-amber-500/10 border-amber-500 shadow-[0_0_15px_rgba(245,158,11,0.2)]" 
-                  : "bg-slate-900 border-slate-800 hover:border-slate-700"
-              )}
-            >
-              <div className="p-2 bg-slate-800 rounded-xl text-slate-400">
-                <Gift size={20} />
-              </div>
-              <div>
-                <div className={cn("font-bold", state.questNotificationStyle === 'popup' ? "text-amber-400" : "text-white")}>Instant Popup</div>
-                <div className="text-[10px] text-slate-500">Show reward window immediately</div>
-              </div>
-            </button>
-          </div>
-        </div>
-      </div>
 
       <ConfirmModal 
         isOpen={modalConfig.isOpen}

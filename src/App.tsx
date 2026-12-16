@@ -10,14 +10,24 @@ import {
   LayoutDashboard,
   Settings as SettingsIcon,
   Coins,
-  Network,
-  Package,
   Scroll,
-  Puzzle,
   RefreshCw,
-  Flame
+  Flame,
+  Clock
 } from 'lucide-react';
 import { AppIcon } from './components/icons/AppIcon';
+import { LedgerView } from './components/ledger/LedgerView';
+import { HeaderTimerBar } from './components/ledger/HeaderTimerBar';
+import {
+  buildPointIso,
+  generateLedgerId,
+  getActiveLedgerCategories,
+  getSettlementDayStartHour,
+  insertPointEntry,
+  LEDGER_CAT_IDS,
+  resolveTagAndCategoryFromDungeon,
+  sortLedgerEntries,
+} from './lib/ledgerUtils';
 import { DailySummaryView } from './components/record/DailySummaryView';
 import { StartOfDayView } from './components/dashboard/StartOfDayView';
 import { CoinRain } from './components/dashboard/CoinRain';
@@ -25,8 +35,6 @@ import { DashboardView } from './components/dashboard/DashboardView';
 import { ExploreView } from './components/expedition/ExploreView';
 import { WorkstationStatusChip } from './components/workstation/WorkstationStatusChip';
 import { DungeonsView } from './components/dungeons/DungeonsView';
-import { VaultView } from './components/vault/VaultView';
-import { TalentsView } from './components/talents/TalentsView';
 import { ShopView } from './components/shop/ShopView';
 import { JournalView } from './components/journal/JournalView';
 import { StatsView } from './components/record/StatsView';
@@ -37,14 +45,15 @@ import { GuideBookModal } from './components/modals/GuideModals';
 import { LevelUpModal } from './components/modals/LevelUpModal';
 import { RewardCompletionModal } from './components/modals/RewardCompletionModal';
 import { GachaResultModal } from './components/shop/GachaResultModal';
-import { BulkClaimModal } from './components/modals/BulkClaimModal';
 import { useGameState } from './hooks/useGameState';
 import { useCloudSync } from './hooks/useCloudSync';
 import { useAuth } from './hooks/useAuth';
 import { useWorkstation } from './hooks/useWorkstation';
 import { triggerSimpleConfetti } from './lib/effects';
-import { cn, getXPForLevel, getSettlementDay, getTitleForLevel } from './lib/utils';
+import { cn, getXPForLevel, getSettlementDay, getTitleForLevel, getDungeonProgress, recomputeDungeonCompletion, getSessionUnitMinutes, shouldRoutineReset, isDungeonRoutinePaused, getDescendantDungeonIds } from './lib/utils';
 import { playSound } from './lib/sound';
+import { getSessionRateAmount } from './lib/rewardLogic';
+import { getTierTargetMinutes } from './lib/expeditionPlan';
 import { Dungeon, MajorDungeon, DungeonReward, AppState, ActiveWorkstationSession } from './types';
 import { CloudSyncModal } from './components/settings/CloudSyncModal';
 import { ScholarPassportModal } from './components/settings/ScholarPassportModal';
@@ -55,9 +64,15 @@ import { UpdateChecker } from './components/common/UpdateChecker';
 import { useHistoryRoute } from './hooks/useHistoryRoute';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { useTimerStore } from './hooks/useTimerStore';
+import { resolveAutoSyncMode } from './utils/syncMode';
 import { renderAvatar } from './components/guild/TeamModule';
 import { WorkstationTimeoutModal, WorkstationTimeoutInfo } from './components/modals/WorkstationTimeoutModal';
-import { getMaxWorkstationSessionMinutes } from './lib/workstationUtils';
+import {
+  evaluateForgottenWorkstationCheckout,
+  getEffectiveDungeonLocation,
+  getMaxWorkstationSessionMinutes,
+  getWorkstationLocations,
+} from './lib/workstationUtils';
 import { parseISO, isValid } from 'date-fns';
 
 const isTalentLevel = (lvl: number) => {
@@ -88,7 +103,7 @@ const getNextTalentLevel = (currentLvl: number, levelRewards?: any[]) => {
 /** Settings sub-pages live in the URL as /settings/<id>. */
 const SETTINGS_SECTIONS = [
   'menu', 'general', 'cloud', 'timer', 'rewards', 'shop', 'gacha', 'dev',
-  'levelRewards', 'about', 'level', 'merchant', 'calculator', 'sage',
+  'levelRewards', 'about', 'level', 'merchant', 'calculator', 'sage', 'vault',
 ] as const;
 type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
@@ -100,27 +115,22 @@ const readSettingsSectionFromUrl = (): SettingsSection => {
     : 'menu';
 };
 
+/** Settlement day on which the archive comparison was last offered. */
+const ARCHIVE_PROMPT_DAY_KEY = 'scholars_dungeon_archive_prompt_day';
+
+/** How long the start-of-day gate waits for the silent startup sync check. */
+const START_OF_DAY_SYNC_WAIT_MS = 5000;
+
 function App() {
   const [appReady, setAppReady] = useState(false);
+  // Flips once the start-of-day gate has waited long enough for the silent
+  // startup check. A refused or hanging request must not hold the page back.
+  const [startOfDaySyncWaitElapsed, setStartOfDaySyncWaitElapsed] = useState(false);
   const [activeTab, setActiveTab] = useHistoryRoute(
-    ['dashboard', 'explore', 'dungeons', 'talents', 'shop', 'stats', 'journal', 'settings', 'vault', 'start-of-day', 'end-of-day'],
+    ['dashboard', 'explore', 'ledger', 'dungeons', 'shop', 'stats', 'journal', 'settings', 'vault', 'start-of-day', 'end-of-day'],
     'dashboard'
   );
   const [pipWindow, setPipWindow] = useState<Window | null>(null);
-
-  useEffect(() => {
-    // Inject any custom Quest Board CSS at app startup
-    const savedCss = localStorage.getItem('questBoardCustomCss');
-    if (savedCss && savedCss.trim() !== '') {
-      let styleEl = document.getElementById('questboard-live-css');
-      if (!styleEl) {
-        styleEl = document.createElement('style');
-        styleEl.id = 'questboard-live-css';
-        document.head.appendChild(styleEl);
-      }
-      styleEl.innerHTML = savedCss;
-    }
-  }, []);
 
   useEffect(() => {
     const handleNavToExplore = () => {
@@ -145,6 +155,15 @@ function App() {
       window.history.pushState(null, '', target);
     }
   }, []);
+
+  // Vault used to be a top-level tab. Keep old /vault links (and the in-app
+  // shortcuts that still call setActiveTab('vault')) working by forwarding them
+  // to Settings → Reward Vault.
+  useEffect(() => {
+    if (activeTab !== 'vault') return;
+    setActiveTab('settings');
+    setActiveSettingsSection('vault');
+  }, [activeTab, setActiveTab, setActiveSettingsSection]);
 
   // Browser back / forward has to restore the sub-page too.
   useEffect(() => {
@@ -229,6 +248,8 @@ function App() {
     setIsResting(false);
     setDuration(focus);
     useTimerStore.getState().setTimeLeft(focus * 60);
+    useTimerStore.getState().setRunStartTime(null);
+    useTimerStore.getState().setPausedAt(null);
     setIsTimerActive(false);
     setTimerEndTime(null);
   };
@@ -290,6 +311,8 @@ function App() {
     setFocusDuration(safeFocus);
     setRestDuration(safeRest);
     if (!isTimerActive) {
+      useTimerStore.getState().setRunStartTime(null);
+      useTimerStore.getState().setPausedAt(null);
       if (isResting) {
         setDuration(safeRest);
         useTimerStore.getState().setTimeLeft(safeRest * 60);
@@ -299,14 +322,11 @@ function App() {
       }
     }
   };
-  const [dungeonSubTab, setDungeonSubTab] = useState<'list' | 'quests' | 'achievements'>('list');
   const [isAddingMajor, setIsAddingMajor] = useState(false);
   const [isDungeonEditMode, setIsDungeonEditMode] = useState(false);
-  const [isAddingQuest, setIsAddingQuest] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [showTopStreakModal, setShowTopStreakModal] = useState(false);
   const [showXpTooltip, setShowXpTooltip] = useState(false);
-  const [showTalentTooltip, setShowTalentTooltip] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
     return localStorage.getItem('sidebar_collapsed') === 'true';
   });
@@ -414,8 +434,6 @@ function App() {
     completeSession, 
     drawGacha,
     resetIchibanPool,
-    unlockTalent, 
-    toggleTalent,
     setState,
     reorderMajorDungeon,
     reorderSubDungeon,
@@ -423,19 +441,15 @@ function App() {
     finalizeMajorDungeon: finalizeMajorDungeonBase,
     updateSession,
     deleteSession,
-    claimDailyTalentReward,
-    claimQuestReward,
     saveDailyLog,
     purchaseShopItem,
     forceCompleteSubDungeon,
-    claimAllQuestRewards,
     undoDungeonDrag,
     saveDungeonHistory,
     dungeonHistory,
     bulkCreateSessions,
     bulkDeleteSessions,
     bulkUpdateSessions,
-    combineShards,
     repairStreak,
     selectReward,
     resetLootPool,
@@ -482,6 +496,10 @@ function App() {
   const [hasUnsyncedChanges, setHasUnsyncedChanges] = useState(() => {
     return localStorage.getItem('scholars_dungeon_unsynced') === 'true';
   });
+
+  // Resolved once per render: an unset preference must behave like the default
+  // auto-sync mode instead of falling through every branch of the sync loops.
+  const autoSyncMode = resolveAutoSyncMode(state);
 
   const localDirtyAtRef = React.useRef<number>(0);
 
@@ -568,30 +586,90 @@ function App() {
 
   // Workstation Active Session Auto-Cutoff Limit Check & State
   const [workstationTimeoutInfo, setWorkstationTimeoutInfo] = useState<WorkstationTimeoutInfo | null>(null);
+  const [showLocationCheckInPrompt, setShowLocationCheckInPrompt] = useState(false);
   const isHandlingWorkstationTimeoutRef = useRef(false);
+  const timerRunStartTime = useTimerStore((s) => s.runStartTime);
+  const prevTimerRunStartRef = useRef<number | null>(timerRunStartTime);
 
-  const { closeTimedOutSession, updateIntervalEndTime } = useWorkstation({
+  const { punchIn, switchLocation, closeTimedOutSession, updateIntervalEndTime } = useWorkstation({
     state,
     setState,
     syncToCloud,
   });
 
+  // When a brand-new focus timer starts:
+  // - If the selected task (or its parent) has a bound defaultLocation, auto-start/switch top-bar check-in.
+  // - Otherwise, if not checked in yet, pop open the top-bar Check-in Location prompt.
+  useEffect(() => {
+    if (timerRunStartTime === null) {
+      prevTimerRunStartRef.current = null;
+      setShowLocationCheckInPrompt(false);
+      return;
+    }
+
+    if (!isTimerActive || isResting) return;
+    if (prevTimerRunStartRef.current === timerRunStartTime) return;
+    prevTimerRunStartRef.current = timerRunStartTime;
+
+    const boundLocation = getEffectiveDungeonLocation(state.currentDungeonId, dungeons, majorDungeons);
+    if (boundLocation) {
+      setShowLocationCheckInPrompt(false);
+      if (!state.activeWorkstationSession) {
+        punchIn({
+          location: boundLocation,
+          startTime: new Date(timerRunStartTime),
+          autoSnap: false,
+        });
+      } else if (state.activeWorkstationSession.location !== boundLocation) {
+        switchLocation(boundLocation);
+      }
+    } else if (!state.activeWorkstationSession) {
+      setShowLocationCheckInPrompt(true);
+    }
+  }, [
+    timerRunStartTime,
+    isTimerActive,
+    isResting,
+    state.currentDungeonId,
+    state.activeWorkstationSession,
+    dungeons,
+    majorDungeons,
+    punchIn,
+    switchLocation,
+  ]);
+
+  // Dismiss check-in prompt automatically once user checks in anywhere
+  useEffect(() => {
+    if (state.activeWorkstationSession && showLocationCheckInPrompt) {
+      setShowLocationCheckInPrompt(false);
+    }
+  }, [state.activeWorkstationSession, showLocationCheckInPrompt]);
+
   useEffect(() => {
     const active = state.activeWorkstationSession;
     if (!active || !active.startTime) return;
 
-    const maxSessionMs = getMaxWorkstationSessionMinutes(state) * 60 * 1000;
+    const maxSessionMins = getMaxWorkstationSessionMinutes(state);
+    const defaultLoc = getWorkstationLocations(state)[0] || 'Home';
 
     const checkWorkstationTimeout = () => {
       if (isHandlingWorkstationTimeoutRef.current) return;
-      const start = parseISO(active.startTime);
-      if (!isValid(start)) return;
+      const decision = evaluateForgottenWorkstationCheckout({
+        activeSession: active,
+        history: state.history || [],
+        isTimerRunning: isTimerActive && !isResting,
+        now: new Date(),
+        maxSessionMinutes: maxSessionMins,
+        timeSettings: state.timeSettings,
+      });
 
-      const elapsedMs = Date.now() - start.getTime();
-      if (elapsedMs >= maxSessionMs) {
+      if (decision) {
         isHandlingWorkstationTimeoutRef.current = true;
 
-        const completed = closeTimedOutSession('Home');
+        const completed = closeTimedOutSession(defaultLoc, {
+          endTime: decision.endTime,
+          durationMinutes: decision.durationMinutes,
+        });
 
         if (!completed) {
           isHandlingWorkstationTimeoutRef.current = false;
@@ -601,11 +679,13 @@ function App() {
         setWorkstationTimeoutInfo({
           id: completed.id,
           dateStr: completed.date,
-          location: completed.location || 'Home',
+          location: completed.location || defaultLoc,
           startTime: completed.startTime,
           endTime: completed.endTime,
           durationMinutes: completed.durationMinutes,
           note: completed.note,
+          snappedToLastSession: decision.snappedToLastSession,
+          reason: decision.reason,
         });
 
         setTimeout(() => {
@@ -615,23 +695,35 @@ function App() {
     };
 
     checkWorkstationTimeout();
-    const interval = setInterval(checkWorkstationTimeout, 1000);
+    const interval = setInterval(checkWorkstationTimeout, 5000);
     return () => clearInterval(interval);
-  }, [state.activeWorkstationSession, state.timeSettings, state.workstationMaxSessionMinutes, closeTimedOutSession]);
+  }, [
+    state.activeWorkstationSession,
+    state.history,
+    state.timeSettings,
+    state.workstationMaxSessionMinutes,
+    state.workstationLocations,
+    isTimerActive,
+    isResting,
+    closeTimedOutSession,
+  ]);
 
   const handleContinueWorkstationSession = (location: string, note?: string) => {
     const startISO = new Date().toISOString();
+    const resolvedLoc = location || getWorkstationLocations(state)[0] || 'Home';
     const newSession: ActiveWorkstationSession = {
       id: `ws_${Date.now()}`,
       startTime: startISO,
-      location: location || 'Home',
+      location: resolvedLoc,
       note: note || undefined
     };
 
     setState(prev => {
       const next: AppState = {
         ...prev,
-        activeWorkstationSession: newSession
+        activeWorkstationSession: newSession,
+        lastSessionLocation: resolvedLoc,
+        lastSessionLocationAt: startISO,
       };
       if (syncToCloud) setTimeout(() => syncToCloud(false, next, 'Immediate'), 50);
       return next;
@@ -647,30 +739,36 @@ function App() {
   };
 
   /**
-   * Guards the archive comparison so it is offered once per launch.
-   * Without it, dismissing the comparison while local changes are still
-   * unsynced would immediately reopen it, and Start of the Day would never
-   * get a chance to appear.
+   * Guards the archive comparison so it is offered once per launch, and at most
+   * once per settlement day.
+   *
+   * The day marker is what actually stops the loop: this prompt returns before
+   * Start of the Day runs, and `lastStartOfDayPrompt` is only written when the
+   * user saves that page — so a single stale unsynced flag made the comparison
+   * reappear on every launch, every day, with no way to opt out.
    */
   const archivePromptOfferedRef = React.useRef(false);
+
+  useEffect(() => {
+    if (!appReady || isInitialSyncCheckDone) return;
+    const timer = setTimeout(() => setStartOfDaySyncWaitElapsed(true), START_OF_DAY_SYNC_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [appReady, isInitialSyncCheckDone]);
 
   // Auto show start of day modal
   useEffect(() => {
     if (!appReady) return;
     if (!state.enableStartOfDayPrompt) return;
 
-    let dueToday = true;
-    if (state.lastStartOfDayPrompt) {
-      let now = new Date();
-      if (state.timezone) {
-        try {
-          const str = now.toLocaleString('en-US', { timeZone: state.timezone });
-          now = new Date(str);
-        } catch (e) {}
-      }
-      const todayStr = getSettlementDay(now, state.timeSettings);
-      dueToday = state.lastStartOfDayPrompt !== todayStr;
+    let now = new Date();
+    if (state.timezone) {
+      try {
+        const str = now.toLocaleString('en-US', { timeZone: state.timezone });
+        now = new Date(str);
+      } catch (e) {}
     }
+    const todayStr = getSettlementDay(now, state.timeSettings);
+    const dueToday = !state.lastStartOfDayPrompt || state.lastStartOfDayPrompt !== todayStr;
     if (!dueToday) return;
 
     // Archive comparison comes first: if this device has changes the cloud has
@@ -681,10 +779,26 @@ function App() {
       state.syncProvider === 'WebDAV' ||
       state.syncProvider === 'Google Drive';
 
-    if (!archivePromptOfferedRef.current && syncConfigured && hasUnsyncedChanges) {
-      archivePromptOfferedRef.current = true;
-      setShowCloudSync(true);
-      return;
+    if (syncConfigured) {
+      // Wait for the silent startup check so any real cross-device conflict can
+      // surface first instead of racing Start of the Day.
+      if (!isInitialSyncCheckDone && !startOfDaySyncWaitElapsed) return;
+
+      // If checkCloudSync detected a real conflict (SyncDiffModal is open), hold
+      // off on Start of the Day until the user resolves it.
+      if (syncCheckResult) return;
+
+      // Only open ScholarPassportModal when auto-sync is explicitly 'manual'.
+      // In 'debounce' or 'interval' mode, morning daily/routine settlements mark
+      // hasUnsyncedChanges = true immediately and upload silently in the background.
+      if (autoSyncMode === 'manual' && hasUnsyncedChanges && !archivePromptOfferedRef.current) {
+        if (localStorage.getItem(ARCHIVE_PROMPT_DAY_KEY) !== todayStr) {
+          archivePromptOfferedRef.current = true;
+          localStorage.setItem(ARCHIVE_PROMPT_DAY_KEY, todayStr);
+          setShowCloudSync(true);
+          return;
+        }
+      }
     }
 
     openStartOfDayPage();
@@ -698,7 +812,11 @@ function App() {
     state.account?.token,
     state.secretCode,
     state.syncProvider,
+    autoSyncMode,
     hasUnsyncedChanges,
+    isInitialSyncCheckDone,
+    startOfDaySyncWaitElapsed,
+    syncCheckResult,
     showCloudSync,
   ]);
 
@@ -740,7 +858,7 @@ function App() {
 
       const isCloudSyncConfigured = !!state.account?.token || !!state.secretCode || state.syncProvider === 'WebDAV' || state.syncProvider === 'Google Drive';
 
-      if (!isCloudSyncConfigured || state.autoSyncMode === 'manual' || !isInitialSyncCheckDone) {
+      if (!isCloudSyncConfigured || autoSyncMode === 'manual' || !isInitialSyncCheckDone) {
         return; // Don't auto-upload yet, but dirty state is saved
       }
 
@@ -757,13 +875,13 @@ function App() {
         }
       };
 
-      if (state.autoSyncMode === 'debounce') {
+      if (autoSyncMode === 'debounce') {
         const delay = (state.autoSyncDebounceSeconds || 10) * 1000;
         syncTimeoutRef.current = setTimeout(() => {
           syncToCloud(false, undefined, 'Immediate', syncOptions);
           lastSyncTimeRef.current = Date.now();
         }, delay);
-      } else if (state.autoSyncMode === 'interval') {
+      } else if (autoSyncMode === 'interval') {
         const interval = (state.autoSyncIntervalMinutes || 1) * 60 * 1000;
         const timeSinceLastSync = Date.now() - lastSyncTimeRef.current;
         const timeToNextSync = Math.max(0, interval - timeSinceLastSync);
@@ -779,7 +897,7 @@ function App() {
   // If initial check completes and we have unsynced changes, run auto-sync
   React.useEffect(() => {
     const isCloudSyncConfigured = !!state.account?.token || !!state.secretCode || state.syncProvider === 'WebDAV' || state.syncProvider === 'Google Drive';
-    if (!isCloudSyncConfigured || !isInitialSyncCheckDone || !hasUnsyncedChanges || state.autoSyncMode === 'manual') {
+    if (!isCloudSyncConfigured || !isInitialSyncCheckDone || !hasUnsyncedChanges || autoSyncMode === 'manual') {
       return;
     }
 
@@ -795,13 +913,13 @@ function App() {
       }
     };
 
-    if (state.autoSyncMode === 'debounce') {
+    if (autoSyncMode === 'debounce') {
       const delay = (state.autoSyncDebounceSeconds || 10) * 1000;
       syncTimeoutRef.current = setTimeout(() => {
         syncToCloud(false, undefined, 'Immediate', syncOptions);
         lastSyncTimeRef.current = Date.now();
       }, delay);
-    } else if (state.autoSyncMode === 'interval') {
+    } else if (autoSyncMode === 'interval') {
       const interval = (state.autoSyncIntervalMinutes || 1) * 60 * 1000;
       const timeSinceLastSync = Date.now() - lastSyncTimeRef.current;
       const timeToNextSync = Math.max(0, interval - timeSinceLastSync);
@@ -817,7 +935,7 @@ function App() {
     const isCloudSyncConfigured = !!state.account?.token || !!state.secretCode || state.syncProvider === 'WebDAV' || state.syncProvider === 'Google Drive';
 
     const handleVisibilityChange = () => {
-      if (document.hidden && hasUnsyncedChanges && isCloudSyncConfigured && state.autoSyncMode !== 'manual') {
+      if (document.hidden && hasUnsyncedChanges && isCloudSyncConfigured && autoSyncMode !== 'manual') {
         if (isInitialSyncCheckDone) {
           syncToCloud(false, undefined, 'Visibility API Active', { 
             localDirtyAt: localDirtyAtRef.current,
@@ -840,7 +958,7 @@ function App() {
     };
 
     const handleBeforeUnload = () => {
-      if (hasUnsyncedChanges && isCloudSyncConfigured && state.autoSyncMode !== 'manual') {
+      if (hasUnsyncedChanges && isCloudSyncConfigured && autoSyncMode !== 'manual') {
         if (isInitialSyncCheckDone) {
           syncToCloud(false, undefined, 'Visibility API Active', { 
             localDirtyAt: localDirtyAtRef.current,
@@ -860,7 +978,7 @@ function App() {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('beforeunload', handleBeforeUnload);
     };
-  }, [hasUnsyncedChanges, state.account?.token, state.secretCode, state.syncProvider, syncToCloud, isInitialSyncCheckDone, checkCloudSync]);
+  }, [hasUnsyncedChanges, state.account?.token, state.secretCode, state.syncProvider, syncToCloud, isInitialSyncCheckDone, checkCloudSync, autoSyncMode]);
 
   React.useEffect(() => {
     const activeTheme = state.theme || 'daylight';
@@ -1029,87 +1147,100 @@ function App() {
     [dungeons, state.currentDungeonId]
   );
 
+  // The header widget and the floating timer each used to do this arithmetic
+  // themselves. Progress is minutes now, so there is one number to agree on.
+  const currentDungeonProgress = useMemo(
+    () => getDungeonProgress(currentDungeon, dungeons),
+    [currentDungeon, dungeons]
+  );
+
+  /**
+   * Preview of the next session's payout.
+   *
+   * Everything is per focused minute, so the numbers here are the session
+   * length (the timer's current duration) times the configured rate. Inventory
+   * buffs still multiply XP, because they are rewards rather than rules.
+   */
   const nextSessionStats = useMemo(() => {
-    let xp = 100;
-    let minXP = 100;
-    let maxXP = 100;
-    let minCoins = 5;
-    let maxCoins = 15;
+    const minutes = Math.max(1, focusDuration || 25);
+    const xpCfg = {
+      mode: state.xpPerMinuteMode,
+      value: state.xpPerMinute ?? 1,
+      min: state.xpPerMinuteMin ?? 1,
+      max: state.xpPerMinuteMax ?? 3,
+    };
+    const coinCfg = {
+      mode: state.coinPerMinuteMode,
+      value: state.coinsPerFocusMinute ?? 1,
+      min: state.coinPerMinuteMin ?? 1,
+      max: state.coinPerMinuteMax ?? 3,
+    };
 
-    if (state.devModeEnabled) {
-      if (state.devXpMode === 'random') {
-        minXP = state.devMinXP ?? 50;
-        maxXP = state.devMaxXP ?? 150;
-      } else {
-        xp = state.devBaseXP ?? 100;
-        minXP = maxXP = xp;
-      }
+    const xpBaseMin = getSessionRateAmount(minutes, { ...xpCfg, mode: 'fixed' }, 1);
+    const xpBaseMax = xpCfg.mode === 'random' ? getSessionRateAmount(minutes, { ...xpCfg, value: xpCfg.max }, 3) : xpBaseMin;
+    const coinBaseMin = getSessionRateAmount(minutes, { ...coinCfg, mode: 'fixed' }, 1);
+    const coinBaseMax = coinCfg.mode === 'random' ? getSessionRateAmount(minutes, { ...coinCfg, value: coinCfg.max }, 3) : coinBaseMin;
 
-      if (state.devCoinMode === 'fixed') {
-        minCoins = maxCoins = state.devBaseCoins ?? 10;
-      } else {
-        minCoins = state.devMinCoins ?? 5;
-        maxCoins = state.devMaxCoins ?? 15;
-      }
-    }
+    let xp = xpBaseMin;
+    let minXP = xpBaseMin;
+    let maxXP = xpBaseMax;
+    let minCoins = coinBaseMin;
+    let maxCoins = coinBaseMax;
 
     const breakdown: { source: string; xpEffect?: string; coinEffect?: string }[] = [];
-    breakdown.push({ 
-      source: 'Base Reward', 
-      xpEffect: minXP === maxXP ? `+${minXP}` : `+${minXP}-${maxXP}`, 
-      coinEffect: minCoins === maxCoins ? `+${minCoins}` : `+${minCoins}-${maxCoins}` 
+    breakdown.push({
+      source: `Base Reward (${minutes}m)`,
+      xpEffect: minXP === maxXP ? `+${minXP}` : `+${minXP}-${maxXP}`,
+      coinEffect: minCoins === maxCoins ? `+${minCoins}` : `+${minCoins}-${maxCoins}`
     });
 
-    const activeTalents = state.activeTalents || [];
-    if (activeTalents.includes('a1')) {
-      xp *= 1.1; // only accurately shown if fixed, but display is abstract enough
-      minXP *= 1.1;
-      maxXP *= 1.1;
-      breakdown.push({ source: 'Talent: Mind Lubrication', xpEffect: '+10%' });
-    }
-    if (activeTalents.includes('b1')) {
-      minCoins *= 1.15;
-      maxCoins *= 1.15;
-      breakdown.push({ source: 'Talent: Alchemy', coinEffect: '+15%' });
-    }
-    if (activeTalents.includes('c3')) {
-      const critChance = state.devModeEnabled ? (state.devCritChance ?? 0.05) : 0.05;
-      const critMult = state.devModeEnabled ? (state.devCritMultiplier ?? 5) : 5;
-      breakdown.push({ source: 'Talent: Critical Intuition', coinEffect: `${critChance * 100}% chance for x${critMult}` });
-    }
-    
     // Inventory
     (state.inventory || []).forEach(cardId => {
       const card = (state.rewardPool || []).find(c => c.id === cardId);
       if (card && card.type === 'item') {
         if (card.itemType === 'xp_bonus_percent') {
           xp *= (1 + (card.amount || 0) / 100);
+          minXP *= (1 + (card.amount || 0) / 100);
+          maxXP *= (1 + (card.amount || 0) / 100);
           breakdown.push({ source: `Card: ${card.name}`, xpEffect: `+${card.amount}%` });
-        }
-        if (card.itemType === 'coin_bonus_percent') {
-          minCoins *= (1 + (card.amount || 0) / 100);
-          maxCoins *= (1 + (card.amount || 0) / 100);
-          breakdown.push({ source: `Card: ${card.name}`, coinEffect: `+${card.amount}%` });
         }
         if (card.itemType === 'double_xp') {
           xp *= 2;
+          minXP *= 2;
+          maxXP *= 2;
           breakdown.push({ source: `Card: ${card.name}`, xpEffect: 'x2' });
-        }
-        if (card.itemType === 'double_coin') {
-          minCoins *= 2;
-          maxCoins *= 2;
-          breakdown.push({ source: `Card: ${card.name}`, coinEffect: 'x2' });
         }
       }
     });
 
     return { xp: Math.floor(xp), minCoins: Math.ceil(minCoins), maxCoins: Math.ceil(maxCoins), breakdown };
-  }, [state.devModeEnabled, state.devBaseXP, state.devXpMode, state.devMinXP, state.devMaxXP, state.devCoinMode, state.devBaseCoins, state.devMinCoins, state.devMaxCoins, state.activeTalents, state.dailySessions, state.streak, state.inventory, state.rewardPool]);
+  }, [focusDuration, state.xpPerMinuteMode, state.xpPerMinute, state.xpPerMinuteMin, state.xpPerMinuteMax, state.coinPerMinuteMode, state.coinsPerFocusMinute, state.coinPerMinuteMin, state.coinPerMinuteMax, state.dailyFocusMinutes, state.streak, state.inventory, state.rewardPool]);
 
   const finalizeMajorDungeon = (id: string) => {
     finalizeMajorDungeonBase(id);
     setHasUnsyncedChanges(true);
   };
+
+  /**
+   * Dev tool: strip coin rewards from every expedition.
+   *
+   * New expeditions ship without a default payout, but anything created before
+   * v1.0.0 still carries the old 100-coin bonus and any hand-added coin reward.
+   * Clearing them one dungeon at a time is tedious, so this sweeps both lists:
+   * the structured `rewards` array and the legacy `rewardCoins` field.
+   */
+  const clearExpeditionCoinRewards = useCallback(() => {
+    const keepNonCoin = (rewards?: DungeonReward[]) => (rewards || []).filter((r) => r.type !== 'coins');
+    setDungeons((prev) => prev.map((d) => ({
+      ...d,
+      rewards: keepNonCoin(d.rewards),
+      rewardCoins: 0,
+    })));
+    setMajorDungeons((prev) => prev.map((m) => ({
+      ...m,
+      rewards: keepNonCoin(m.rewards),
+    })));
+  }, [setDungeons, setMajorDungeons]);
 
   const archiveMajorDungeon = useCallback((id: string) => {
     setMajorDungeons(prev => prev.map(m => m.id === id ? { ...m, status: 'archived' } : m));
@@ -1122,7 +1253,7 @@ function App() {
     }
   }, [setMajorDungeons, state.currentDungeonId, dungeons, setState]);
 
-  const handleCreateMajor = (name: string, description: string, rewards?: DungeonReward[], isRoutine?: boolean, routineType?: 'daily' | 'weekly' | 'monthly', deadline?: string, tags?: string[]) => {
+  const handleCreateMajor = (name: string, description: string, rewards?: DungeonReward[], isRoutine?: boolean, routineType?: 'daily' | 'weekly' | 'monthly', deadline?: string, tags?: string[], defaultLocation?: string) => {
     const newMajor: MajorDungeon = {
       id: Math.random().toString(36).substr(2, 9),
       name,
@@ -1133,42 +1264,163 @@ function App() {
       routineType,
       deadline,
       tags,
+      defaultLocation: defaultLocation?.trim() || undefined,
       lastRoutineReset: new Date().toISOString()
     };
     setMajorDungeons([...majorDungeons, newMajor]);
   };
 
+  const handleSyncDungeonLocationChange = useCallback(
+    (oldName: string, nextName: string | undefined) => {
+      setDungeons((prev) =>
+        prev.some((d) => d.defaultLocation === oldName)
+          ? prev.map((d) =>
+              d.defaultLocation === oldName ? { ...d, defaultLocation: nextName } : d
+            )
+          : prev
+      );
+      setMajorDungeons((prev) =>
+        prev.some((m) => m.defaultLocation === oldName)
+          ? prev.map((m) =>
+              m.defaultLocation === oldName ? { ...m, defaultLocation: nextName } : m
+            )
+          : prev
+      );
+    },
+    [setDungeons, setMajorDungeons]
+  );
+
+  const purgePausedRoutineTodos = useCallback((pausedTargetId: string) => {
+    const affectedIds = new Set<string>([pausedTargetId, ...getDescendantDungeonIds(pausedTargetId, dungeons)]);
+    const todayStr = getSettlementDay(new Date(), state.timeSettings);
+    setState(prev => {
+      const nextTodos = (prev.todayTodos || []).filter(t => {
+        if (!t.dungeonId || !affectedIds.has(t.dungeonId)) return true;
+        if (t.completed) return true;
+        const todoDate = t.date || todayStr;
+        return todoDate !== todayStr;
+      });
+      const clearCurrent = !isTimerActive && prev.currentDungeonId && affectedIds.has(prev.currentDungeonId);
+      if (nextTodos.length === (prev.todayTodos || []).length && !clearCurrent) return prev;
+      return {
+        ...prev,
+        todayTodos: nextTodos,
+        ...(clearCurrent ? { currentDungeonId: undefined } : {}),
+      };
+    });
+  }, [dungeons, state.timeSettings, isTimerActive, setState]);
+
   const handleUpdateMajor = (id: string, updates: Partial<MajorDungeon>) => {
+    const now = new Date();
+    const existing = majorDungeons.find(m => m.id === id);
+    const mergedPreview = existing ? { ...existing, ...updates } : undefined;
+    const justPaused = Boolean(existing && !existing.isRoutinePaused && mergedPreview?.isRoutine && mergedPreview?.isRoutinePaused);
+    const justResumed = Boolean(existing?.isRoutinePaused && mergedPreview?.isRoutine && !mergedPreview?.isRoutinePaused);
+    const needsResumeReset = Boolean(
+      justResumed && mergedPreview && shouldRoutineReset({ ...mergedPreview, isRoutinePaused: false }, now, state.timeSettings)
+    );
+
     setMajorDungeons(prev => prev.map(m => {
       if (m.id === id) {
-        const newMajor = { ...m, ...updates };
+        const newMajor: MajorDungeon = { ...m, ...updates };
+        if (!newMajor.isRoutine) {
+          newMajor.isRoutinePaused = false;
+        }
         if (newMajor.isRoutine && !m.isRoutine) {
-          newMajor.lastRoutineReset = new Date().toISOString();
+          newMajor.lastRoutineReset = now.toISOString();
+        } else if (needsResumeReset) {
+          newMajor.status = 'active';
+          newMajor.completedAt = undefined;
+          newMajor.lastRoutineReset = now.toISOString();
         }
         return newMajor;
       }
       return m;
     }));
+
+    if (needsResumeReset) {
+      const descIds = new Set(getDescendantDungeonIds(id, dungeons));
+      if (descIds.size > 0) {
+        setDungeons(prev => prev.map(d => descIds.has(d.id) ? {
+          ...d,
+          totalFocusTime: 0,
+          completedSessions: undefined,
+          status: 'active' as const,
+          completedAt: undefined,
+          lastRoutineReset: d.isRoutine ? now.toISOString() : d.lastRoutineReset
+        } : d));
+      }
+    }
+
+    if (justPaused) {
+      purgePausedRoutineTodos(id);
+    }
   };
 
   const handleUpdateSub = (id: string, updates: Partial<Dungeon>) => {
+    const now = new Date();
+    const existing = dungeons.find(d => d.id === id);
+    const mergedPreview = existing ? { ...existing, ...updates } : undefined;
+    const justPaused = Boolean(existing && !existing.isRoutinePaused && mergedPreview?.isRoutine && mergedPreview?.isRoutinePaused);
+    const justResumed = Boolean(existing?.isRoutinePaused && mergedPreview?.isRoutine && !mergedPreview?.isRoutinePaused);
+    const needsResumeReset = Boolean(
+      justResumed && mergedPreview && shouldRoutineReset({ ...mergedPreview, isRoutinePaused: false }, now, state.timeSettings)
+    );
+    const resumeCascadeIds = needsResumeReset ? new Set(getDescendantDungeonIds(id, dungeons)) : null;
+
     setDungeons(prev => prev.map(d => {
       if (d.id === id) {
-        const newSub = { ...d, ...updates };
-        if (newSub.isRoutine && !d.isRoutine) {
-          newSub.lastRoutineReset = new Date().toISOString();
+        const newSub: Dungeon = { ...d, ...updates };
+        if (!newSub.isRoutine) {
+          newSub.isRoutinePaused = false;
         }
+        if (newSub.isRoutine && !d.isRoutine) {
+          newSub.lastRoutineReset = now.toISOString();
+        } else if (needsResumeReset) {
+          newSub.totalFocusTime = 0;
+          newSub.completedSessions = undefined;
+          newSub.status = 'active';
+          newSub.completedAt = undefined;
+          newSub.lastRoutineReset = now.toISOString();
+        }
+
+        // The completion flag used to be a frozen snapshot: once a dungeon hit
+        // its target it stayed "completed" even after the target was raised, so
+        // "I need more time" left a green check and a green bar behind. Re-derive
+        // it whenever the target length or the open-ended flag changes. Progress
+        // is left exactly as it was — only the verdict is recomputed.
+        if (!needsResumeReset && (updates.targetMinutes !== undefined || updates.isOpenEnded !== undefined)) {
+          const timePerRoom = getSessionUnitMinutes();
+          const verdict = recomputeDungeonCompletion(newSub, timePerRoom);
+          newSub.status = verdict.status;
+          newSub.completedAt = verdict.completedAt;
+        }
+
         return newSub;
+      }
+      if (resumeCascadeIds?.has(d.id)) {
+        return {
+          ...d,
+          totalFocusTime: 0,
+          completedSessions: undefined,
+          status: 'active' as const,
+          completedAt: undefined,
+          lastRoutineReset: d.isRoutine ? now.toISOString() : d.lastRoutineReset
+        };
       }
       return d;
     }));
+
+    if (justPaused) {
+      purgePausedRoutineTodos(id);
+    }
   };
 
-  const handleCreateSub = (dungeon: Omit<Dungeon, 'id' | 'completedSessions' | 'status'>) => {
+  const handleCreateSub = (dungeon: Omit<Dungeon, 'id' | 'totalSessions' | 'completedSessions' | 'status'>) => {
     const newSub: Dungeon = {
       ...dungeon,
       id: Math.random().toString(36).substr(2, 9),
-      completedSessions: 0,
+      totalFocusTime: 0,
       status: 'active',
       lastRoutineReset: new Date().toISOString()
     };
@@ -1242,9 +1494,6 @@ function App() {
   };
 
 
-  const unclaimedQuestsCount = (state.quests || []).filter(q => !q.isAchievement && q.completed && !q.claimed).length;
-  const unclaimedAchievementsCount = (state.quests || []).filter(q => q.isAchievement && q.completed && !q.claimed).length;
-
   // Both Explore and Journal take the whole screen; the global sidebar would
   // otherwise eat 256px of a page that is itself a workspace.
   // Every full-screen page owns the whole viewport; the rail would eat 256px of
@@ -1260,9 +1509,8 @@ function App() {
     { id: 'dashboard', label: 'Sanctum', icon: LayoutDashboard },
     { id: 'dungeons', label: 'Dungeons', icon: Sword },
     { id: 'explore', label: 'Explore', icon: TimerIcon },
-    { id: 'talents', label: 'Talents', icon: Network },
+    { id: 'ledger', label: 'Ledger', icon: Clock },
     { id: 'shop', label: 'Merchant', icon: ShoppingBag },
-    { id: 'vault', label: 'Vault', icon: Package },
     { id: 'stats', label: 'Record', icon: BarChart3 },
     { id: 'settings', label: 'Settings', icon: SettingsIcon },
   ];
@@ -1270,7 +1518,12 @@ function App() {
   useEffect(() => {
     if (appReady) {
       if (state.syncProvider === 'Google Drive' || state.syncProvider === 'WebDAV' || state.account?.token || state.secretCode) {
-        checkCloudSync(false, true);
+        // The unsynced flag is persisted across sessions and the only thing
+        // that used to clear it was a successful upload. When the silent check
+        // finds the cloud copy identical, there is nothing left to upload, so
+        // the flag is stale and has to go — otherwise it survives every launch
+        // and keeps offering the archive comparison forever.
+        checkCloudSync(false, true, () => setHasUnsyncedChanges(false));
       }
     }
     // secretCode is intentionally not a dependency: it changes as a side effect
@@ -1281,110 +1534,67 @@ function App() {
 
   useEffect(() => {
     // Check and reset routine major dungeons
-    let hasMajorChanges = false;
-    let hasDungeonChanges = false;
-    const now = new Date();
-    
-    const updatedMajors = majorDungeons.map(major => {
-      if (!major.isRoutine || !major.routineType || !major.lastRoutineReset) return major;
-      
-      const lastReset = new Date(major.lastRoutineReset);
-      let shouldReset = false;
-      const resetHour = state.timeSettings?.night.end || 0;
-      
-      const logicalLastReset = new Date(lastReset);
-      if (logicalLastReset.getHours() < resetHour) {
-        logicalLastReset.setDate(logicalLastReset.getDate() - 1);
-      }
-      
-      if (major.routineType === 'daily') {
-        const resetTime = new Date(logicalLastReset);
-        resetTime.setDate(resetTime.getDate() + 1);
-        resetTime.setHours(resetHour, 0, 0, 0);
-        if (now >= resetTime) shouldReset = true;
-      } else if (major.routineType === 'weekly') {
-        const resetTime = new Date(logicalLastReset);
-        resetTime.setDate(resetTime.getDate() + 7);
-        resetTime.setHours(resetHour, 0, 0, 0);
-        if (now >= resetTime) shouldReset = true;
-      } else if (major.routineType === 'monthly') {
-        const resetTime = new Date(logicalLastReset);
-        resetTime.setDate(1);
-        resetTime.setMonth(resetTime.getMonth() + 1);
-        resetTime.setHours(resetHour, 0, 0, 0);
-        if (now >= resetTime) shouldReset = true;
-      }
+    const runRoutineResetSweep = () => {
+      let hasMajorChanges = false;
+      let hasDungeonChanges = false;
+      const now = new Date();
+      const resetMajorIds = new Set<string>();
 
-      if (shouldReset) {
+      const updatedMajors = majorDungeons.map(major => {
+        if (!shouldRoutineReset(major, now, state.timeSettings)) return major;
         hasMajorChanges = true;
+        resetMajorIds.add(major.id);
         return {
           ...major,
           status: 'active' as const,
           completedAt: undefined,
           lastRoutineReset: now.toISOString()
         };
-      }
-      return major;
-    });
+      });
 
-    const resetMajorIds = hasMajorChanges ? updatedMajors.filter((m, i) => m.lastRoutineReset !== majorDungeons[i].lastRoutineReset).map(m => m.id) : [];
-
-    const updatedDungeons = dungeons.map(d => {
-      let isResetting = false;
-
-      // 1. Inherited reset from major
-      if (d.parentId && resetMajorIds.includes(d.parentId)) {
-        isResetting = true;
-      }
-      // 2. Direct routine reset
-      else if (d.isRoutine && d.routineType && d.lastRoutineReset) {
-        const lastReset = new Date(d.lastRoutineReset);
-        const resetHour = state.timeSettings?.night.end || 0;
-        
-        const logicalLastReset = new Date(lastReset);
-        if (logicalLastReset.getHours() < resetHour) {
-          logicalLastReset.setDate(logicalLastReset.getDate() - 1);
+      // Collect every descendant of any resetting major OR resetting sub-routine
+      const cascadeResetIds = new Set<string>();
+      resetMajorIds.forEach(mId => {
+        getDescendantDungeonIds(mId, dungeons).forEach(id => cascadeResetIds.add(id));
+      });
+      dungeons.forEach(d => {
+        if (!isDungeonRoutinePaused(d.id, dungeons, majorDungeons) && shouldRoutineReset(d, now, state.timeSettings)) {
+          getDescendantDungeonIds(d.id, dungeons).forEach(id => cascadeResetIds.add(id));
         }
-        
-        if (d.routineType === 'daily') {
-          const resetTime = new Date(logicalLastReset);
-          resetTime.setDate(resetTime.getDate() + 1);
-          resetTime.setHours(resetHour, 0, 0, 0);
-          if (now >= resetTime) isResetting = true;
-        } else if (d.routineType === 'weekly') {
-          const resetTime = new Date(logicalLastReset);
-          resetTime.setDate(resetTime.getDate() + 7);
-          resetTime.setHours(resetHour, 0, 0, 0);
-          if (now >= resetTime) isResetting = true;
-        } else if (d.routineType === 'monthly') {
-          const resetTime = new Date(logicalLastReset);
-          resetTime.setDate(1);
-          resetTime.setMonth(resetTime.getMonth() + 1);
-          resetTime.setHours(resetHour, 0, 0, 0);
-          if (now >= resetTime) isResetting = true;
-        }
-      }
+      });
 
-      if (isResetting) {
+      const updatedDungeons = dungeons.map(d => {
+        if (!cascadeResetIds.has(d.id)) return d;
         hasDungeonChanges = true;
         return {
           ...d,
-          completedSessions: 0,
+          totalFocusTime: 0,
+          completedSessions: undefined,
           status: 'active' as const,
           completedAt: undefined,
-          lastRoutineReset: d.isRoutine ? now.toISOString() : undefined // Update direct routine timer if it's routine
+          lastRoutineReset: d.isRoutine ? now.toISOString() : undefined
         };
-      }
-      return d;
-    });
+      });
 
-    if (hasMajorChanges) {
-      setMajorDungeons(updatedMajors);
-    }
-    if (hasDungeonChanges) {
-      setDungeons(updatedDungeons);
-    }
-  }, [appReady, state.timeSettings?.night.end]); // Run after app loads
+      if (hasMajorChanges) {
+        setMajorDungeons(updatedMajors);
+      }
+      if (hasDungeonChanges) {
+        setDungeons(updatedDungeons);
+      }
+    };
+
+    runRoutineResetSweep();
+    const intervalId = window.setInterval(runRoutineResetSweep, 60_000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') runRoutineResetSweep();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [appReady, state.timeSettings, majorDungeons, dungeons, setMajorDungeons, setDungeons]); // Keep running across day boundaries
 
   // Determine if Start of the Day prompt should trigger upon startup
   const shouldShowStartOfDayOnStartup = useMemo(() => {
@@ -1408,18 +1618,300 @@ function App() {
     }
   }, [shouldShowStartOfDayOnStartup, openStartOfDayPage]);
 
+  const isStopwatchRunning = useTimerStore((s) => s.stopwatch.isRunning);
+  const ledgerCategories = useMemo(
+    () => getActiveLedgerCategories(state),
+    [state.ledgerCategories]
+  );
+
+  const appendLedgerSegment = useCallback(
+    (entry: {
+      startMs: number;
+      endMs: number;
+      event: string;
+      categoryId: string | null;
+      tagId?: string;
+      dungeonId?: string;
+      isPause?: boolean;
+      source: 'stopwatch' | 'countdown' | 'pause';
+      linkedSessionId?: string;
+    }) => {
+      if (entry.endMs <= entry.startMs) return;
+      const settlementDate = getSettlementDay(new Date(entry.startMs), state.timeSettings);
+      const startedAt = new Date(entry.startMs).toISOString();
+      const endedAt = new Date(entry.endMs).toISOString();
+      setState((prev) => ({
+        ...prev,
+        ledgerEntries: sortLedgerEntries([
+          ...(prev.ledgerEntries || []),
+          {
+            id: generateLedgerId(entry.isPause ? 'pau' : 'tim'),
+            settlementDate,
+            startedAt,
+            endedAt,
+            event: entry.event.trim() || (entry.isPause ? 'Paused' : 'Untitled Activity'),
+            categoryId: entry.categoryId,
+            tagId: entry.tagId,
+            dungeonId: entry.dungeonId,
+            isPause: entry.isPause || undefined,
+            source: entry.source,
+            linkedSessionId: entry.linkedSessionId,
+          },
+        ]),
+        lastUpdated: new Date().toISOString(),
+      }));
+    },
+    [state.timeSettings, setState]
+  );
+
+  const logLedgerPauseSegment = useCallback(
+    (pauseStartMs: number, pauseEndMs: number, label = 'Paused') => {
+      // Misclick guard: pauses shorter than 1 minute are not logged as separate entries
+      if (pauseEndMs - pauseStartMs < 60_000) return;
+      appendLedgerSegment({
+        startMs: pauseStartMs,
+        endMs: pauseEndMs,
+        event: label.trim() || 'Paused',
+        categoryId: null,
+        isPause: true,
+        source: 'pause',
+      });
+    },
+    [appendLedgerSegment]
+  );
+
+  const commitStopwatchActiveSegment = useCallback(
+    (endMs: number) => {
+      const sw = useTimerStore.getState().stopwatch;
+      if (!sw.segmentStartMs || endMs <= sw.segmentStartMs) return;
+      const durMs = endMs - sw.segmentStartMs;
+      const mins = Math.round(durMs / 60_000);
+      const expId = sw.expeditionId || null;
+      const dungeon = expId ? dungeons.find((d) => d.id === expId) : null;
+      const eventLabel = sw.event.trim() || dungeon?.name || 'Untitled Activity';
+
+      // Coins & XP are awarded ONLY when an Expedition focus is active (>= 1 focused min)
+      let linkedSessionId: string | undefined;
+      if (expId && mins >= 1) {
+        const settlementDate = getSettlementDay(new Date(sw.segmentStartMs), state.timeSettings);
+        const sess = completeSession(
+          expId,
+          mins,
+          mins,
+          0,
+          endMs,
+          undefined,
+          settlementDate,
+          sw.segmentStartMs
+        );
+        if (sess?.id) linkedSessionId = sess.id;
+      }
+
+      if (durMs >= 30_000 || mins >= 1) {
+        appendLedgerSegment({
+          startMs: sw.segmentStartMs,
+          endMs,
+          event: eventLabel,
+          categoryId: sw.categoryId,
+          tagId: sw.tagId,
+          dungeonId: expId || undefined,
+          source: 'stopwatch',
+          linkedSessionId,
+        });
+      }
+    },
+    [dungeons, state.timeSettings, completeSession, appendLedgerSegment]
+  );
+
+  const handleStartStopwatch = useCallback(() => {
+    const store = useTimerStore.getState();
+    const nowMs = Date.now();
+    store.setTimerMode('stopwatch');
+    store.patchStopwatch({
+      isRunning: true,
+      isPaused: false,
+      segmentStartMs: nowMs,
+      pauseStartMs: null,
+      pauseEvent: 'Paused',
+      accumulatedSec: 0,
+    });
+  }, []);
+
+  const handlePauseStopwatch = useCallback(() => {
+    const store = useTimerStore.getState();
+    const sw = store.stopwatch;
+    if (!sw.isRunning || sw.isPaused) return;
+    const nowMs = Date.now();
+    const segSec = sw.segmentStartMs ? Math.max(0, Math.floor((nowMs - sw.segmentStartMs) / 1000)) : 0;
+    commitStopwatchActiveSegment(nowMs);
+    store.patchStopwatch({
+      isPaused: true,
+      segmentStartMs: null,
+      pauseStartMs: nowMs,
+      pauseEvent: 'Paused',
+      accumulatedSec: sw.accumulatedSec + segSec,
+    });
+  }, [commitStopwatchActiveSegment]);
+
+  const handleResumeStopwatch = useCallback(() => {
+    const store = useTimerStore.getState();
+    const sw = store.stopwatch;
+    if (!sw.isRunning || !sw.isPaused) return;
+    const nowMs = Date.now();
+    if (sw.pauseStartMs) {
+      logLedgerPauseSegment(sw.pauseStartMs, nowMs, sw.pauseEvent || 'Paused');
+    }
+    store.patchStopwatch({
+      isPaused: false,
+      segmentStartMs: nowMs,
+      pauseStartMs: null,
+      pauseEvent: 'Paused',
+    });
+  }, [logLedgerPauseSegment]);
+
+  const handleStopStopwatch = useCallback(() => {
+    const store = useTimerStore.getState();
+    const sw = store.stopwatch;
+    if (!sw.isRunning) return;
+    const nowMs = Date.now();
+    if (sw.isPaused && sw.pauseStartMs) {
+      logLedgerPauseSegment(sw.pauseStartMs, nowMs, sw.pauseEvent || 'Paused');
+    } else if (!sw.isPaused) {
+      commitStopwatchActiveSegment(nowMs);
+    }
+    store.patchStopwatch({
+      isRunning: false,
+      isPaused: false,
+      segmentStartMs: null,
+      pauseStartMs: null,
+      pauseEvent: 'Paused',
+      accumulatedSec: 0,
+    });
+  }, [commitStopwatchActiveSegment, logLedgerPauseSegment]);
+
+  const handleSwitchStopwatch = useCallback(
+    (next: {
+      event: string;
+      categoryId: string | null;
+      tagId?: string;
+      expeditionId?: string | null;
+    }) => {
+      const store = useTimerStore.getState();
+      const sw = store.stopwatch;
+      const nowMs = Date.now();
+      if (sw.isRunning) {
+        if (sw.isPaused && sw.pauseStartMs) {
+          logLedgerPauseSegment(sw.pauseStartMs, nowMs, sw.pauseEvent || 'Paused');
+        } else if (!sw.isPaused) {
+          commitStopwatchActiveSegment(nowMs);
+        }
+      }
+      store.setTimerMode('stopwatch');
+      store.patchStopwatch({
+        isRunning: true,
+        isPaused: false,
+        segmentStartMs: nowMs,
+        pauseStartMs: null,
+        pauseEvent: 'Paused',
+        event: next.event,
+        categoryId: next.categoryId,
+        tagId: next.tagId,
+        expeditionId: next.expeditionId ?? null,
+        accumulatedSec: 0,
+      });
+      if (next.expeditionId) {
+        setState((prev) => ({ ...prev, currentDungeonId: next.expeditionId || null }));
+      }
+    },
+    [commitStopwatchActiveSegment, logLedgerPauseSegment, setState]
+  );
+
+  const handleResolveStopwatchIdle = useCallback(
+    (action: 'keep' | 'split' | 'discard', idleStartMs: number) => {
+      const store = useTimerStore.getState();
+      const sw = store.stopwatch;
+      if (!sw.isRunning || sw.isPaused || !sw.segmentStartMs) return;
+      const nowMs = Date.now();
+      if (action === 'keep') return;
+      // Commit active work up to idleStartMs
+      if (idleStartMs > sw.segmentStartMs) {
+        const prevStart = sw.segmentStartMs;
+        store.patchStopwatch({ segmentStartMs: prevStart });
+        commitStopwatchActiveSegment(idleStartMs);
+      }
+      if (action === 'split') {
+        logLedgerPauseSegment(idleStartMs, nowMs, 'Away / Idle');
+      }
+      store.patchStopwatch({
+        segmentStartMs: nowMs,
+        accumulatedSec: 0,
+      });
+    },
+    [commitStopwatchActiveSegment, logLedgerPauseSegment]
+  );
+
+  const logCountdownSessionToLedger = useCallback(
+    (session: any) => {
+      if (!session) return;
+      const startIso = session.startTime;
+      const endIso = session.endTime || session.timestamp;
+      if (!startIso || !endIso) return;
+      const startMs = new Date(startIso).getTime();
+      const endMs = new Date(endIso).getTime();
+      const dungeonId = session.dungeonId && session.dungeonId !== 'free_study' ? session.dungeonId : undefined;
+      const dungeon = dungeonId
+        ? dungeons.find((d) => d.id === dungeonId) || majorDungeons.find((m) => m.id === dungeonId)
+        : null;
+      const resolved = resolveTagAndCategoryFromDungeon(
+        dungeonId,
+        dungeons,
+        majorDungeons,
+        state.tags || [],
+        ledgerCategories
+      );
+      appendLedgerSegment({
+        startMs,
+        endMs,
+        event: dungeon?.name || 'Countdown Focus',
+        categoryId: resolved.categoryId,
+        tagId: resolved.tagId,
+        dungeonId,
+        source: 'countdown',
+        linkedSessionId: session.id,
+      });
+    },
+    [dungeons, majorDungeons, state.tags, ledgerCategories, appendLedgerSegment]
+  );
+
   const toggleTimerPip = useCallback(() => {
+    const store = useTimerStore.getState();
     if (isTimerActive) {
+      store.setPausedAt(Date.now());
       setIsTimerActive(false);
       setTimerEndTime(null);
     } else {
       if (!isResting && isLooping && loopTarget > 0 && loopCount >= loopTarget) {
         setLoopCount(0);
       }
+      // Exclude the paused duration from the completed session's start→end span.
+      if (store.pausedAt !== null && store.runStartTime !== null) {
+        const nowMs = Date.now();
+        const pausedFor = Math.max(0, nowMs - store.pausedAt);
+        if (pausedFor >= 60_000) {
+          logLedgerPauseSegment(store.pausedAt, nowMs, 'Paused');
+        }
+        if (pausedFor > 0) {
+          store.setRunStartTime(store.runStartTime + pausedFor);
+        }
+      }
+      store.setPausedAt(null);
+      if (!isResting && useTimerStore.getState().runStartTime === null) {
+        useTimerStore.getState().setRunStartTime(Date.now());
+      }
       setIsTimerActive(true);
-      setTimerEndTime(Date.now() + useTimerStore.getState().timeLeft * 1000);
+      setTimerEndTime(Date.now() + store.timeLeft * 1000);
     }
-  }, [isTimerActive, isResting, isLooping, loopTarget, loopCount]);
+  }, [isTimerActive, isResting, isLooping, loopTarget, loopCount, logLedgerPauseSegment]);
 
   const resetTimerPip = useCallback(() => {
     setIsTimerActive(false);
@@ -1428,6 +1920,8 @@ function App() {
     setDuration(focusDuration);
     useTimerStore.getState().setTimeLeft(focusDuration * 60);
     useTimerStore.getState().setStudyNote('');
+    useTimerStore.getState().setRunStartTime(null);
+    useTimerStore.getState().setPausedAt(null);
     setLoopCount(0);
   }, [focusDuration]);
 
@@ -1436,53 +1930,15 @@ function App() {
     setTimerEndTime(Date.now() - 1000);
   }, []);
 
-  const handleSaveNotePip = useCallback((sessionId: string, timestamp: number, duration: number, dungeonName: string, noteText: string) => {
-    const trimmed = noteText.trim();
-    updateSession(sessionId, { note: trimmed });
-
-    const studyDate = new Date(timestamp);
-    const dateStr = getSettlementDay(studyDate, state.timeSettings);
-    const timeStr = studyDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const linePrefix = `- ${timeStr} - ${duration}m - ${dungeonName} - `;
-
-    setState(prev => {
-      const existingLog = prev.dailyLogs?.[dateStr];
-      const existingReflection = existingLog?.reflection || '';
-      const lines = existingReflection ? existingReflection.split('\n') : [];
-      const lineIdx = lines.findIndex(l => l.startsWith(linePrefix));
-
-      let nextLines: string[];
-      if (trimmed) {
-        const newLine = `${linePrefix}${trimmed}`;
-        if (lineIdx !== -1) {
-          nextLines = [...lines];
-          nextLines[lineIdx] = newLine;
-        } else {
-          nextLines = [...lines, newLine];
-        }
-      } else {
-        if (lineIdx !== -1) {
-          nextLines = lines.filter((_, idx) => idx !== lineIdx);
-        } else {
-          return prev;
-        }
-      }
-
-      const newReflection = nextLines.join('\n');
-
-      return {
-        ...prev,
-        dailyLogs: {
-          ...(prev.dailyLogs || {}),
-          [dateStr]: {
-            ...(existingLog || {}),
-            rating: existingLog?.rating || 3,
-            reflection: newReflection
-          }
-        }
-      };
-    });
-  }, [state.timeSettings, updateSession, setState]);
+  /**
+   * The timer's note box writes straight through to the session, and
+   * `updateSession` mirrors `note` into that day's journal bullet. Keeping the
+   * line-building in one place is why this callback no longer touches
+   * `dailyLogs` itself — three copies of that logic used to disagree.
+   */
+  const handleSaveNotePip = useCallback((sessionId: string, _timestamp: number, _duration: number, _dungeonName: string, noteText: string) => {
+    updateSession(sessionId, { note: noteText.trim() });
+  }, [updateSession]);
 
   return (
     <>
@@ -1517,7 +1973,7 @@ function App() {
           _requireFocusConfirmation={state.requireFocusConfirmation}
           lastCompletionRewards={state.lastCompletionRewards}
           pipVictorySummary={pipVictorySummary}
-          standardSessionMinutes={state.standardSessionMinutes}
+          dungeonProgress={currentDungeonProgress}
           history={state.history}
           onSaveNote={handleSaveNotePip}
           onRewardSelect={(reward, sessionId) => {
@@ -1540,6 +1996,8 @@ function App() {
             setDuration(focusDuration);
             useTimerStore.getState().setTimeLeft(focusDuration * 60);
             useTimerStore.getState().setStudyNote('');
+            useTimerStore.getState().setRunStartTime(Date.now());
+            useTimerStore.getState().setPausedAt(null);
             setIsTimerActive(true);
             setTimerEndTime(Date.now() + focusDuration * 60 * 1000);
           }}
@@ -1595,8 +2053,7 @@ function App() {
               label={item.label} 
               collapsed={isSidebarCollapsed}
               showDot={
-                (item.id === 'dungeons' && state.unclaimedQuests > 0 && state.questNotificationStyle === 'red_dot') ||
-                (item.id === 'explore' && isTimerActive) ||
+                (item.id === 'explore' && (isTimerActive || isStopwatchRunning)) ||
                 (item.id === 'dashboard' && hasUnreadFellowship)
               }
             />
@@ -1635,78 +2092,56 @@ function App() {
         hideSidebar ? "m-0 p-0" : (isSidebarCollapsed ? "md:ml-20" : "md:ml-64")
       )}>
         {!isFullscreenExplore && !hideHeader && (
-          <header className="sticky top-0 z-40 bg-slate-950/80 backdrop-blur-md border-b border-slate-800 px-3 sm:px-8 py-2.5 pt-[calc(0.625rem+env(safe-area-inset-top))] flex items-center justify-between gap-2">
-          {/* Persistent Active Dungeon Widget - Simplified */}
-          {currentDungeon ? (
-            <motion.div 
-              initial={{ opacity: 0, y: -10 }}
-              animate={{ opacity: 1, y: 0 }}
-              onClick={() => setActiveTab('explore')}
-              className="flex items-center gap-2 sm:gap-3 group cursor-pointer transition-all max-w-[140px] xs:max-w-[180px] sm:max-w-none"
-            >
-              <div className="flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform">
-                <Sword size={14} className="text-indigo-400" />
-              </div>
-              <div className="flex flex-col min-w-0">
-                <div className="flex items-center gap-1.5 sm:gap-2">
-                  <span className="text-[10px] sm:text-xs font-bold text-white truncate max-w-[45px] xs:max-w-[80px] sm:max-w-[180px] leading-tight">
-                    {currentDungeon.name}
-                  </span>
-                  <span className="text-[9px] text-slate-600 tabular-nums shrink-0 inline-flex items-center">
-                    <span className="font-bold">
-                      {Math.floor(currentDungeon.completedSessions * (state.standardSessionMinutes || 25))}
-                    </span>
-                    <span className="font-medium">m</span>
-                    <span className="mx-0.5 opacity-60">/</span>
-                    <span className="font-bold">
-                      {currentDungeon.totalSessions * (state.standardSessionMinutes || 25)}
-                    </span>
-                    <span className="font-medium">m</span>
-                  </span>
-                </div>
-                <div className="w-16 sm:w-24 h-0.5 sm:h-1 shrink-0 bg-slate-800 rounded-full overflow-hidden mt-0.5">
-                  <motion.div 
-                    initial={{ width: 0 }}
-                    animate={{ width: `${(currentDungeon.completedSessions / currentDungeon.totalSessions) * 100}%` }}
-                    className="h-full bg-indigo-500 shadow-[0_0_8px_rgba(99,102,241,0.3)]"
-                  />
-                </div>
-              </div>
-            </motion.div>
-          ) : (
-            <motion.div 
-              initial={{ opacity: 0, y: -10 }}
-              animate={{ opacity: 1, y: 0 }}
-              onClick={() => setActiveTab('dungeons')}
-              className="flex items-center gap-2 sm:gap-2.5 group cursor-pointer transition-all"
-            >
-              <div className="flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform">
-                <Sword size={14} className="text-slate-500 group-hover:text-indigo-400" />
-              </div>
-              <span className="hidden sm:inline text-[10px] sm:text-[11px] font-black text-slate-500 group-hover:text-white uppercase tracking-[0.15em] italic pr-1 transition-colors">
-                Go Dungeons
-              </span>
-            </motion.div>
-          )}
+          <header className="sticky top-0 z-40 bg-slate-950/80 backdrop-blur-md border-b border-slate-800 px-3 sm:px-6 lg:px-8 py-2.5 pt-[calc(0.625rem+env(safe-area-inset-top))] flex items-center justify-between gap-2 sm:gap-3">
+          {/* Persistent Global Toggl-Style Timer Bar (replaces old Focus widget slot) */}
+          <HeaderTimerBar
+            categories={ledgerCategories}
+            tags={state.tags || []}
+            dungeons={dungeons}
+            majorDungeons={majorDungeons}
+            isCountdownActive={isTimerActive}
+            isCountdownResting={isResting}
+            currentDungeon={currentDungeon || null}
+            onStartStopwatch={handleStartStopwatch}
+            onPauseStopwatch={handlePauseStopwatch}
+            onResumeStopwatch={handleResumeStopwatch}
+            onStopStopwatch={handleStopStopwatch}
+            onSelectExpedition={(dungeonId) =>
+              setState((prev) => ({ ...prev, currentDungeonId: dungeonId }))
+            }
+            onOpenExplore={() => setActiveTab('explore')}
+          />
 
           <div className="shrink-0">
             <WorkstationStatusChip
               state={state}
               setState={setState}
               syncToCloud={syncToCloud}
+              promptOpen={showLocationCheckInPrompt}
+              onDismissPrompt={() => setShowLocationCheckInPrompt(false)}
+              isTimerRunning={isTimerActive && !isResting}
+              onLocationChanged={handleSyncDungeonLocationChange}
               onOpenDeskLog={() => {
                 try {
                   localStorage.setItem('record_showJournalView', 'false');
                 } catch {}
-                if (!(state.statsViewOpts?.showWorkstationTracker ?? true)) {
+                const tbVisible =
+                  state.statsViewOpts?.showTimeBreakdown ??
+                  (state.statsViewOpts?.showTagTracker ?? state.statsViewOpts?.showWorkstationTracker ?? true);
+                if (!tbVisible) {
                   setState((prev) => ({
                     ...prev,
-                    statsViewOpts: { ...(prev.statsViewOpts || {}), showWorkstationTracker: true },
+                    statsViewOpts: {
+                      ...(prev.statsViewOpts || {}),
+                      showTimeBreakdown: true,
+                      showWorkstationTracker: true,
+                      showTagTracker: true,
+                    },
                   }));
                 }
                 setActiveTab('stats');
                 setTimeout(() => {
-                  const el = document.getElementById('workstation-section');
+                  const el = document.getElementById('time-breakdown-section');
                   if (el) {
                     el.scrollIntoView({ behavior: 'smooth', block: 'center' });
                     el.classList.add(
@@ -1733,7 +2168,7 @@ function App() {
             />
           </div>
 
-          <div className="flex-1 flex items-center justify-end gap-2 sm:gap-4 md:gap-6">
+          <div className="shrink-0 flex items-center justify-end gap-2 sm:gap-3 lg:gap-4">
 
             {/* XP Bar */}
             <div 
@@ -1747,7 +2182,7 @@ function App() {
                 LV.{state.level}
               </span>
               <div className="hidden sm:flex items-center gap-1.5 sm:gap-2">
-                <div className="w-10 sm:w-16 md:w-20 h-1 sm:h-2 bg-slate-800/80 rounded-full overflow-hidden border border-slate-700/50 shrink-0">
+                <div className="w-10 sm:w-12 lg:w-16 xl:w-20 h-1 sm:h-2 bg-slate-800/80 rounded-full overflow-hidden border border-slate-700/50 shrink-0">
                   <div 
                     className="h-full bg-gradient-to-r from-indigo-400 to-indigo-600 shadow-[0_0_8px_rgba(99,102,241,0.4)] transition-all duration-700 ease-in-out" 
                     style={{ width: `${(state.xp / getXPForLevel(state.level)) * 100}%` }} 
@@ -1813,53 +2248,10 @@ function App() {
             )}
 
 
-            {/* Talent Shards and Scrolls */}
-            <div className="relative flex items-center shrink-0">
-              <div 
-                className="flex items-center cursor-pointer hover:bg-white/5 active:scale-95 transition-all p-1 -m-1 rounded-lg space-x-2 sm:space-x-3" 
-                onClick={() => setShowTalentTooltip(!showTalentTooltip)}
-              >
-                <div className="hidden xl:flex items-center space-x-1.5 shrink-0" title="Talent Shards">
-                  <Puzzle className="text-amber-400" size={14} />
-                  <span className="font-bold text-white text-sm">{state.talentShards}<span className="text-slate-500 text-xs">/3</span></span>
-                </div>
-                <div className="flex items-center space-x-1 sm:space-x-1.5 shrink-0" title="Talent Scrolls">
-                  <Scroll className="text-emerald-400 shrink-0" size={14} />
-                  <span className="font-bold text-white text-xs sm:text-sm">{state.talentPoints}</span>
-                </div>
-              </div>
-
-              {/* Tooltip on Click */}
-              <div className={cn(
-                "absolute top-[calc(100%+0.5rem)] right-0 sm:left-1/2 sm:-translate-x-1/2 p-3 bg-slate-900/95 backdrop-blur-md border border-slate-700 rounded-xl shadow-[0_10px_40px_rgba(0,0,0,0.5)] transition-all duration-200 z-50 origin-top min-w-[200px]",
-                showTalentTooltip ? "opacity-100 scale-100 pointer-events-auto" : "opacity-0 scale-95 pointer-events-none"
-              )}>
-                <div className="flex flex-col gap-3 text-left">
-                  <div className="flex flex-col gap-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-slate-300">Talent Shards</span>
-                      <div className="flex items-center gap-1.5">
-                        <Puzzle className="text-amber-400" size={12} />
-                        <span className="text-sm font-bold text-white">{state.talentShards}<span className="text-xs text-slate-500">/3</span></span>
-                      </div>
-                    </div>
-                    <span className="text-[10px] text-slate-500 leading-relaxed max-w-[200px] whitespace-normal">Combine 3 Talent Shards to forge 1 unified Talent Scroll.</span>
-                  </div>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (state.talentShards >= 3) {
-                         combineShards();
-                         playSound('redeem', state.soundVolume, state.soundEnabled);
-                      }
-                    }}
-                    disabled={state.talentShards < 3}
-                    className={cn("w-full py-2 rounded-lg text-xs font-bold transition-all", state.talentShards >= 3 ? "bg-indigo-600 text-white hover:bg-indigo-500 active:scale-95" : "bg-slate-800 text-slate-500 cursor-not-allowed")}
-                  >
-                    Combine Shards
-                  </button>
-                </div>
-              </div>
+            {/* Talent Scrolls — still granted on level up, no tree to spend them in yet */}
+            <div className="flex items-center space-x-1 sm:space-x-1.5 shrink-0" title="Talent Scrolls">
+              <Scroll className="text-emerald-400 shrink-0" size={14} />
+              <span className="font-bold text-white text-xs sm:text-sm">{state.talentPoints}</span>
             </div>
 
             {/* Coins */}
@@ -1963,21 +2355,19 @@ function App() {
                   
                   if (plan.reward.amount > 0) newMajor.rewards?.push({ type: 'coins', amount: plan.reward.amount });
                   if (plan.reward.xp > 0) newMajor.rewards?.push({ type: 'xp', amount: plan.reward.xp });
-                  if (plan.reward.shards > 0) newMajor.rewards?.push({ type: 'item', itemType: 'talent_shard', amount: plan.reward.shards });
 
                   const newSubs: Dungeon[] = plan.tiers.map(tier => {
                     const subRewards: DungeonReward[] = [];
                     if (tier.reward.amount > 0) subRewards.push({ type: 'coins', amount: tier.reward.amount });
                     if (tier.reward.xp > 0) subRewards.push({ type: 'xp', amount: tier.reward.xp });
-                    if (tier.reward.shards > 0) subRewards.push({ type: 'item', itemType: 'talent_shard', amount: tier.reward.shards });
 
                     return {
                       id: generateId(),
                       parentId: majorId,
                       name: tier.name,
                       description: tier.requirement,
-                      totalSessions: tier.sessions || 1,
-                      completedSessions: 0,
+                      targetMinutes: getTierTargetMinutes(tier),
+                      totalFocusTime: 0,
                       rewardCoins: tier.reward.amount || 0,
                       rewardXP: tier.reward.xp || 0,
                       rewardText: '',
@@ -2047,7 +2437,6 @@ function App() {
                  handleTimerCustomChange={handleTimerCustomChange}
                  activeTab={activeTab}
                  setActiveTab={setActiveTab}
-                 setDungeonSubTab={setDungeonSubTab}
                  isFullscreenExplore={isFullscreenExplore}
                  setIsFullscreenExplore={setIsFullscreenExplore}
                  _showCoinRain={showCoinRain}
@@ -2060,7 +2449,6 @@ function App() {
                  syncToCloud={syncToCloud}
                  updateSession={updateSession}
                  deleteSession={deleteSession}
-                 claimDailyTalentReward={claimDailyTalentReward}
                  bulkCreateSessions={bulkCreateSessions}
                  bulkDeleteSessions={bulkDeleteSessions}
                  bulkUpdateSessions={bulkUpdateSessions}
@@ -2070,22 +2458,37 @@ function App() {
                  canPip={canPip}
                  _isPWA={isPWA}
                  _isDesktop={isDesktop}
-                 unclaimedQuestsCount={unclaimedQuestsCount}
-                 unclaimedAchievementsCount={unclaimedAchievementsCount}
-                 openTimerSettings={() => {
+                   openTimerSettings={() => {
                    setActiveSettingsSection('timer');
                    setActiveTab('settings');
                  }}
                  setShowDailySummary={openEndOfDayPage}
                  setShowStartOfDayModal={openStartOfDayPage}
+                 onStartStopwatch={handleStartStopwatch}
+                 onPauseStopwatch={handlePauseStopwatch}
+                 onResumeStopwatch={handleResumeStopwatch}
+                 onStopStopwatch={handleStopStopwatch}
+                 onSwitchStopwatch={handleSwitchStopwatch}
+                 onResolveStopwatchIdle={handleResolveStopwatchIdle}
+                 onLogPauseSegment={logLedgerPauseSegment}
+                 onLogCountdownSessionToLedger={logCountdownSessionToLedger}
                />
              )}
 
-            {activeTab === 'vault' && (
-              <VaultView 
+            {activeTab === 'ledger' && (
+              <LedgerView
                 state={state}
-                toggleRewardRedeemed={toggleRewardRedeemed}
-                consumeInventoryItem={consumeInventoryItem}
+                setState={setState}
+                dungeons={dungeons}
+                majorDungeons={majorDungeons}
+                onResumeEntry={(entry) => {
+                  handleSwitchStopwatch({
+                    event: entry.event,
+                    categoryId: entry.categoryId,
+                    tagId: entry.tagId,
+                    expeditionId: entry.dungeonId || null,
+                  });
+                }}
               />
             )}
 
@@ -2094,18 +2497,12 @@ function App() {
                 state={state}
                 dungeons={dungeons}
                 majorDungeons={majorDungeons}
-                dungeonSubTab={dungeonSubTab}
-                setDungeonSubTab={setDungeonSubTab}
                 isDungeonEditMode={isDungeonEditMode}
                 setIsDungeonEditMode={setIsDungeonEditMode}
                 isAddingMajor={isAddingMajor}
                 setIsAddingMajor={setIsAddingMajor}
-                isAddingQuest={isAddingQuest}
-                setIsAddingQuest={setIsAddingQuest}
                 isArchiveView={isArchiveView}
                 setIsArchiveView={setIsArchiveView}
-                unclaimedQuestsCount={unclaimedQuestsCount}
-                unclaimedAchievementsCount={unclaimedAchievementsCount}
                 setState={setState}
                 handleCreateMajor={handleCreateMajor}
                 handleCreateSub={handleCreateSub}
@@ -2124,21 +2521,6 @@ function App() {
                 finalizeMajorDungeon={finalizeMajorDungeon}
                 archiveMajorDungeon={archiveMajorDungeon}
                 forceCompleteSubDungeon={forceCompleteSubDungeon}
-                claimQuestReward={claimQuestReward}
-                claimAllQuestRewards={claimAllQuestRewards}
-                questHistory={state.questHistory}
-              />
-            )}
-
-            {activeTab === 'talents' && (
-              <TalentsView 
-                state={state}
-                unlockTalent={unlockTalent}
-                toggleTalent={toggleTalent}
-                openGuideBook={(chapter) => {
-                  setGuideInitialPage(chapter || 0);
-                  setShowGuideBook(true);
-                }}
               />
             )}
 
@@ -2201,25 +2583,70 @@ function App() {
                 onUpdateState={(update) => setState(s => ({ ...s, ...update }))}
                 onClose={closeStartOfDayPage}
                 onOpenJournal={(dateStr) => handleOpenJournalPage(dateStr, startOfDayReturnRef.current)}
-                onSave={(dateStr, sleepTime, wakeTime, sleepDurationMin, reflection, mood, title) => {
+                onSave={(dateStr, sleepTime, wakeTime, sleepDurationMin, reflection, mood, title, sleepStatus) => {
                   const logs = state.dailyLogs || {};
                   const current = logs[dateStr] || { rating: 0, reflection: '' };
-                  setState(s => ({
-                    ...s,
-                    lastStartOfDayPrompt: dateStr,
-                    dailyLogs: {
-                      ...logs,
-                      [dateStr]: {
-                        ...current,
-                        sleepTime,
-                        wakeTime,
-                        sleepDurationMin,
-                        reflection,
-                        mood: mood || current.mood,
-                        ...(title !== undefined ? { title: title.trim() || undefined } : {})
+                  const isNoSleep = sleepStatus === 'allnighter' || sleepStatus === 'insomnia';
+                  setState(s => {
+                    let nextLedger = s.ledgerEntries || [];
+                    const dayStartHr = getSettlementDayStartHour(s.timeSettings);
+                    const hasTodayWake = nextLedger.some(
+                      (e) => e.settlementDate === dateStr && e.source === 'point'
+                    );
+                    if (!isNoSleep && wakeTime && !hasTodayWake) {
+                      const wakeIso = buildPointIso(dateStr, wakeTime, undefined, dayStartHr);
+                      // Close any open sleep entry from last night or insert sleep block if sleepTime provided
+                      const openSleepIdx = nextLedger.findIndex(
+                        (e) => e.categoryId === LEDGER_CAT_IDS.sleep && !e.endedAt
+                      );
+                      if (openSleepIdx >= 0) {
+                        nextLedger = nextLedger.map((e, idx) =>
+                          idx === openSleepIdx ? { ...e, endedAt: wakeIso } : e
+                        );
+                      } else if (sleepTime && sleepDurationMin > 0) {
+                        const wakeMs = new Date(wakeIso).getTime();
+                        const sleepStartIso = new Date(wakeMs - sleepDurationMin * 60_000).toISOString();
+                        nextLedger = sortLedgerEntries([
+                          ...nextLedger,
+                          {
+                            id: generateLedgerId('slp'),
+                            settlementDate: dateStr,
+                            startedAt: sleepStartIso,
+                            endedAt: wakeIso,
+                            event: 'Sleep',
+                            categoryId: LEDGER_CAT_IDS.sleep,
+                            source: 'point',
+                          },
+                        ]);
                       }
+                      // Drop today's first wake anchor so the day's chain begins cleanly
+                      nextLedger = insertPointEntry(nextLedger, {
+                        settlementDate: dateStr,
+                        startedAt: wakeIso,
+                        event: 'Wake up',
+                        categoryId: LEDGER_CAT_IDS.life,
+                        source: 'point',
+                      }).entries;
                     }
-                  }));
+                    return {
+                      ...s,
+                      lastStartOfDayPrompt: dateStr,
+                      ledgerEntries: nextLedger,
+                      dailyLogs: {
+                        ...logs,
+                        [dateStr]: {
+                          ...current,
+                          sleepTime: isNoSleep ? undefined : sleepTime,
+                          wakeTime: isNoSleep ? undefined : wakeTime,
+                          sleepDurationMin: isNoSleep ? 0 : sleepDurationMin,
+                          sleepStatus: sleepStatus || 'slept',
+                          reflection,
+                          mood: mood || current.mood,
+                          ...(title !== undefined ? { title: title.trim() || undefined } : {})
+                        }
+                      }
+                    };
+                  });
                 }}
               />
             )}
@@ -2241,15 +2668,34 @@ function App() {
               <SettingsView 
                 state={state}
                 setState={setState}
+                toggleRewardRedeemed={toggleRewardRedeemed}
+                consumeInventoryItem={consumeInventoryItem}
                 resetLootPool={resetLootPool}
                 addXP={addXP}
                 getNow={getNow}
                 activeSection={activeSettingsSection}
                 setActiveSection={setActiveSettingsSection}
-                onTabChange={setActiveTab}
                 onOpenAstralArchives={() => setShowCloudSync(true)}
                 isSyncing={isSyncing}
                 hasUnsyncedChanges={hasUnsyncedChanges}
+                dungeons={dungeons}
+                majorDungeons={majorDungeons}
+                onDeleteSessions={(sessionIds) => bulkDeleteSessions({ sessionIds })}
+                onAdjustSessions={(updates) =>
+                  bulkUpdateSessions(
+                    updates.map((u) => u.sessionId),
+                    (session) => {
+                      const hit = updates.find((u) => u.sessionId === session.id);
+                      if (!hit) return {};
+                      return {
+                        timestamp: hit.timestamp,
+                        endTime: hit.endTime,
+                        startTime: hit.startTime,
+                      };
+                    }
+                  )
+                }
+                onClearExpeditionCoinRewards={clearExpeditionCoinRewards}
                 triggerSyncCheck={(force) => {
                   if (force) setShowCloudSync(true);
                   checkCloudSync(force);
@@ -2313,31 +2759,29 @@ function App() {
       <RewardCompletionModal 
         rewardData={state.lastCompletionRewards}
         onClose={() => setState(s => ({ ...s, lastCompletionRewards: null }))}
-        onNavigate={(tab, subTab) => {
+        onNavigate={(tab) => {
           if (document.fullscreenElement) {
             document.exitFullscreen().catch(() => {});
           }
           setIsFullscreenExplore(false);
           setActiveTab(tab as any);
-          if (subTab) setDungeonSubTab(subTab as any);
           setState(s => ({ ...s, lastCompletionRewards: null }));
         }}
       />
 
-      {/* Modern Floating Bottom Navigation for Mobile */}
-      {!isFullscreenExplore && (
-        <div className="md:hidden fixed bottom-6 left-4 right-4 z-[90] pb-[env(safe-area-inset-bottom)]">
-          <div className="bg-slate-900/95 backdrop-blur-xl border border-slate-700/80 rounded-[2rem] p-2 flex justify-between items-center shadow-[0_20px_40px_-15px_rgba(0,0,0,0.7)] shadow-indigo-500/10 mx-auto max-w-sm">
+      {/* Modern Floating Bottom Navigation for Mobile (6 tabs) */}
+      {!isFullscreenExplore && !isFullPageTab && (
+        <div className="md:hidden fixed bottom-6 left-2.5 right-2.5 z-[90] pb-[env(safe-area-inset-bottom)]">
+          <div className="bg-slate-900/95 backdrop-blur-xl border border-slate-700/80 rounded-[2rem] px-1.5 py-2 flex justify-between items-center shadow-[0_20px_40px_-15px_rgba(0,0,0,0.7)] shadow-indigo-500/10 mx-auto max-w-md">
             {navItems.filter(i => i.id !== 'settings').map(item => (
               <MobileNavItem 
                 key={item.id}
                 active={activeTab === item.id} 
                 onClick={() => setActiveTab(item.id as any)} 
-                icon={<item.icon size={22} />} 
+                icon={<item.icon size={20} />} 
                 label={item.label}
                 showDot={
-                  (item.id === 'dungeons' && state.unclaimedQuests > 0 && state.questNotificationStyle === 'red_dot') ||
-                  (item.id === 'explore' && isTimerActive) ||
+                  (item.id === 'explore' && (isTimerActive || isStopwatchRunning)) ||
                   (item.id === 'dashboard' && hasUnreadFellowship)
                 }
               />
@@ -2445,11 +2889,8 @@ function App() {
             }, 250);
           }
         }}
-        onTabChange={(tab, subTab) => {
+        onTabChange={(tab) => {
           setActiveTab(tab);
-          if (subTab && tab === 'dungeons') {
-            setDungeonSubTab(subTab as any);
-          }
           setShowGuideBook(false);
         }}
       />
@@ -2508,13 +2949,6 @@ function App() {
             />
           )}
 
-          {state.bulkClaimResult && (
-            <BulkClaimModal 
-              isOpen={!!state.bulkClaimResult}
-              result={state.bulkClaimResult}
-              onClose={() => setState(prev => ({ ...prev, bulkClaimResult: null }))}
-            />
-          )}
         </AnimatePresence>,
         document.body
       )}

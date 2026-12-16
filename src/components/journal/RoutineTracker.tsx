@@ -1,12 +1,26 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { StudySession, Dungeon, MajorDungeon } from '../../types';
-import { format, startOfMonth, endOfMonth, eachDayOfInterval, startOfYear, eachMonthOfInterval, endOfYear } from 'date-fns';
-import { cn, getSessionSettlementDate, getDescendantDungeonIds } from '../../lib/utils';
+import {
+  format,
+  startOfMonth,
+  endOfMonth,
+  eachDayOfInterval,
+  eachWeekOfInterval,
+  startOfWeek,
+  endOfWeek,
+  startOfYear,
+  eachMonthOfInterval,
+  endOfYear,
+  parseISO,
+} from 'date-fns';
+import { cn, getSessionSettlementDate, getSettlementDay, getDescendantDungeonIds, isDungeonRoutinePaused } from '../../lib/utils';
 import { CalendarCheck2, ChevronLeft, ChevronRight, Check, Settings, X } from 'lucide-react';
 import { AppState } from '../../types';
 import { PopoverPortal } from '../common/PopoverPortal';
 import { RoutineDetailModal } from './RoutineDetailModal';
+
+export type RoutineTrackerMode = 'daily' | 'weekly' | 'monthly';
 
 interface RoutineTrackerProps {
   history: StudySession[];
@@ -14,37 +28,62 @@ interface RoutineTrackerProps {
   majorDungeons?: MajorDungeon[];
   timeSettings?: AppState['timeSettings'];
   timezone?: string;
-  renderPopover?: (date: Date, routineId: string, onClose?: () => void) => React.ReactNode;
+  renderPopover?: (date: Date, routineId: string, onClose?: () => void, mode?: RoutineTrackerMode) => React.ReactNode;
   hiddenRoutines?: string[];
   onUpdateHiddenRoutines?: (hiddenIds: string[]) => void;
 }
 
-export const RoutineTracker: React.FC<RoutineTrackerProps> = ({ history, dungeons = [], majorDungeons = [], timeSettings, timezone, renderPopover, hiddenRoutines = [], onUpdateHiddenRoutines }) => {
-  const [activeTab, setActiveTab] = useState<'daily' | 'weekly' | 'monthly'>('daily');
+export const RoutineTracker: React.FC<RoutineTrackerProps> = ({
+  history,
+  dungeons = [],
+  majorDungeons = [],
+  timeSettings,
+  timezone,
+  renderPopover,
+  hiddenRoutines = [],
+  onUpdateHiddenRoutines,
+}) => {
+  const [activeTab, setActiveTab] = useState<RoutineTrackerMode>('daily');
   const [currentDate, setCurrentDate] = useState(new Date());
-  const [selectedCell, setSelectedCell] = useState<{date: number, routineId: string, element?: HTMLElement} | null>(null);
+  const [selectedCell, setSelectedCell] = useState<{ date: number; routineId: string; element?: HTMLElement } | null>(null);
   const [isEditingVisibility, setIsEditingVisibility] = useState(false);
   const [detailRoutineId, setDetailRoutineId] = useState<string | null>(null);
 
-  useEffect(() => {
-    const handleOutside = (e: MouseEvent | TouchEvent) => {
-      const target = e.target as Element;
-      if (!target.closest('.routine-cell-container') && !target.closest('.shared-popover-content')) {
-        setSelectedCell(null);
-      }
-    };
-    document.addEventListener('click', handleOutside, { capture: true });
-    document.addEventListener('touchstart', handleOutside, { passive: true, capture: true });
-    return () => {
-      document.removeEventListener('click', handleOutside, { capture: true });
-      document.removeEventListener('touchstart', handleOutside, { capture: true });
-    };
-  }, []);
+  const todaySettlementStr = useMemo(() => {
+    let localNow = new Date();
+    if (timezone) {
+      try {
+        localNow = new Date(localNow.toLocaleString('en-US', { timeZone: timezone }));
+      } catch {}
+    }
+    return getSettlementDay(localNow, timeSettings);
+  }, [timezone, timeSettings]);
 
+  const todayWeekKey = useMemo(() => {
+    return format(startOfWeek(parseISO(todaySettlementStr), { weekStartsOn: 1 }), 'yyyy-MM-dd');
+  }, [todaySettlementStr]);
 
   const routines = useMemo(() => {
+    const isAncestorArchived = (parentId?: string): boolean => {
+      const visited = new Set<string>();
+      let cur = parentId;
+      while (cur && !visited.has(cur)) {
+        visited.add(cur);
+        const parentSub = dungeons.find(d => d.id === cur);
+        if (parentSub) {
+          if (parentSub.status === 'archived') return true;
+          cur = parentSub.parentId;
+          continue;
+        }
+        const parentMajor = majorDungeons.find(m => m.id === cur);
+        if (parentMajor && parentMajor.status === 'archived') return true;
+        break;
+      }
+      return false;
+    };
+
     const majors = (majorDungeons || [])
-      .filter(m => m.isRoutine && m.routineType === activeTab && m.status !== 'archived')
+      .filter(m => m.isRoutine && !m.isRoutinePaused && m.routineType === activeTab && m.status !== 'archived')
       .map(m => ({
         id: m.id,
         name: m.name,
@@ -54,10 +93,8 @@ export const RoutineTracker: React.FC<RoutineTrackerProps> = ({ history, dungeon
     const subs = (dungeons || [])
       .filter(d => {
         if (!d.isRoutine || d.routineType !== activeTab || d.status === 'archived') return false;
-        if (d.parentId) {
-          const parent = majorDungeons.find(m => m.id === d.parentId);
-          if (parent && parent.status === 'archived') return false;
-        }
+        if (isDungeonRoutinePaused(d.id, dungeons, majorDungeons)) return false;
+        if (isAncestorArchived(d.parentId)) return false;
         return true;
       })
       .map(d => ({
@@ -73,21 +110,30 @@ export const RoutineTracker: React.FC<RoutineTrackerProps> = ({ history, dungeon
     return routines.filter(r => !hiddenRoutines.includes(r.id));
   }, [routines, hiddenRoutines]);
 
+  const handleTabChange = (mode: RoutineTrackerMode) => {
+    setSelectedCell(null);
+    setActiveTab(mode);
+  };
+
   const handlePrev = () => {
+    setSelectedCell(null);
     const newDate = new Date(currentDate);
     if (activeTab === 'monthly') {
       newDate.setFullYear(newDate.getFullYear() - 1);
     } else {
+      newDate.setDate(1);
       newDate.setMonth(newDate.getMonth() - 1);
     }
     setCurrentDate(newDate);
   };
 
   const handleNext = () => {
+    setSelectedCell(null);
     const newDate = new Date(currentDate);
     if (activeTab === 'monthly') {
       newDate.setFullYear(newDate.getFullYear() + 1);
     } else {
+      newDate.setDate(1);
       newDate.setMonth(newDate.getMonth() + 1);
     }
     setCurrentDate(newDate);
@@ -96,15 +142,20 @@ export const RoutineTracker: React.FC<RoutineTrackerProps> = ({ history, dungeon
   const columns = useMemo(() => {
     if (activeTab === 'monthly') {
       return eachMonthOfInterval({ start: startOfYear(currentDate), end: endOfYear(currentDate) });
-    } else {
-      return eachDayOfInterval({ start: startOfMonth(currentDate), end: endOfMonth(currentDate) });
     }
+    if (activeTab === 'weekly') {
+      return eachWeekOfInterval(
+        { start: startOfMonth(currentDate), end: endOfMonth(currentDate) },
+        { weekStartsOn: 1 }
+      );
+    }
+    return eachDayOfInterval({ start: startOfMonth(currentDate), end: endOfMonth(currentDate) });
   }, [currentDate, activeTab]);
 
   const checkIns = useMemo(() => {
-    const records: Record<string, Set<string>> = {}; 
+    const records: Record<string, Set<string>> = {};
     const routineDescendantsMap: Record<string, Set<string>> = {};
-    
+
     visibleRoutines.forEach(r => {
       records[r.id] = new Set();
       routineDescendantsMap[r.id] = getDescendantDungeonIds(r.id, dungeons);
@@ -112,19 +163,31 @@ export const RoutineTracker: React.FC<RoutineTrackerProps> = ({ history, dungeon
 
     const currentYear = currentDate.getFullYear();
     const currentMonth = currentDate.getMonth();
+    const validWeekKeys =
+      activeTab === 'weekly'
+        ? new Set(columns.map(col => format(col, 'yyyy-MM-dd')))
+        : null;
 
     history.forEach(session => {
       const dayStr = getSessionSettlementDate(session, timeSettings, timezone); // 'yyyy-MM-dd'
-      const sessionYear = parseInt(dayStr.substring(0, 4), 10);
-      const sessionMonth = parseInt(dayStr.substring(5, 7), 10) - 1;
+      let key: string;
 
       if (activeTab === 'monthly') {
+        const sessionYear = parseInt(dayStr.substring(0, 4), 10);
         if (sessionYear !== currentYear) return;
+        key = dayStr.substring(0, 7);
+      } else if (activeTab === 'weekly') {
+        const parsed = parseISO(dayStr);
+        if (isNaN(parsed.getTime())) return;
+        const weekKey = format(startOfWeek(parsed, { weekStartsOn: 1 }), 'yyyy-MM-dd');
+        if (!validWeekKeys?.has(weekKey)) return;
+        key = weekKey;
       } else {
+        const sessionYear = parseInt(dayStr.substring(0, 4), 10);
+        const sessionMonth = parseInt(dayStr.substring(5, 7), 10) - 1;
         if (sessionYear !== currentYear || sessionMonth !== currentMonth) return;
+        key = dayStr;
       }
-
-      const key = activeTab === 'monthly' ? dayStr.substring(0, 7) : dayStr;
 
       visibleRoutines.forEach(r => {
         if (routineDescendantsMap[r.id]?.has(session.dungeonId)) {
@@ -134,7 +197,7 @@ export const RoutineTracker: React.FC<RoutineTrackerProps> = ({ history, dungeon
     });
 
     return records;
-  }, [history, visibleRoutines, currentDate, activeTab, dungeons, timeSettings, timezone]);
+  }, [history, visibleRoutines, currentDate, activeTab, columns, dungeons, timeSettings, timezone]);
 
   const dateLabel = activeTab === 'monthly' ? format(currentDate, 'yyyy') : format(currentDate, 'MMM yyyy');
 
@@ -154,7 +217,8 @@ export const RoutineTracker: React.FC<RoutineTrackerProps> = ({ history, dungeon
             {(['daily', 'weekly', 'monthly'] as const).map(mode => (
               <button
                 key={mode}
-                onClick={() => setActiveTab(mode)}
+                type="button"
+                onClick={() => handleTabChange(mode)}
                 className={cn(
                   "flex-1 sm:flex-none px-3 py-1.5 sm:py-1 text-xs font-bold rounded-md transition-all capitalize whitespace-nowrap",
                   activeTab === mode ? "bg-indigo-600 text-white" : "text-slate-400 hover:text-slate-200"
@@ -168,6 +232,7 @@ export const RoutineTracker: React.FC<RoutineTrackerProps> = ({ history, dungeon
           {/* Date Navigator */}
           <div className="flex items-center justify-between sm:justify-start gap-2 bg-slate-800/50 rounded-lg p-1 w-full sm:w-auto">
             <button 
+              type="button"
               onClick={handlePrev} 
               className="p-2 sm:p-1 hover:bg-slate-700 rounded text-slate-400 hover:text-slate-200 select-none"
             >
@@ -177,6 +242,7 @@ export const RoutineTracker: React.FC<RoutineTrackerProps> = ({ history, dungeon
               {dateLabel}
             </div>
             <button 
+              type="button"
               onClick={handleNext} 
               className="p-2 sm:p-1 hover:bg-slate-700 rounded text-slate-400 hover:text-slate-200 select-none"
             >
@@ -205,23 +271,47 @@ export const RoutineTracker: React.FC<RoutineTrackerProps> = ({ history, dungeon
                     <Settings size={12} className="text-indigo-400 opacity-60 group-hover:opacity-100 transition-opacity" />
                   </div>
                 </th>
-                {columns.map(col => {
-                  const label = activeTab === 'monthly' ? format(col, 'MMM') : format(col, 'd');
-                  
+                {columns.map((col, colIdx) => {
+                  const colKey = activeTab === 'monthly' ? format(col, 'yyyy-MM') : format(col, 'yyyy-MM-dd');
                   let isCurrent = false;
-                  const today = new Date();
                   if (activeTab === 'monthly') {
-                    isCurrent = col.getFullYear() === today.getFullYear() && col.getMonth() === today.getMonth();
+                    isCurrent = colKey === todaySettlementStr.substring(0, 7);
+                  } else if (activeTab === 'weekly') {
+                    isCurrent = colKey === todayWeekKey;
                   } else {
-                    isCurrent = col.getFullYear() === today.getFullYear() && col.getMonth() === today.getMonth() && col.getDate() === today.getDate();
+                    isCurrent = colKey === todaySettlementStr;
                   }
 
+                  const weekEnd = activeTab === 'weekly' ? endOfWeek(col, { weekStartsOn: 1 }) : null;
+                  const titleText =
+                    activeTab === 'weekly' && weekEnd
+                      ? `${format(col, 'MMM d')} – ${format(weekEnd, 'MMM d')}`
+                      : activeTab === 'monthly'
+                      ? format(col, 'MMMM yyyy')
+                      : format(col, 'EEE, MMM d');
+
                   return (
-                    <th key={col.toISOString()} className={cn(
-                      "px-1 py-2 text-[10px] font-bold text-center border-b min-w-[28px]",
-                      isCurrent ? "text-indigo-400 border-indigo-500/50 bg-indigo-500/5" : "text-slate-500 border-transparent"
-                    )}>
-                      {label}
+                    <th
+                      key={col.toISOString()}
+                      title={titleText}
+                      className={cn(
+                        "px-1 py-2 text-[10px] font-bold text-center border-b",
+                        activeTab === 'weekly' ? "min-w-[68px]" : "min-w-[28px]",
+                        isCurrent ? "text-indigo-400 border-indigo-500/50 bg-indigo-500/5" : "text-slate-500 border-transparent"
+                      )}
+                    >
+                      {activeTab === 'monthly' ? (
+                        format(col, 'MMM')
+                      ) : activeTab === 'weekly' ? (
+                        <div className="flex flex-col items-center leading-tight">
+                          <span>W{colIdx + 1}</span>
+                          <span className="text-[9px] font-medium opacity-70">
+                            {format(col, 'M/d')}
+                          </span>
+                        </div>
+                      ) : (
+                        format(col, 'd')
+                      )}
                     </th>
                   );
                 })}
@@ -240,15 +330,25 @@ export const RoutineTracker: React.FC<RoutineTrackerProps> = ({ history, dungeon
                   {columns.map(col => {
                     const colKey = activeTab === 'monthly' ? format(col, 'yyyy-MM') : format(col, 'yyyy-MM-dd');
                     const isChecked = checkIns[routine.id]?.has(colKey);
+                    const isSelected = selectedCell?.date === col.getTime() && selectedCell?.routineId === routine.id;
                     
                     return (
                       <td key={col.toISOString()} className="p-1 text-center relative routine-cell-container">
                         <button
                           type="button"
-                          onClick={(e) => activeTab !== 'monthly' ? setSelectedCell(selectedCell?.date === col.getTime() && selectedCell?.routineId === routine.id ? null : { date: col.getTime(), routineId: routine.id, element: e.currentTarget }) : undefined}
+                          onClick={(e) => {
+                            if (!renderPopover) return;
+                            setSelectedCell(
+                              isSelected
+                                ? null
+                                : { date: col.getTime(), routineId: routine.id, element: e.currentTarget }
+                            );
+                          }}
                           className={cn(
-                            "mx-auto w-5 h-5 rounded-md flex items-center justify-center transition-all cursor-pointer",
-                            isChecked ? "bg-indigo-500/20 text-indigo-400" : "bg-slate-800/30 text-transparent hover:bg-slate-800/60"
+                            "mx-auto rounded-md flex items-center justify-center transition-all cursor-pointer",
+                            activeTab === 'weekly' ? "w-7 h-5" : "w-5 h-5",
+                            isChecked ? "bg-indigo-500/20 text-indigo-400" : "bg-slate-800/30 text-transparent hover:bg-slate-800/60",
+                            isSelected && "ring-1 ring-indigo-400/80"
                           )}
                         >
                           {isChecked && <Check size={12} strokeWidth={3} />}
@@ -261,8 +361,19 @@ export const RoutineTracker: React.FC<RoutineTrackerProps> = ({ history, dungeon
             </tbody>
           </table>
           
-          <PopoverPortal anchorElement={selectedCell?.element || null}>
-             {selectedCell?.date && renderPopover?.(new Date(selectedCell.date), selectedCell.routineId, () => setSelectedCell(null))}
+          <PopoverPortal
+            anchorElement={selectedCell?.element || null}
+            onRequestClose={() => setSelectedCell(null)}
+            preferPlacement="above"
+            showArrow={false}
+          >
+            {selectedCell?.date !== undefined &&
+              renderPopover?.(
+                new Date(selectedCell.date),
+                selectedCell.routineId,
+                () => setSelectedCell(null),
+                activeTab
+              )}
           </PopoverPortal>
         </div>
       )}
@@ -338,6 +449,7 @@ export const RoutineTracker: React.FC<RoutineTrackerProps> = ({ history, dungeon
           history={history}
           dungeons={dungeons}
           majorDungeons={majorDungeons}
+          timeSettings={timeSettings}
           timezone={timezone}
           onClose={() => setDetailRoutineId(null)}
         />

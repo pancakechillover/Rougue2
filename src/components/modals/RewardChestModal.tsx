@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { RewardCard, StudySession, Rarity } from '../../types';
-import { cn } from '../../lib/utils';
+import { cn, getSessionEndTime } from '../../lib/utils';
 import { triggerSimpleConfetti } from '../../lib/effects';
-import { X, Sparkles, Trophy, Zap, Coins, Clock, Target, Calendar, RotateCcw } from 'lucide-react';
+import { X, Sparkles, Trophy, Zap, Coins, Clock, Target, Calendar } from 'lucide-react';
 import { TreasureChestIcon } from '../icons/TreasureChestIcon';
 import { createPortal } from 'react-dom';
 import { useScrollLock } from '../../hooks/useScrollLock';
+import { DurationText } from '../common/DurationText';
 import { format } from 'date-fns';
 
 interface RewardChestModalProps {
@@ -15,14 +16,11 @@ interface RewardChestModalProps {
   onClose: () => void;
   getDungeonName: (id: string) => string;
   onNavigateToVault?: () => void;
-  activeTalents?: string[];
-  onRerollItem?: (index: number) => void;
 }
 
-export const RewardChestModal: React.FC<RewardChestModalProps> = ({ chest, onSelect, onClose, getDungeonName, onNavigateToVault, activeTalents = [], onRerollItem }) => {
+export const RewardChestModal: React.FC<RewardChestModalProps> = ({ chest, onSelect, onClose, getDungeonName, onNavigateToVault }) => {
   useScrollLock(true);
   const [autoPickSummary, setAutoPickSummary] = useState<{reward: RewardCard | null, session: StudySession}[] | null>(null);
-  const [rerolledSessions, setRerolledSessions] = useState<Set<string>>(new Set());
   
   const getRarityValue = (r: Rarity) => {
     switch(r) {
@@ -159,37 +157,24 @@ export const RewardChestModal: React.FC<RewardChestModalProps> = ({ chest, onSel
                 <p>The chest is empty.</p>
               </div>
             ) : (
-              chest.map((item, idx) => (
+              chest.map((item) => (
                 <div key={item.session.id} className="bg-slate-800/40 border border-slate-700/50 rounded-2xl p-4 md:p-6 pb-2">
                   <div className="flex flex-wrap items-center gap-4 mb-4">
-                    <div className={cn("p-2 rounded-full border", item.session.isCrit ? "bg-amber-500/10 border-amber-500/30 text-amber-400" : "bg-indigo-500/10 border-indigo-500/30 text-indigo-400")}>
+                    <div className="p-2 rounded-full border bg-indigo-500/10 border-indigo-500/30 text-indigo-400">
                        <Trophy size={20} />
                     </div>
                     <div>
-                      <h4 className={cn("font-bold flex items-center gap-2", item.session.isCrit ? "text-amber-400" : "text-white")}>
+                      <h4 className="font-bold flex items-center gap-2 text-white">
                         {getDungeonName(item.session.dungeonId)}
-                        {item.session.isCrit && <span className="px-1.5 py-0.5 rounded text-[10px] bg-amber-500/20 text-amber-400 font-bold tracking-widest uppercase">Critical</span>}
                       </h4>
                       <div className="flex flex-wrap gap-4 text-xs text-slate-400 mt-1">
-                        <span className="flex items-center gap-1"><Calendar size={12} className="text-slate-400" /> {format(new Date(item.session.timestamp), 'MM/dd HH:mm')}</span>
+                        <span className="flex items-center gap-1"><Calendar size={12} className="text-slate-400" /> {format(new Date(getSessionEndTime(item.session)), 'MM/dd HH:mm')}</span>
                         <span className="flex items-center gap-1"><Zap size={12} className="text-emerald-400" /> +{item.session.xpEarned} XP</span>
                         <span className="flex items-center gap-1"><Coins size={12} className="text-amber-400" /> +{item.session.coinsEarned} Gold</span>
-                        <span className="flex items-center gap-1"><Clock size={12} className="text-indigo-400" /> {item.session.duration}m</span>
+                        <span className="flex items-center gap-1"><Clock size={12} className="text-indigo-400" /> <DurationText minutes={item.session.duration} /></span>
                         <span className="flex items-center gap-1"><Target size={12} className="text-rose-400" /> {item.session.focusDuration || '??'}m Goal</span>
                       </div>
                     </div>
-                    {activeTalents.includes('c2') && onRerollItem && !rerolledSessions.has(item.session.id) && (
-                      <button
-                        onClick={() => {
-                           setRerolledSessions(prev => new Set(prev).add(item.session.id));
-                           onRerollItem(idx);
-                        }}
-                        className="ml-auto flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-xl font-bold uppercase text-[10px] sm:text-xs hover:bg-indigo-500 transition-all"
-                      >
-                        <RotateCcw size={14} />
-                        Reroll
-                      </button>
-                    )}
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 pb-4">
@@ -200,7 +185,7 @@ export const RewardChestModal: React.FC<RewardChestModalProps> = ({ chest, onSel
                       
                       return (
                       <motion.button
-                        key={card.id + cIdx + (rerolledSessions.has(item.session.id) ? "_rerolled" : "")}
+                        key={card.id + cIdx}
                         initial={{ opacity: 0, scale: 0.8, rotateY: -90 }}
                         animate={{ opacity: 1, scale: 1, rotateY: 0 }}
                         transition={{ type: "spring", stiffness: 200, damping: 15, delay: cIdx * 0.1 }}

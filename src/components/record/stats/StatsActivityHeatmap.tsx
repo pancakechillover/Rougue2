@@ -25,7 +25,7 @@ import {
   Zap 
 } from 'lucide-react';
 import { AppState, StudySession, DailyLog } from '../../../types';
-import { cn, getSessionEffectiveMinutes, getSessionDistractionCount } from '../../../lib/utils';
+import { cn, getSessionEffectiveMinutes, getSessionDistractionCount, getSessionEndTime } from '../../../lib/utils';
 import { DatePicker } from '../../common/DatePicker';
 import { MOOD_OPTIONS } from '../../../constants';
 import { PopoverPortal } from '../../common/PopoverPortal';
@@ -218,10 +218,10 @@ export const StatsActivityHeatmap: React.FC<StatsActivityHeatmapProps> = ({
     let distractions = 0;
 
     history.forEach((session) => {
-      const sessionDate = parseISO(session.timestamp || '');
+      const sessionDate = parseISO(getSessionEndTime(session));
       if (sessionDate >= startObj && sessionDate < endObj) {
         const key = format(sessionDate, 'yyyy-MM-dd');
-        const minutes = getSessionEffectiveMinutes(session, !!state.includeRestTimeInTasks);
+        const minutes = getSessionEffectiveMinutes(session);
         const sessionGold = session.coinsEarned || 0;
         const sessionXp = session.xpEarned || 0;
         const sessionDistractions = getSessionDistractionCount(session.distractions);
@@ -284,7 +284,7 @@ export const StatsActivityHeatmap: React.FC<StatsActivityHeatmapProps> = ({
       currentStreak,
       bestStreak,
     };
-  }, [heatmapDays, history, state.includeRestTimeInTasks, viewOpts.averageCalculationBase]);
+  }, [heatmapDays, history, viewOpts.averageCalculationBase]);
 
   // The calendar and the summary sit side by side and are supposed to share one
   // top edge and one bottom edge. Stretching alone cannot deliver that: the flex

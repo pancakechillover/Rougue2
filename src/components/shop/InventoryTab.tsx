@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
-import { Package, Scroll, Trophy, Zap, Shield, ArrowLeft, History as HistoryIcon } from 'lucide-react';
+import { Scroll, Zap, Shield, ArrowLeft, History as HistoryIcon } from 'lucide-react';
 import { AppState, RewardHistoryItem } from '../../types';
 import { cn } from '../../lib/utils';
 import { format } from 'date-fns';
@@ -18,24 +18,13 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({ appState, history, c
     {
       id: 'talentPoints',
       name: 'Talent Scrolls',
-      description: 'Used to unlock powerful new talents in the Skill Tree.',
+      description: 'Awarded at every level-up. No use yet.',
       icon: Scroll,
       color: 'text-indigo-400',
       bg: 'bg-indigo-500/10',
       border: 'border-indigo-500/20',
       count: appState.talentPoints || 0,
       historyFilter: (item: RewardHistoryItem) => (item.type as any) === 'talentPoint' || item.name.includes('Talent Scroll')
-    },
-    {
-      id: 'talentShards',
-      name: 'Talent Shards',
-      description: 'Collect 3 shards to automatically forge 1 Talent Scroll.',
-      icon: Trophy,
-      color: 'text-purple-400',
-      bg: 'bg-purple-500/10',
-      border: 'border-purple-500/20',
-      count: appState.talentShards || 0,
-      historyFilter: (item: RewardHistoryItem) => item.itemType === 'talent_shard' || item.name.includes('Talent Shard') || (item.type as any) === 'talentShard'
     },
     {
       id: 'deathDefyingMedals',
@@ -58,17 +47,6 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({ appState, history, c
       border: 'border-sky-500/20',
       count: appState.doubleXpCards || 0,
       historyFilter: (item: RewardHistoryItem) => item.itemType === 'double_xp' || item.name.includes('Double XP')
-    },
-    {
-      id: 'doubleGoldCards',
-      name: 'Double Gold Cards',
-      description: 'Consumed from the reward chest to double Gold on the next session.',
-      icon: Package,
-      color: 'text-amber-500',
-      bg: 'bg-amber-500/10',
-      border: 'border-amber-500/20',
-      count: appState.doubleGoldCards || 0,
-      historyFilter: (item: RewardHistoryItem) => item.itemType === 'double_coin' || item.name.includes('Double Gold') || item.name.includes('Double Coin')
     }
   ];
 
@@ -194,19 +172,18 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({ appState, history, c
                 <span>View Records</span>
               </div>
               
-              {(item.id === 'doubleXpCards' || item.id === 'doubleGoldCards') && item.count > 0 && (
+              {item.id === 'doubleXpCards' && item.count > 0 && (
                 <button 
                   onClick={(e) => {
                     e.stopPropagation();
-                    const isActive = item.id === 'doubleXpCards' ? appState.doubleXpActive : appState.doubleGoldActive;
-                    if (!isActive) {
+                    if (!appState.doubleXpActive) {
                       consumeInventoryItem(item.id);
                     }
                   }}
-                  disabled={item.id === 'doubleXpCards' ? appState.doubleXpActive : appState.doubleGoldActive}
+                  disabled={appState.doubleXpActive}
                   className="px-4 py-1.5 rounded-lg bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 hover:bg-indigo-500/20 hover:text-indigo-300 font-bold text-[10px] uppercase tracking-widest transition-all disabled:opacity-50 disabled:cursor-not-allowed z-20"
                 >
-                  {(item.id === 'doubleXpCards' ? appState.doubleXpActive : appState.doubleGoldActive) ? 'Buff Active' : 'Use Buff'}
+                  {appState.doubleXpActive ? 'Buff Active' : 'Use Buff'}
                 </button>
               )}
             </div>

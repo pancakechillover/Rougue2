@@ -605,7 +605,7 @@ export const ShareRecordModal: React.FC<ShareRecordModalProps> = ({ onClose, con
                            <div className="flex justify-between items-end">
                               <div>
                                 <p className="text-white text-xs font-bold truncate max-w-[180px]">{item.name}</p>
-                                <p className="text-slate-400 text-[10px]">{new Date(item.timestamp).toLocaleString()}</p>
+                                <p className="text-slate-400 text-[10px] font-mono">{new Date(item.timestamp).toLocaleString('en-GB', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })}</p>
                               </div>
                               <button 
                                 onClick={(e) => {

@@ -1,5 +1,5 @@
 import { StudySession, Team, TeamMember } from '../types';
-import { getSessionEffectiveMinutes } from './utils';
+import { getSessionEffectiveMinutes, getSessionEndTime } from './utils';
 
 export function getCycleKey(targetType?: string, resetTimeStr = '00:00', date: Date = new Date()): string {
   const type = targetType || 'total_time';
@@ -89,22 +89,21 @@ export function getCycleBounds(targetType?: string, resetTimeStr = '00:00', date
   return { start, end, displayString };
 }
 
-export function calculateUserTotalFocus(history: StudySession[] = [], includeRestTimeInTasks = false): number {
+export function calculateUserTotalFocus(history: StudySession[] = []): number {
   if (!Array.isArray(history) || history.length === 0) return 0;
   return Math.round(
-    history.reduce((acc, s) => acc + getSessionEffectiveMinutes(s, includeRestTimeInTasks), 0)
+    history.reduce((acc, s) => acc + getSessionEffectiveMinutes(s), 0)
   );
 }
 
 export function calculateUserCycleFocus(
   history: StudySession[] = [],
   targetType = 'total_time',
-  resetTimeStr = '00:00',
-  includeRestTimeInTasks = false
+  resetTimeStr = '00:00'
 ): number {
   if (!Array.isArray(history) || history.length === 0) return 0;
   if (targetType === 'total_time' || !targetType) {
-    return calculateUserTotalFocus(history, includeRestTimeInTasks);
+    return calculateUserTotalFocus(history);
   }
 
   const { start, end } = getCycleBounds(targetType, resetTimeStr);
@@ -112,10 +111,11 @@ export function calculateUserCycleFocus(
   const endTime = end.getTime();
 
   const matchingMinutes = history.reduce((acc, s) => {
-    if (!s.timestamp) return acc;
-    const sessionTime = new Date(s.timestamp).getTime();
+    const endIso = getSessionEndTime(s);
+    if (!endIso) return acc;
+    const sessionTime = new Date(endIso).getTime();
     if (sessionTime >= startTime && sessionTime < endTime) {
-      return acc + getSessionEffectiveMinutes(s, includeRestTimeInTasks);
+      return acc + getSessionEffectiveMinutes(s);
     }
     return acc;
   }, 0);

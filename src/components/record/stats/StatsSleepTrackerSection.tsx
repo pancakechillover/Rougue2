@@ -35,6 +35,37 @@ interface StatsSleepTrackerSectionProps {
 const SLEEP_COLOR = '#6366f1';
 const WAKE_COLOR = '#fbbf24';
 const DURATION_COLOR = '#818cf8';
+const NO_SLEEP_COLOR = '#f43f5e';
+
+// A 0-height bar is invisible in recharts, so an all-nighter would read as
+// "no record" on the duration chart. Paint a short tick at the baseline instead.
+const SleepDurationBar = (props: any) => {
+  const { x = 0, y = 0, width = 0, height = 0, payload } = props;
+  if (!payload?.hasRecord) return null;
+  if (payload.sleepStatus === 'allnighter' || payload.sleepStatus === 'insomnia') {
+    return (
+      <rect
+        x={x}
+        y={y - 2}
+        width={width}
+        height={3}
+        rx={1.5}
+        fill={NO_SLEEP_COLOR}
+      />
+    );
+  }
+  return (
+    <rect
+      x={x}
+      y={y}
+      width={width}
+      height={height}
+      rx={4}
+      fill={DURATION_COLOR}
+      opacity={0.55}
+    />
+  );
+};
 
 const formatClock = (val: number | null) => {
   if (val === null || val === undefined) return '--:--';
@@ -126,10 +157,21 @@ const CustomSleepTooltip = ({ active, payload, activeChart, chartId, onEdit }: a
       >
         <p className="text-white font-bold text-sm">{data.fullName}</p>
         <div className="text-xs text-slate-300 grid grid-cols-2 gap-x-4 gap-y-2">
-          <span className="text-indigo-400 font-bold">Fell Asleep:</span>
-          <span className="text-right font-mono">{formatClock(data.sleepTime)}</span>
-          <span className="text-amber-400 font-bold">Woke Up:</span>
-          <span className="text-right font-mono">{formatClock(data.wakeTime)}</span>
+          {data.sleepStatus === 'allnighter' || data.sleepStatus === 'insomnia' ? (
+            <>
+              <span className="text-rose-400 font-bold">Status:</span>
+              <span className="text-right font-mono">
+                {data.sleepStatus === 'allnighter' ? 'All-nighter' : 'Insomnia'}
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="text-indigo-400 font-bold">Fell Asleep:</span>
+              <span className="text-right font-mono">{formatClock(data.sleepTime)}</span>
+              <span className="text-amber-400 font-bold">Woke Up:</span>
+              <span className="text-right font-mono">{formatClock(data.wakeTime)}</span>
+            </>
+          )}
           <span className="text-emerald-400 font-bold">Duration:</span>
           <span className="text-right font-mono">{data.duration}h</span>
         </div>
@@ -434,22 +476,17 @@ export const StatsSleepTrackerSection: React.FC<StatsSleepTrackerSectionProps> =
                 />
                 <Bar
                   dataKey="duration"
-                  fill={DURATION_COLOR}
-                  radius={[4, 4, 0, 0]}
-                  opacity={0.55}
+                  shape={<SleepDurationBar />}
                   maxBarSize={26}
                 >
                   {/* The bars are short by design; the number on top is what
                       makes the exact value readable without opening a tooltip. */}
                   <LabelList
-                    dataKey="duration"
+                    dataKey="durationLabel"
                     position="top"
                     offset={6}
                     style={{ fill: '#94a3b8', fontSize: 9, fontWeight: 700 }}
-                    formatter={(value: unknown) => {
-                      const v = Number(value);
-                      return v > 0 ? `${Number.isInteger(v) ? v : v.toFixed(1)}h` : '';
-                    }}
+                    formatter={(value: unknown) => String(value ?? '')}
                   />
                 </Bar>
               </BarChart>
@@ -462,6 +499,10 @@ export const StatsSleepTrackerSection: React.FC<StatsSleepTrackerSectionProps> =
                 style={{ background: DURATION_COLOR, opacity: 0.55 }}
               />
               <span>Hours Slept</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="w-3.5 h-0.5 rounded-full" style={{ background: NO_SLEEP_COLOR }} />
+              <span>No Sleep</span>
             </div>
           </div>
         </div>

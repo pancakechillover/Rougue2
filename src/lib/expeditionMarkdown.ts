@@ -1,4 +1,5 @@
 import { MajorDungeon, Dungeon, DungeonReward, Tag } from '../types';
+import { LEGACY_MINUTES_PER_SESSION } from './utils';
 import { TAG_COLORS, generateTagId } from './tags';
 
 /**
@@ -27,8 +28,8 @@ export const exportExpeditionsToMarkdown = (
 
     children.forEach((sub) => {
       result += `${hashes} Tier ${level}: ${sub.name} (${sub.status})\n`;
-      result += `- Total: ${sub.totalSessions}\n`;
-      result += `- Completed: ${sub.completedSessions}\n`;
+      result += `- Target: ${typeof sub.targetMinutes === 'number' ? sub.targetMinutes : ((sub.totalSessions || 0) * LEGACY_MINUTES_PER_SESSION)}m\n`;
+      result += `- Focus: ${typeof sub.totalFocusTime === 'number' ? sub.totalFocusTime : ((sub.completedSessions || 0) * LEGACY_MINUTES_PER_SESSION)}m\n`;
       if (sub.description) result += `- Description: ${sub.description}\n`;
       const subTagsStr = formatTagNames(sub.tags);
       if (subTagsStr) result += `- Tags: ${subTagsStr}\n`;
@@ -189,8 +190,8 @@ export const importExpeditionsFromMarkdown = (
         parentId,
         name,
         status,
-        totalSessions: 10,
-        completedSessions: 0,
+        targetMinutes: 250,
+        totalFocusTime: 0,
         rewardCoins: 0,
         rewardXP: 0,
         rewardText: '',
@@ -204,10 +205,15 @@ export const importExpeditionsFromMarkdown = (
     }
 
     if (currentSub) {
-      if (trimmed.startsWith('- Total: ')) {
-        currentSub.totalSessions = parseInt(trimmed.replace('- Total: ', '')) || 10;
+      if (trimmed.startsWith('- Target: ')) {
+        currentSub.targetMinutes = parseInt(trimmed.replace('- Target: ', '')) || 250;
+      } else if (trimmed.startsWith('- Focus: ')) {
+        currentSub.totalFocusTime = parseInt(trimmed.replace('- Focus: ', '')) || 0;
+      } else if (trimmed.startsWith('- Total: ')) {
+        // Legacy format: session count → minutes (25m per room).
+        currentSub.targetMinutes = (parseInt(trimmed.replace('- Total: ', '')) || 10) * LEGACY_MINUTES_PER_SESSION;
       } else if (trimmed.startsWith('- Completed: ')) {
-        currentSub.completedSessions = parseInt(trimmed.replace('- Completed: ', '')) || 0;
+        currentSub.totalFocusTime = (parseInt(trimmed.replace('- Completed: ', '')) || 0) * LEGACY_MINUTES_PER_SESSION;
       } else if (trimmed.startsWith('- Description: ')) {
         currentSub.description = trimmed.replace('- Description: ', '');
       } else if (trimmed.startsWith('- Tags: ')) {

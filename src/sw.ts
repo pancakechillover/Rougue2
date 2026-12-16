@@ -1,9 +1,25 @@
 /// <reference lib="webworker" />
-import { precacheAndRoute } from 'workbox-precaching';
+import { precacheAndRoute, type PrecacheEntry } from 'workbox-precaching';
 
-declare let _self: ServiceWorkerGlobalScope;
+// `declare let` only promises a type at compile time; it creates no binding at
+// runtime, so every `_self` below would throw "ReferenceError: _self is not
+// defined" as soon as the worker evaluates. Alias the real global instead.
+const _self = self as unknown as ServiceWorkerGlobalScope;
 
-precacheAndRoute(_self.__WB_MANIFEST);
+// Workbox injects the precache manifest by replacing the literal text
+// `self.__WB_MANIFEST`, with no notion of variable boundaries. Because the rest
+// of this file refers to the global as `_self`, that replacement matches the
+// tail of `_self.__WB_MANIFEST` and leaves the leading underscore behind,
+// emitting `_[...]` -- a subscript on an undeclared `_`. The script then throws
+// a ReferenceError while it is being evaluated, the worker goes straight from
+// new to redundant, and nothing is ever installed: no precache, no offline
+// shell, no push. Read the manifest through the real global so the placeholder
+// survives injection intact.
+const precacheManifest = (
+  self as unknown as { __WB_MANIFEST: Array<string | PrecacheEntry> }
+).__WB_MANIFEST;
+
+precacheAndRoute(precacheManifest);
 
 _self.addEventListener('install', () => {
   _self.skipWaiting();

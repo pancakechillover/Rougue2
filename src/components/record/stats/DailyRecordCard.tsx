@@ -1,7 +1,7 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { 
-  Star, Edit2, X, BookOpen, ChevronRight,
-  Calculator, SlidersHorizontal, Percent, Check, MessageSquare
+  Star, Edit2, BookOpen, ChevronRight, ArrowLeft,
+  Calculator, SlidersHorizontal, Percent, MessageSquare
 } from 'lucide-react';
 import Markdown from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
@@ -9,13 +9,14 @@ import remarkGfm from 'remark-gfm';
 import { format } from 'date-fns';
 import { DailyLog, ReflectionTemplate, AppState } from '../../../types';
 import { MOOD_OPTIONS } from '../../../constants';
-import { cn, getSessionEffectiveMinutes, getSettlementDay } from '../../../lib/utils';
+import { cn, getSessionEffectiveMinutes, getSettlementDay, getSessionEndTime } from '../../../lib/utils';
 import { getEffectiveTargetFocusMinutes } from '../../../lib/workstationUtils';
 import { playSound } from '../../../lib/sound';
 import { MoodSelector } from '../../common/MoodSelector';
 import { StarRating } from '../../common/StarRating';
 import { MarkdownEditor } from '../../common/MarkdownEditor';
 import { ReflectionHeaderControls } from '../../common/ReflectionHeaderControls';
+import { useEditorTypography, getTitleFontSize } from '../../../hooks/useEditorTypography';
 import { EfficiencyDetailsModal } from '../EfficiencyDetailsModal';
 
 export interface DailyRecordCardProps {
@@ -53,6 +54,23 @@ export const DailyRecordCard: React.FC<DailyRecordCardProps> = ({
 
   const dateStr = format(date, 'yyyy-MM-dd');
 
+  // The title tracks the editor body size so it can never end up smaller.
+  const { fontSize: bodyFontSize } = useEditorTypography();
+  const titleFontSize = getTitleFontSize(bodyFontSize);
+
+  const skipNextAutoSaveRef = useRef(true);
+  const dirtyRef = useRef(false);
+  /**
+   * The date this editing session belongs to. The day picker can move while the
+   * editor is open; every write must stay pinned to the day the editor was
+   * opened on, otherwise a draft written for Monday lands on Tuesday.
+   */
+  const editingDateRef = useRef(dateStr);
+
+  // Always call the freshest save callback from the debounced timer.
+  const saveRef = useRef(onSaveDailyLog);
+  saveRef.current = onSaveDailyLog;
+
   const startInlineEditing = () => {
     let initialReflection = currentLog?.reflection || '';
     if (!initialReflection.trim() && state.autoLoadTemplateId && state.reflectionTemplates) {
@@ -65,6 +83,11 @@ export const DailyRecordCard: React.FC<DailyRecordCardProps> = ({
         if (tplText) initialReflection = tplText;
       }
     }
+    // The first pass of the autosave effect must not write the values we are
+    // about to load, and an untouched session must not create an empty log.
+    skipNextAutoSaveRef.current = true;
+    dirtyRef.current = false;
+    editingDateRef.current = dateStr;
     setEditRating(currentLog?.rating || 0);
     setEditReflection(initialReflection);
     setEditMood(currentLog?.mood);
@@ -72,15 +95,57 @@ export const DailyRecordCard: React.FC<DailyRecordCardProps> = ({
     setIsEditing(true);
   };
 
-  const handleSaveInline = () => {
-    onSaveDailyLog(dateStr, editRating, editReflection, editMood, editTitle);
+  const commitDraft = useCallback(() => {
+    saveRef.current(editingDateRef.current, editRating, editReflection, editMood, editTitle);
+    dirtyRef.current = false;
+  }, [editRating, editReflection, editMood, editTitle]);
+
+  /**
+   * What you see is what is stored: every keystroke in the title or the
+   * reflection, every star and every mood chip schedules its own write.
+   * There is no Save button — leaving the card is the only action.
+   */
+  useEffect(() => {
+    if (!isEditing) return;
+    if (skipNextAutoSaveRef.current) {
+      skipNextAutoSaveRef.current = false;
+      return;
+    }
+    // The day moved under an open editor: the teardown effect below handles it
+    // and owns the flush. Writing here would hit the new day with old text.
+    if (dateStr !== editingDateRef.current) return;
+    dirtyRef.current = true;
+    const timer = setTimeout(() => {
+      saveRef.current(editingDateRef.current, editRating, editReflection, editMood, editTitle);
+      dirtyRef.current = false;
+    }, 500);
+    return () => clearTimeout(timer);
+    // saveRef is a ref, so the timer always calls the newest callback without
+    // appearing in the dependency list.
+  }, [isEditing, editRating, editReflection, editMood, editTitle, dateStr]);
+
+  /**
+   * Switching the day closes the session on the old one: flush what is still
+   * dirty to its own date, then leave edit mode so the card shows the record
+   * that actually belongs to the newly selected day.
+   */
+  useEffect(() => {
+    if (!isEditing || dateStr === editingDateRef.current) return;
+    if (dirtyRef.current) {
+      saveRef.current(editingDateRef.current, editRating, editReflection, editMood, editTitle);
+      dirtyRef.current = false;
+    }
     setIsEditing(false);
-    playSound('success', state.soundVolume, state.soundEnabled);
+  }, [dateStr, isEditing, editRating, editReflection, editMood, editTitle]);
+
+  const handleBack = () => {
+    if (dirtyRef.current) commitDraft();
+    setIsEditing(false);
   };
 
   const handleOpenJournal = () => {
     if (isEditing) {
-      onSaveDailyLog(dateStr, editRating, editReflection, editMood, editTitle);
+      if (dirtyRef.current) commitDraft();
       setIsEditing(false);
     }
     onOpenJournal?.(dateStr);
@@ -89,15 +154,16 @@ export const DailyRecordCard: React.FC<DailyRecordCardProps> = ({
   // Compute day stats (Focus time, distractions, target hours) for dateStr
   const dayStats = useMemo(() => {
     const sessions = (state.history || []).filter(s => {
-      if (!s.timestamp) return false;
-      return getSettlementDay(new Date(s.timestamp), state.timeSettings) === dateStr;
+      const endIso = getSessionEndTime(s);
+      if (!endIso) return false;
+      return getSettlementDay(new Date(endIso), state.timeSettings) === dateStr;
     });
 
     let effectiveMinutes = 0;
     let totalDistractions = 0;
 
     sessions.forEach(s => {
-      effectiveMinutes += getSessionEffectiveMinutes(s, !!state.includeRestTimeInTasks);
+      effectiveMinutes += getSessionEffectiveMinutes(s);
       if (s.distractions) {
         if (typeof s.distractions === 'number') {
           totalDistractions += isNaN(s.distractions) ? 0 : s.distractions;
@@ -195,19 +261,12 @@ export const DailyRecordCard: React.FC<DailyRecordCardProps> = ({
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => setIsEditing(false)}
-                className="flex items-center gap-1 px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-slate-200 rounded-xl border border-slate-700/50 text-[10px] font-bold uppercase tracking-wider transition-all"
+                onClick={handleBack}
+                className="flex items-center gap-1 px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-xl border border-slate-700/50 text-[10px] font-bold uppercase tracking-wider transition-all active:scale-95"
+                title="Back (everything is saved automatically)"
               >
-                <X size={12} />
-                <span>Cancel</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveInline}
-                className="flex items-center gap-1 px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl border border-indigo-500 text-[10px] font-bold uppercase tracking-wider transition-all shadow-sm"
-              >
-                <Check size={12} />
-                <span>Save</span>
+                <ArrowLeft size={12} />
+                <span>Back</span>
               </button>
             </div>
           )}
@@ -220,7 +279,7 @@ export const DailyRecordCard: React.FC<DailyRecordCardProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 min-h-[24px]">
             {/* Efficiency Rating */}
             <div className="flex items-center gap-2.5">
-              <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest px-0.5">
+              <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">
                 Efficiency
               </span>
               <div className="flex items-center gap-2">
@@ -299,7 +358,10 @@ export const DailyRecordCard: React.FC<DailyRecordCardProps> = ({
               title="Click to edit Daily Reflection"
             >
               {currentLog?.title?.trim() && (
-                <div className="text-xs font-bold text-slate-200 mb-1">
+                <div
+                  className="font-bold text-slate-200 mb-1"
+                  style={{ fontSize: `${getTitleFontSize(12)}px` }}
+                >
                   {currentLog.title}
                 </div>
               )}
@@ -323,7 +385,7 @@ export const DailyRecordCard: React.FC<DailyRecordCardProps> = ({
             {/* Efficiency Rating Editor Row */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest px-0.5">
+                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">
                   Efficiency
                 </span>
                 <button
@@ -387,8 +449,11 @@ export const DailyRecordCard: React.FC<DailyRecordCardProps> = ({
           {/* Daily Reflection Editor */}
           {showReflection && (
             <div className="space-y-2.5 pt-3 border-t border-slate-800/50">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0 flex-1">
+              {/* The title is the largest text in the card, so a long one needs
+                  the whole line: the controls drop to a second row instead of
+                  truncating it. */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0 flex-1 basis-[13rem]">
                   <MessageSquare size={14} className="text-sky-400 shrink-0" />
                   <div className="flex items-center gap-1 min-w-0 flex-1">
                     <input
@@ -396,21 +461,13 @@ export const DailyRecordCard: React.FC<DailyRecordCardProps> = ({
                       value={editTitle}
                       onChange={e => setEditTitle(e.target.value)}
                       placeholder={format(date, 'MMM dd')}
-                      className="w-full bg-transparent text-xs font-bold text-slate-200 placeholder:text-slate-300 placeholder:font-bold outline-none hover:bg-slate-800/40 focus:bg-slate-800/60 px-2 py-0.5 rounded-md border border-transparent focus:border-indigo-500/40 transition-all truncate"
+                      className="w-full bg-transparent font-bold text-slate-200 placeholder:text-slate-300 placeholder:font-bold outline-none hover:bg-slate-800/40 focus:bg-slate-800/60 px-2 py-0.5 rounded-md border border-transparent focus:border-indigo-500/40 transition-all truncate"
+                      style={{ fontSize: `${titleFontSize}px` }}
                       title="Journal Title (Click to customize)"
                     />
-                    {editTitle && (
-                      <button
-                        type="button"
-                        onClick={() => setEditTitle('')}
-                        className="p-1 text-slate-500 hover:text-slate-300 rounded transition-colors shrink-0"
-                        title="Reset to default date title"
-                      >
-                        <X size={12} />
-                      </button>
-                    )}
                   </div>
                 </div>
+                <div className="ml-auto shrink-0">
                 <ReflectionHeaderControls
                   reflection={editReflection}
                   onSelectTemplate={setEditReflection}
@@ -430,6 +487,7 @@ export const DailyRecordCard: React.FC<DailyRecordCardProps> = ({
                   onImportReflection={setEditReflection}
                   exportFileName={`reflection-${dateStr}.md`}
                 />
+                </div>
               </div>
 
               <MarkdownEditor

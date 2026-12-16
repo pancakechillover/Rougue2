@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { Tag as TagIcon, Plus, X, Check, Edit2, Archive, Trash2, RotateCcw } from 'lucide-react';
+import { Tag as TagIcon, Plus, X, Edit2, Archive, Trash2, RotateCcw } from 'lucide-react';
 import { Tag, TagColor } from '../../types';
 import { TAG_COLORS, TAG_COLOR_STYLES, generateTagId } from '../../lib/tags';
 import { cn } from '../../lib/utils';
@@ -106,7 +106,7 @@ export const TagPicker: React.FC<TagPickerProps> = ({
 }) => {
   const [isAdding, setIsAdding] = useState(false);
   const [newName, setNewName] = useState('');
-  const [newColor, setNewColor] = useState<TagColor>('indigo');
+  const [newColor, setNewColor] = useState<TagColor>(TAG_COLORS[0]);
 
   const rawTags = Array.isArray(tags) ? tags : Array.isArray(allTags) ? allTags : [];
   const resolvedTags = rawTags.filter(
@@ -186,20 +186,6 @@ export const TagPicker: React.FC<TagPickerProps> = ({
         </div>
       </div>
 
-      {/* Inherited tags display */}
-      {safeInheritedIds.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900/50 border border-slate-800/80">
-          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mr-1">
-            Inherited:
-          </span>
-          {safeInheritedIds.map((tId) => {
-            const t = resolvedTags.find((tag) => tag.id === tId);
-            if (!t) return null;
-            return <TagBadge key={t.id} tag={t} isInherited />;
-          })}
-        </div>
-      )}
-
       {/* Quick Create Bar */}
       {isAdding && (
         <div className="p-2.5 rounded-xl bg-slate-800/80 border border-slate-700 space-y-2.5">
@@ -251,7 +237,7 @@ export const TagPicker: React.FC<TagPickerProps> = ({
                     s.border,
                     newColor === c ? 'scale-110 ring-2 ring-white/60' : 'opacity-70 hover:opacity-100'
                   )}
-                  title={c}
+                  title={s.label}
                 >
                   <span className={cn('w-2.5 h-2.5 rounded-full', s.dot)} />
                 </button>
@@ -279,24 +265,23 @@ export const TagPicker: React.FC<TagPickerProps> = ({
               <button
                 key={tag.id}
                 type="button"
-                onClick={() => toggleTag(tag.id)}
+                onClick={() => {
+                  if (!isInherited) toggleTag(tag.id);
+                }}
+                title={isInherited ? 'Inherited from parent' : undefined}
                 className={cn(
-                  'inline-flex items-center gap-1.5 px-3 py-1 min-h-[28px] rounded-lg border text-xs font-bold leading-normal transition-all cursor-pointer select-none',
-                  isSelected
-                    ? style.activeBg
-                    : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                  'inline-flex items-center gap-1.5 px-3 py-1 min-h-[28px] rounded-lg border text-xs font-bold leading-normal transition-all select-none',
+                  isInherited
+                    ? cn(style.activeBg, 'border-dashed', 'cursor-default')
+                    : isSelected
+                      ? style.activeBg
+                      : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-200 cursor-pointer'
                 )}
               >
                 <span className={cn('w-2 h-2 rounded-full shrink-0', style.dot)} />
                 <span className="inline-block max-w-[130px] truncate leading-normal align-middle px-0.5 py-0.5">
                   {tag.name}
                 </span>
-                {isSelected && <Check size={12} className="shrink-0" />}
-                {!isSelected && isInherited && (
-                  <span className="text-[9px] opacity-60 font-mono" title="Already inherited from parent">
-                    (↑)
-                  </span>
-                )}
               </button>
             );
           })}
@@ -322,10 +307,10 @@ export const TagManagerModal: React.FC<TagManagerModalProps> = ({
   onDeleteTag,
 }) => {
   const [newName, setNewName] = useState('');
-  const [newColor, setNewColor] = useState<TagColor>('indigo');
+  const [newColor, setNewColor] = useState<TagColor>(TAG_COLORS[0]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
-  const [editColor, setEditColor] = useState<TagColor>('indigo');
+  const [editColor, setEditColor] = useState<TagColor>(TAG_COLORS[0]);
   const [showArchived, setShowArchived] = useState(false);
 
   if (!isOpen) return null;
@@ -444,7 +429,7 @@ export const TagManagerModal: React.FC<TagManagerModalProps> = ({
                       s.border,
                       newColor === c ? 'scale-110 ring-2 ring-white/70' : 'opacity-65 hover:opacity-100'
                     )}
-                    title={c}
+                    title={s.label}
                   >
                     <span className={cn('w-2.5 h-2.5 rounded-full', s.dot)} />
                   </button>

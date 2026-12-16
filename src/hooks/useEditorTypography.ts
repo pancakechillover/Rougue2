@@ -22,6 +22,18 @@ export const DEFAULT_TYPOGRAPHY: EditorTypographySettings = {
   lineHeight: 'normal',
 };
 
+/**
+ * A journal title has to stay a step above the body it introduces.
+ *
+ * The body size is user-tunable (12–18px), so a hard-coded title size breaks
+ * the hierarchy as soon as someone picks 16px — the entry ends up larger than
+ * its own title. Titles are derived from the body size instead: two points
+ * larger, never below 13px (the smallest body), capped at 20px.
+ */
+export function getTitleFontSize(bodySize: number): number {
+  return Math.min(20, Math.max(13, bodySize + 2));
+}
+
 export function getStoredTypography(): EditorTypographySettings {
   if (typeof window === 'undefined') return DEFAULT_TYPOGRAPHY;
   try {

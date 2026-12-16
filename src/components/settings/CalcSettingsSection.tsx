@@ -21,81 +21,32 @@ export const CalcSettingsSection: React.FC<CalcSettingsProps> = ({ state, _setSt
   const [targetItemId, setTargetItemId] = useState<string | null>(null);
 
   const calculateSessionYield = () => {
-    // Session Reward Settings logic
-    let baseXP = 100;
-    let baseCoins = 10; // average of random 5-15
+    // Session Reward Settings logic: everything is a per-minute rate now.
+    const xpRate = state.xpPerMinuteMode === 'random'
+      ? Math.floor(((state.xpPerMinuteMin ?? 1) + (state.xpPerMinuteMax ?? 3)) / 2)
+      : (state.xpPerMinute ?? 1);
+    const coinRate = state.coinPerMinuteMode === 'random'
+      ? Math.floor(((state.coinPerMinuteMin ?? 1) + (state.coinPerMinuteMax ?? 3)) / 2)
+      : (state.coinsPerFocusMinute ?? 1);
 
-    if (state.devModeEnabled) {
-      if (state.devXpMode === 'random') {
-        const minXP = state.devMinXP ?? 50;
-        const maxXP = state.devMaxXP ?? 150;
-        baseXP = Math.floor((minXP + maxXP) / 2);
-      } else {
-        baseXP = state.devBaseXP ?? 100;
-      }
-      if (state.devCoinMode === 'fixed') {
-        baseCoins = state.devBaseCoins ?? 10;
-      } else {
-        const min = state.devMinCoins ?? 5;
-        const max = state.devMaxCoins ?? 15;
-        baseCoins = Math.floor((min + max) / 2);
-      }
-    }
-
-    // Evaluate active talents for average baseline session
-    if (state.activeTalents.includes('a1')) baseXP = Math.floor(baseXP * 1.1);
-    if (state.activeTalents.includes('b1')) baseCoins *= 1.15;
-
-    const critChance = state.devModeEnabled ? (state.devCritChance ?? 0.05) : 0.05;
-    const critMult = state.devModeEnabled ? (state.devCritMultiplier ?? 5) : 5;
-    
-    // Calculate expected coins including crit probability
-    let avgCoins = baseCoins;
-    if (state.activeTalents.includes('c3')) {
-      avgCoins = baseCoins * (1 - critChance) + (baseCoins * critMult) * critChance;
-    }
+    const minutes = Math.max(0, focusInput);
+    // Gold is one coin per focused minute by default; no multipliers left to model.
+    const avgCoins = Math.round(minutes * coinRate);
+    const baseXP = Math.round(minutes * xpRate);
 
     // Calculate daily yields based on sessionsPerDay
     let dailyXP = baseXP * sessionsPerDay;
     let dailyCoins = avgCoins * sessionsPerDay;
 
-    // Apply strict daily occurrences (streak/16th)
-    const simulatedMinutes = sessionsPerDay * (state.standardSessionMinutes || 25);
-    if (simulatedMinutes >= 240) {
-      // Assuming a moderate streak for simulation (e.g., streak = 2)
-      if (state.activeTalents.includes('a3')) dailyXP += (20 * 2); 
-      if (state.activeTalents.includes('b3')) dailyCoins += (10 * 2);
-    }
-    if (simulatedMinutes >= 480) {
-      if (state.activeTalents.includes('a2')) dailyXP += 200;
-      if (state.activeTalents.includes('b2')) dailyCoins += 50;
-    }
-
     // Convert total daily expected session coin to single session average
     const expectedSessionCoins = sessionsPerDay > 0 ? dailyCoins / sessionsPerDay : 0;
     const expectedSessionXP = sessionsPerDay > 0 ? dailyXP / sessionsPerDay : 0;
 
-    // Evaluate Talent point output roughly (talent shards not typically farmed from flat sessions without specific quests or rewards pool limits, but from reward pool drop rates)
-    const validPool = state.rewardPool || [];
-    const totalWeight = validPool.reduce((acc, r) => acc + r.weight, 0);
-    const shardWeight = validPool.filter(r => r.itemType === 'talent_shard').reduce((acc, r) => acc + r.weight, 0);
-    const chancePerChoice = totalWeight > 0 ? shardWeight / totalWeight : 0;
-    
-    // Typically 3 choices are presented. 
-    // Probability of seeing at least 1 talent shard in 3 choices = 1 - (1 - chance)^3
-    // Then they need 10 shards to make 1 talent point.
-    const chanceToSeeShard = 1 - Math.pow(1 - chancePerChoice, 3);
-    const expectedShardsPerSession = chanceToSeeShard; 
-    
-    let expectedDailyShards = expectedShardsPerSession * sessionsPerDay;
-
     return { 
       sessionXP: Math.floor(expectedSessionXP), 
       sessionCoins: Math.floor(expectedSessionCoins), 
-      chanceToSeeShard,
       dailyXP: Math.floor(dailyXP), 
-      dailyCoins: Math.floor(dailyCoins),
-      dailyShards: expectedDailyShards
+      dailyCoins: Math.floor(dailyCoins)
     };
   };
 
@@ -184,10 +135,10 @@ export const CalcSettingsSection: React.FC<CalcSettingsProps> = ({ state, _setSt
            <strong className="text-indigo-400 font-black uppercase tracking-widest text-sm">General Advice</strong>
         </div>
         <ul className="list-disc pl-5 space-y-2 opacity-90 font-medium leading-relaxed">
-          <li>Your session time (e.g. <span className="text-white font-mono bg-slate-950 px-1.5 py-0.5 rounded">25+5</span>) does <span className="text-indigo-400 font-bold">not</span> scale your base XP or Gold naturally. A flat base is given per session.</li>
-          <li>Longer focus sessions require deliberate tuning of Developer Settings to remain balanced. If you prefer 50-minute sessions over 25-minute ones, you should double your Base XP and Base Coins.</li>
-          <li>Streak bonuses from Talents (A3/B3) trigger extremely powerful rewards on exactly your <span className="text-indigo-400 font-bold">8th session</span> of the day once you reach a streak of 2 days or more.</li>
-          <li>Talent scrolls are obtained by collecting <span className="text-indigo-400 font-bold">3 Talent Shards</span>. Adjust your Reward Pool weights if they feel too rare.</li>
+          <li>Payout is linear: <span className="text-indigo-400 font-bold">focused minutes &times; the per-minute rate</span> set in Session Reward Settings. A 50-minute session pays exactly twice a 25-minute one, and rest minutes never count.</li>
+          <li>Nothing multiplies the payout any more — no crit roll, no streak bonus, no block count. If you want a different pace, change the rate in Session Reward Settings; Developer Settings no longer overrides it.</li>
+          <li>Inventory buffs (<span className="text-white font-mono bg-slate-950 px-1.5 py-0.5 rounded">double XP</span>, percentage XP bonuses) still multiply the XP of the session they are used on. There is no gold equivalent left.</li>
+          <li>Talent Scrolls are granted by levelling up. They have no use yet, and no longer drop from the reward pool.</li>
         </ul>
       </div>
 
@@ -283,35 +234,23 @@ export const CalcSettingsSection: React.FC<CalcSettingsProps> = ({ state, _setSt
                   </div>
                   <div className="grid grid-cols-2 gap-x-4 gap-y-2">
                     <div className="flex justify-between items-center text-[11px]">
-                      <span className="text-slate-500 font-bold uppercase tracking-wider">Base XP</span>
-                      <span className="text-white font-mono">{state.devModeEnabled ? (state.devBaseXP ?? 100) : 100}</span>
-                    </div>
-                    <div className="flex justify-between items-center text-[11px]">
-                      <span className="text-slate-500 font-bold uppercase tracking-wider">Base Gold</span>
-                      <span className="text-white font-mono">{state.devModeEnabled ? (state.devBaseCoins ?? 10) : 10}</span>
-                    </div>
-                    <div className="flex justify-between items-center text-[11px]">
-                      <span className="text-slate-500 font-bold uppercase tracking-wider">Talent XP (A1)</span>
-                      <span className={cn("font-mono", state.activeTalents.includes('a1') ? "text-emerald-400" : "text-slate-600")}>
-                        {state.activeTalents.includes('a1') ? "x1.1" : "x1.0"}
+                      <span className="text-slate-500 font-bold uppercase tracking-wider">XP / Minute</span>
+                      <span className="text-white font-mono">
+                        {state.xpPerMinuteMode === 'random'
+                          ? `${state.xpPerMinuteMin ?? 1}-${state.xpPerMinuteMax ?? 3}`
+                          : (state.xpPerMinute ?? 1)}
                       </span>
                     </div>
                     <div className="flex justify-between items-center text-[11px]">
-                      <span className="text-slate-500 font-bold uppercase tracking-wider">Talent Gold (B1)</span>
-                      <span className={cn("font-mono", state.activeTalents.includes('b1') ? "text-emerald-400" : "text-slate-600")}>
-                        {state.activeTalents.includes('b1') ? "+15%" : "+0"}
+                      <span className="text-slate-500 font-bold uppercase tracking-wider">Gold / Minute</span>
+                      <span className="text-white font-mono">
+                        {state.coinPerMinuteMode === 'random'
+                          ? `${state.coinPerMinuteMin ?? 1}-${state.coinPerMinuteMax ?? 3}`
+                          : (state.coinsPerFocusMinute ?? 1)}
                       </span>
-                    </div>
-                    <div className="flex justify-between items-center text-[11px]">
-                      <span className="text-slate-500 font-bold uppercase tracking-wider">Crit Chance</span>
-                      <span className="text-white font-mono">{(state.devModeEnabled ? (state.devCritChance ?? 0.05) : 0.05) * 100}%</span>
-                    </div>
-                    <div className="flex justify-between items-center text-[11px]">
-                      <span className="text-slate-500 font-bold uppercase tracking-wider">Crit Multi</span>
-                      <span className="text-white font-mono">x{state.devModeEnabled ? (state.devCritMultiplier ?? 5) : 5}</span>
                     </div>
                   </div>
-                  <div className="text-[9px] text-indigo-300/40 italic mt-2">Values gathered from Developer Settings and Active Talents.</div>
+                  <div className="text-[9px] text-indigo-300/40 italic mt-2">Values come from Session Reward Settings (per focused minute).</div>
                 </div>
               </motion.div>
             )}
@@ -331,14 +270,6 @@ export const CalcSettingsSection: React.FC<CalcSettingsProps> = ({ state, _setSt
                 <div className="text-amber-400 font-black font-mono text-lg">+{yields.sessionCoins} <span className="text-xs text-slate-500 font-sans opacity-60">/ session</span></div>
                 <div className="text-[10px] text-slate-500 font-bold tracking-widest uppercase mt-0.5">~{yields.dailyCoins} / DAY</div>
               </div>
-            </div>
-            <div className="flex items-center justify-between p-4 bg-fuchsia-500/5 rounded-2xl border border-fuchsia-500/10 relative overflow-hidden group hover:border-fuchsia-500/20 transition-colors">
-              <span className="text-sm font-bold text-fuchsia-300 relative z-10 group-hover:text-fuchsia-200 transition-colors">Talent Shards</span>
-              <div className="text-right relative z-10">
-                <div className="text-fuchsia-400 font-black font-mono text-lg">{(yields.chanceToSeeShard * 100).toFixed(1)}% <span className="text-[10px] text-fuchsia-300/50 font-sans uppercase">chance/chest</span></div>
-                <div className="text-[10px] text-fuchsia-400/80 font-bold tracking-widest uppercase mt-0.5">~{yields.dailyShards.toFixed(1)} / DAY</div>
-              </div>
-              <Sparkles className="absolute -left-2 -bottom-2 text-fuchsia-500/10 w-16 h-16 pointer-events-none group-hover:text-fuchsia-500/20 transition-colors duration-500" />
             </div>
           </div>
         </div>
@@ -376,9 +307,9 @@ export const CalcSettingsSection: React.FC<CalcSettingsProps> = ({ state, _setSt
                     Progression Estimates
                   </div>
                   <div className="space-y-2 text-[11px] text-slate-400 leading-relaxed">
-                    <p>• <strong className="text-slate-200">Session XP:</strong> Calculated based on your <span className="text-indigo-400 font-bold">Base XP</span> and active <span className="text-emerald-400 font-bold">Talents</span>.</p>
+                    <p>• <strong className="text-slate-200">Session XP:</strong> Focus minutes in this profile &times; the XP rate from Session Reward Settings.</p>
                     <p>• <strong className="text-slate-200">Remaining XP:</strong> Shows how much more you need to reach the next milestone, minus your current carry-over.</p>
-                    <p>• <strong className="text-slate-200">Daily Average:</strong> Based on your profile’s <span className="text-amber-400 font-bold">{sessionsPerDay}</span> sessions per day routine.</p>
+                    <p>• <strong className="text-slate-200">Daily Average:</strong> Based on the <span className="text-amber-400 font-bold">{sessionsPerDay}</span> sessions per day you entered above.</p>
                   </div>
                 </div>
               </motion.div>

@@ -25,6 +25,8 @@ interface ExpeditionSelectProps {
   selectedId?: string;
   includeCompleted?: boolean;
   allowFreeStudy?: boolean;
+  /** Minutes per session, so the panel's figures match the rest of the app. */
+  timePerRoom?: number;
   onSelect: (selection: ExpeditionSelection) => void;
   /**
    * Trigger is a render prop rather than a fixed button because the three
@@ -47,6 +49,7 @@ export const ExpeditionSelect: React.FC<ExpeditionSelectProps> = ({
   selectedId,
   includeCompleted = false,
   allowFreeStudy = false,
+  timePerRoom,
   onSelect,
   renderTrigger,
   panelWidth = 400,
@@ -96,6 +99,7 @@ export const ExpeditionSelect: React.FC<ExpeditionSelectProps> = ({
               selectedId={selectedId}
               includeCompleted={includeCompleted}
               allowFreeStudy={allowFreeStudy}
+              timePerRoom={timePerRoom}
               onSelect={handleSelect}
               onClose={close}
               className="w-full"

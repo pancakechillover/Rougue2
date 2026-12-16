@@ -16,7 +16,6 @@ import { CalendarDays, LineChart as LineChartIcon } from 'lucide-react';
 import { AppState, StudySession, ChartLayerSelection } from '../../../types';
 import { DatePicker } from '../../common/DatePicker';
 import { StatsOverviewCards } from './StatsOverviewCards';
-import { WeeklyPieChart } from '../WeeklyPieChart';
 import { PopoverPortal } from '../../common/PopoverPortal';
 import { resolveChartPoint, useAnchoredPopover } from '../../../hooks/useAnchoredPopover';
 import { ChartLayerFilterDropdown, DEFAULT_CHART_LAYERS } from './ChartLayerFilterDropdown';
@@ -112,8 +111,6 @@ export const StatsWeeklySection: React.FC<StatsWeeklySectionProps> = ({
   state,
   _dungeons: __dungeons = [],
   _majorDungeons: __majorDungeons = [],
-  weeklySessions,
-  onUpdateState,
 }) => {
   const activeLayers: ChartLayerSelection = weeklyChartLayers || (weeklyLayerMode === 'bars'
     ? { time: true, totalDistractions: false, internal: false, external: false, unavoidable: false }
@@ -394,23 +391,6 @@ export const StatsWeeklySection: React.FC<StatsWeeklySectionProps> = ({
             </div>
           </div>
           </>
-        )}
-
-        {(viewOpts.showWeeklyDonut) && (
-          <WeeklyPieChart 
-            weekSessions={weeklySessions} 
-            mode={viewOpts.weeklyDonutMode || 'time_of_day'} 
-            onChangeMode={
-              onUpdateState
-                ? (nextMode) => onUpdateState({ statsViewOpts: { ...viewOpts, weeklyDonutMode: nextMode } })
-                : undefined
-            }
-            tags={state.tags || []}
-            dungeons={__dungeons}
-            majorDungeons={__majorDungeons}
-            includeRestTimeInTasks={!!state.includeRestTimeInTasks}
-            _timeSettings={state.timeSettings}
-          />
         )}
       </div>
       {barTip.target && weeklyData[Number(barTip.target.key)] && (

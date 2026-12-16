@@ -1,5 +1,5 @@
 import { MarkdownEditor } from "../common/MarkdownEditor";
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import { useAutosave } from '../../hooks/useAutosave';
 import { Reorder, useDragControls } from 'motion/react';
 import { format, subDays, parseISO, differenceInCalendarDays } from 'date-fns';
@@ -26,18 +26,21 @@ import {
   ArrowUpDown
 } from 'lucide-react';
 import { TimePicker } from '../common/TimePicker';
-import { AppState, Dungeon, MajorDungeon, TodayTodo } from '../../types';
-import { cn, sortAgendaTodos, getSettlementDay, getDayStartHour, getDungeonHierarchyStats, getTierProgressColor } from '../../lib/utils';
+import { AppState, Dungeon, MajorDungeon, TodayTodo, SleepStatus } from '../../types';
+import { cn, getSettlementDay, getDayStartHour, getDungeonHierarchyStats, getTierProgressColor, getSessionUnitMinutes, getSessionEndTime } from '../../lib/utils';
+import { useAgenda } from '../../hooks/useAgenda';
 import { ConfirmModal } from '../modals/ConfirmModal';
 import { ExpeditionSelect } from '../common/ExpeditionSelect';
 import { ReflectionHeaderControls } from '../common/ReflectionHeaderControls';
+import { useEditorTypography, getTitleFontSize } from '../../hooks/useEditorTypography';
+import { DurationText } from '../common/DurationText';
 
 interface StartOfDayViewProps {
   state: AppState;
   dungeons: Dungeon[];
   majorDungeons?: MajorDungeon[];
   onClose: () => void;
-  onSave: (date: string, sleepTime: string, wakeTime: string, sleepDurationMin: number, reflection: string, mood?: string, title?: string) => void;
+  onSave: (date: string, sleepTime: string, wakeTime: string, sleepDurationMin: number, reflection: string, mood?: string, title?: string, sleepStatus?: SleepStatus) => void;
   repairStreak?: (dateStr: string) => void;
   initialDateStr?: string;
   onUpdateState?: (update: Partial<AppState>) => void;
@@ -202,6 +205,8 @@ export const StartOfDayView: React.FC<StartOfDayViewProps> = ({
   const dailyLog = state.dailyLogs?.[todayStr];
   const [sleepTime, setSleepTime] = useState(dailyLog?.sleepTime || '23:00');
   const [wakeTime, setWakeTime] = useState(dailyLog?.wakeTime || '07:00');
+  const [sleepStatus, setSleepStatus] = useState<SleepStatus>(dailyLog?.sleepStatus || 'slept');
+  const isNoSleep = sleepStatus !== 'slept';
   const [reflection, setReflection] = useState(() => {
     if (dailyLog?.reflection?.trim()) return dailyLog.reflection;
     if (state.autoLoadTemplateId && state.reflectionTemplates) {
@@ -220,225 +225,71 @@ export const StartOfDayView: React.FC<StartOfDayViewProps> = ({
   const [mood, _setMood] = useState(dailyLog?.mood || '');
   const [title, setTitle] = useState(dailyLog?.title || '');
 
+  // Title follows the entry body size so the heading never ends up smaller.
+  const { fontSize: bodyFontSize } = useEditorTypography();
+  const titleFontSize = getTitleFontSize(bodyFontSize);
+
   const [showNoMedalAlert, setShowNoMedalAlert] = useState(false);
 
   // Agenda / Todo States & Handlers
   const [newTodoTitle, setNewTodoTitle] = useState('');
 
-  const allTodos = state.todayTodos || [];
-  const startDayTodos = useMemo(() => {
-    return allTodos.filter(t => t.date === todayStr || (!t.date && todayStr === getSettlementDay(new Date(), state.timeSettings)));
-  }, [allTodos, todayStr, state.timeSettings]);
+  // Agenda logic lives in one place now — TodayView renders the exact same
+  // filter / import scanner / sort. This view only differs in how it writes
+  // (onUpdateState instead of setState) and that it knows its settlement day
+  // up front, so it passes the string instead of round-tripping a Date.
+  const patchTodos = useCallback(
+    (fn: (prev: TodayTodo[]) => TodayTodo[]) => {
+      if (!onUpdateState) return;
+      onUpdateState({ todayTodos: fn(state.todayTodos || []) });
+    },
+    [onUpdateState, state.todayTodos]
+  );
 
-  // Memoized O(1) Index Maps for Expeditions & Major Goals
-  const dungeonMap = useMemo(() => {
-    const map = new Map<string, Dungeon>();
-    for (const d of (dungeons || [])) {
-      map.set(d.id, d);
-    }
-    return map;
-  }, [dungeons]);
+  const {
+    todos: startDayTodos,
+    dungeonMap,
+    majorDungeonMap,
+    importableTasks,
+    completedCount: startDayTodosCompletedCount,
+    toggleTodo,
+    removeTodo,
+    addTodo,
+    importPending,
+    reorderTodos,
+    autoSort,
+  } = useAgenda({
+    settlementDate: todayStr,
+    state,
+    dungeons,
+    majorDungeons,
+    patchTodos,
+  });
 
-  const majorDungeonMap = useMemo(() => {
-    const map = new Map<string, MajorDungeon>();
-    for (const m of (majorDungeons || [])) {
-      map.set(m.id, m);
-    }
-    return map;
-  }, [majorDungeons]);
-
-  // Calculate importable tasks: Yesterday's uncompleted agenda + Active expeditions with deadlines
-  const importableTasks = useMemo(() => {
-    const targetDate = new Date(todayStr);
-    const yesterdayDateStr = format(subDays(targetDate, 1), 'yyyy-MM-dd');
-    const existingDungeonIds = new Set(startDayTodos.map(t => t.dungeonId).filter(Boolean));
-    const existingTitles = new Set(startDayTodos.map(t => t.title.toLowerCase().trim()));
-
-    const itemsToAdd: { title: string; dungeonId?: string; durationMinutes?: number; source: 'yesterday' | 'ddl' | 'routine' }[] = [];
-
-    // 1. Yesterday's uncompleted agenda items
-    const yesterdayTodos = allTodos.filter(t => {
-      const isYesterday = t.date === yesterdayDateStr || (!t.date && yesterdayDateStr === getSettlementDay(subDays(new Date(), 1), state.timeSettings));
-      return isYesterday && !t.completed;
-    });
-
-    for (const yTodo of yesterdayTodos) {
-      const cleanTitle = yTodo.title.replace(/^\[Tier\s*\d+\]\s*/i, '').trim();
-      if (yTodo.dungeonId) {
-        const dungeon = dungeonMap.get(yTodo.dungeonId);
-        const majorDungeon = majorDungeonMap.get(yTodo.dungeonId);
-        if (!dungeon && !majorDungeon) continue;
-        if (dungeon && (dungeon.status === 'completed' || dungeon.status === 'archived')) continue;
-        if (majorDungeon && (majorDungeon.status === 'completed' || majorDungeon.status === 'archived')) continue;
-        if (dungeon?.parentId) {
-          const parentMajor = majorDungeonMap.get(dungeon.parentId);
-          if (parentMajor && (parentMajor.status === 'completed' || parentMajor.status === 'archived')) continue;
-        }
-        if (existingDungeonIds.has(yTodo.dungeonId)) continue;
-        existingDungeonIds.add(yTodo.dungeonId);
-        itemsToAdd.push({
-          title: cleanTitle,
-          dungeonId: yTodo.dungeonId,
-          durationMinutes: yTodo.durationMinutes,
-          source: 'yesterday'
-        });
-      } else {
-        const normalizedTitle = cleanTitle.toLowerCase().trim();
-        if (existingTitles.has(normalizedTitle)) continue;
-        existingTitles.add(normalizedTitle);
-        itemsToAdd.push({
-          title: cleanTitle,
-          durationMinutes: yTodo.durationMinutes,
-          source: 'yesterday'
-        });
-      }
-    }
-
-    // 2. Uncompleted expeditions with a deadline
-    const activeDungeonsWithDeadline = (dungeons || []).filter(d => {
-      if (d.status === 'completed' || d.status === 'archived') return false;
-      if (d.completedSessions >= d.totalSessions && d.totalSessions > 0) return false;
-      const parentMajor = d.parentId ? majorDungeonMap.get(d.parentId) : undefined;
-      if (parentMajor && (parentMajor.status === 'completed' || parentMajor.status === 'archived')) return false;
-      const hasDeadline = (d.deadline && d.deadline.trim() !== '') || (parentMajor?.deadline && parentMajor.deadline.trim() !== '');
-      return Boolean(hasDeadline);
-    });
-
-    for (const d of activeDungeonsWithDeadline) {
-      if (existingDungeonIds.has(d.id)) continue;
-      existingDungeonIds.add(d.id);
-      const cleanDungeonName = d.name.replace(/^\[Tier\s*\d+\]\s*/i, '').trim();
-      itemsToAdd.push({
-        title: cleanDungeonName,
-        dungeonId: d.id,
-        source: 'ddl'
-      });
-    }
-
-    // 3. Uncompleted expeditions with routine attribute
-    const activeRoutineDungeons = (dungeons || []).filter(d => {
-      if (d.status === 'completed' || d.status === 'archived') return false;
-      if (d.completedSessions >= d.totalSessions && d.totalSessions > 0) return false;
-      const parentMajor = d.parentId ? majorDungeonMap.get(d.parentId) : undefined;
-      if (parentMajor && (parentMajor.status === 'completed' || parentMajor.status === 'archived')) return false;
-      return Boolean(d.isRoutine || parentMajor?.isRoutine);
-    });
-
-    for (const d of activeRoutineDungeons) {
-      if (existingDungeonIds.has(d.id)) continue;
-      existingDungeonIds.add(d.id);
-      const cleanDungeonName = d.name.replace(/^\[Tier\s*\d+\]\s*/i, '').trim();
-      itemsToAdd.push({
-        title: cleanDungeonName,
-        dungeonId: d.id,
-        source: 'routine'
-      });
-    }
-
-    const activeRoutineMajors = (majorDungeons || []).filter(m => {
-      if (m.status === 'completed' || m.status === 'archived') return false;
-      return Boolean(m.isRoutine);
-    });
-
-    for (const m of activeRoutineMajors) {
-      if (existingDungeonIds.has(m.id)) continue;
-      existingDungeonIds.add(m.id);
-      const cleanMajorName = m.name.replace(/^\[Tier\s*\d+\]\s*/i, '').trim();
-      itemsToAdd.push({
-        title: cleanMajorName,
-        dungeonId: m.id,
-        source: 'routine'
-      });
-    }
-
-    return itemsToAdd;
-  }, [todayStr, allTodos, startDayTodos, dungeons, majorDungeons, dungeonMap, majorDungeonMap, state.timeSettings]);
-
-  const handleImportPendingAndDdl = () => {
-    if (importableTasks.length === 0 || !onUpdateState) return;
-
-    const newTodos: TodayTodo[] = importableTasks.map(item => ({
-      id: Math.random().toString(36).substr(2, 9),
-      title: item.title.replace(/^\[Tier\s*\d+\]\s*/i, '').trim(),
-      dungeonId: item.dungeonId,
-      completed: false,
-      durationMinutes: item.durationMinutes,
-      date: todayStr,
-      source: item.source
-    }));
-
-    onUpdateState({
-      todayTodos: [...allTodos, ...newTodos]
-    });
-  };
+  // Thin wrappers: the hook is the logic, these keep the markup's call sites
+  // (and their side effects, like clearing the input) unchanged.
+  const handleImportPendingAndDdl = () => importPending();
 
   const handleAddTodo = (titleText: string, targetDungeonId?: string) => {
-    if (!titleText.trim() || !onUpdateState) return;
-    const cleanTitle = titleText.replace(/^\[Tier\s*\d+\]\s*/i, '').trim();
-    const newTodo: TodayTodo = {
-      id: Math.random().toString(36).substr(2, 9),
-      title: cleanTitle,
-      dungeonId: targetDungeonId,
-      completed: false,
-      date: todayStr,
-      source: targetDungeonId ? 'expedition' : 'manual'
-    };
-    onUpdateState({
-      todayTodos: [...allTodos, newTodo]
-    });
+    if (!titleText.trim()) return;
+    addTodo(titleText, targetDungeonId);
     setNewTodoTitle('');
   };
 
-  // Close expedition picker on outside click / tap — handled inside
-  // ExpeditionSelect / PopoverPortal now, which also works for the portal'd
-  // panel that a closest() check on this subtree could never reach.
+  const handleToggleTodo = (id: string) => toggleTodo(id);
 
-  const handleToggleTodo = (id: string) => {
-    if (!onUpdateState) return;
-    const updated = allTodos.map(t => 
-      t.id === id ? { ...t, completed: !t.completed } : t
-    );
-    onUpdateState({ todayTodos: updated });
-  };
+  const handleReorderStartDayTodos = (reordered: TodayTodo[]) => reorderTodos(reordered);
 
-  const handleReorderStartDayTodos = (reordered: TodayTodo[]) => {
-    if (!onUpdateState) return;
-    const reorderedIds = new Set(reordered.map(t => t.id));
-    const otherTodos = allTodos.filter(t => !reorderedIds.has(t.id));
-    onUpdateState({ todayTodos: [...reordered, ...otherTodos] });
-  };
-
-  const startDayTodosCompletedCount = useMemo(() => {
-    return startDayTodos.filter(t => {
-      if (t.completed) return true;
-      if (t.dungeonId) {
-        const d = dungeonMap.get(t.dungeonId);
-        return d?.status === 'completed';
-      }
-      return false;
-    }).length;
-  }, [startDayTodos, dungeonMap]);
-
-
-  const handleAutoSortStartDayTodos = () => {
-    if (startDayTodos.length <= 1) return;
-    const referenceDate = new Date(todayStr);
-    const sorted = sortAgendaTodos(startDayTodos, dungeons || [], majorDungeons || [], referenceDate);
-    handleReorderStartDayTodos(sorted);
-  };
+  const handleAutoSortStartDayTodos = () => autoSort();
 
   const handleRemoveTodo = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!onUpdateState) return;
-    const updated = allTodos.filter(t => t.id !== id);
-    onUpdateState({ todayTodos: updated });
+    removeTodo(id);
   };
 
-useMemo(() => {
-    if (!dungeons) return [];
-    return dungeons.filter(d => d.status !== 'completed' && d.status !== 'archived');
-  }, [dungeons]);;
+
   const { sleepDurationMin, isTimeValid } = useMemo(() => {
+    if (sleepStatus !== 'slept') return { sleepDurationMin: 0, isTimeValid: true };
     if (!sleepTime || !wakeTime) return { sleepDurationMin: 0, isTimeValid: false };
     const [sH, sM] = sleepTime.split(':').map(Number);
     const [wH, wM] = wakeTime.split(':').map(Number);
@@ -459,7 +310,7 @@ useMemo(() => {
     const valid = duration > 0 && duration <= 16 * 60;
     
     return { sleepDurationMin: duration, isTimeValid: valid };
-  }, [sleepTime, wakeTime]);
+  }, [sleepStatus, sleepTime, wakeTime]);
 
   const durationHours = Math.floor(sleepDurationMin / 60);
   const durationMins = sleepDurationMin % 60;
@@ -467,9 +318,9 @@ useMemo(() => {
   // Autosave. "Start My Focus" used to be the only thing that wrote the
   // reflection and the sleep times, so pressing Back, switching tabs or
   // closing the tab lost them.
-  const { markDirty, status: saveStatus } = useAutosave(
-    [reflection, title, sleepTime, wakeTime],
-    () => onSave(todayStr, sleepTime, wakeTime, sleepDurationMin, reflection, mood, title)
+  const { markDirty } = useAutosave(
+    [reflection, title, sleepTime, wakeTime, sleepStatus],
+    () => onSave(todayStr, sleepTime, wakeTime, sleepDurationMin, reflection, mood, title, sleepStatus)
   );
 
   const [confirmRepairDate, setConfirmRepairDate] = useState<string | null>(null);
@@ -477,7 +328,9 @@ useMemo(() => {
   const streakData = useMemo(() => {
     const dates = new Set<string>();
     state.history.forEach(session => {
-      let sessionDate = new Date(session.timestamp);
+      const endIso = getSessionEndTime(session);
+      if (!endIso) return;
+      let sessionDate = new Date(endIso);
       if (state.timezone) {
         try {
           sessionDate = new Date(sessionDate.toLocaleString('en-US', { timeZone: state.timezone }));
@@ -516,7 +369,7 @@ useMemo(() => {
   const availableMedals = state.deathDefyingMedals || 0;
 
   const handleSave = () => {
-    onSave(todayStr, sleepTime, wakeTime, sleepDurationMin, reflection, mood, title);
+    onSave(todayStr, sleepTime, wakeTime, sleepDurationMin, reflection, mood, title, sleepStatus);
     onClose();
   };
 
@@ -570,39 +423,73 @@ useMemo(() => {
              <div className="space-y-2.5 sm:space-y-3 flex flex-col">
              {/* Sleep Tracker */}
              <div className="bg-slate-800/20 rounded-xl p-3 sm:p-4 border border-slate-700/30">
-                <h3 className="text-sm font-bold text-slate-300 flex items-center gap-2 mb-2.5">
-                   <Moon className="text-indigo-400" size={16} /> Sleep Tracker 
-                </h3>
-                <div className="flex flex-col sm:flex-row gap-2.5 sm:gap-3 items-center">
-                   <div className="flex-1 w-full bg-slate-950/50 rounded-xl p-2.5 border border-slate-800/50">
-                     <div className="w-full">
-                       <label className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">Fell Asleep</label>
-                       <TimePicker 
-                          value={sleepTime} 
-                          onChange={(v) => { setSleepTime(v); markDirty(); }}
-                          className="w-full relative z-40"
-                       />
-                     </div>
-                   </div>
-                   
-                   <div className="flex-1 w-full bg-slate-950/50 rounded-xl p-2.5 border border-slate-800/50">
-                     <div className="w-full">
-                       <label className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">Woke Up</label>
-                       <TimePicker 
-                          value={wakeTime} 
-                          onChange={(v) => { setWakeTime(v); markDirty(); }}
-                          className="w-full relative z-30"
-                       />
-                     </div>
-                   </div>
-
-                   <div className="sm:w-32 w-full flex items-center justify-center gap-2 bg-emerald-500/10 text-emerald-400 rounded-xl p-2.5 border border-emerald-500/20 flex-shrink-0">
-                     <Clock size={18} />
-                     <span className="font-bold whitespace-nowrap">
-                       {durationHours}h {durationMins}min
-                     </span>
-                   </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                  <h3 className="text-sm font-bold text-slate-300 flex items-center gap-2">
+                     <Moon className="text-indigo-400" size={16} /> Sleep Tracker
+                  </h3>
+                  <div className="flex items-center gap-1">
+                    {([
+                      ['slept', 'Slept'],
+                      ['allnighter', 'All-nighter'],
+                      ['insomnia', 'Insomnia'],
+                    ] as const).map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        onClick={() => { setSleepStatus(value); markDirty(); }}
+                        className={cn(
+                          'px-2 py-1 rounded-md text-[9px] font-bold uppercase tracking-wider border transition-colors',
+                          sleepStatus === value
+                            ? value === 'slept'
+                              ? 'bg-indigo-500/20 border-indigo-500/40 text-indigo-300'
+                              : 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                            : 'bg-slate-950/40 border-slate-700/50 text-slate-500 hover:text-slate-300'
+                        )}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
+                {isNoSleep ? (
+                  <div className="flex items-center justify-center gap-2 bg-rose-500/10 text-rose-300 rounded-xl p-3 border border-rose-500/20">
+                    <Moon size={18} />
+                    <span className="font-bold text-sm">
+                      {sleepStatus === 'allnighter' ? 'All-nighter' : 'Insomnia'} · 0h sleep
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex flex-col sm:flex-row gap-2.5 sm:gap-3 items-center">
+                     <div className="flex-1 w-full bg-slate-950/50 rounded-xl p-2.5 border border-slate-800/50">
+                       <div className="w-full">
+                         <label className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">Fell Asleep</label>
+                         <TimePicker
+                            value={sleepTime}
+                            onChange={(v) => { setSleepTime(v); markDirty(); }}
+                            className="w-full relative z-40"
+                         />
+                       </div>
+                     </div>
+
+                     <div className="flex-1 w-full bg-slate-950/50 rounded-xl p-2.5 border border-slate-800/50">
+                       <div className="w-full">
+                         <label className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">Woke Up</label>
+                         <TimePicker
+                            value={wakeTime}
+                            onChange={(v) => { setWakeTime(v); markDirty(); }}
+                            className="w-full relative z-30"
+                         />
+                       </div>
+                     </div>
+
+                     <div className="sm:w-32 w-full flex items-center justify-center gap-2 bg-emerald-500/10 text-emerald-400 rounded-xl p-2.5 border border-emerald-500/20 flex-shrink-0">
+                       <Clock size={18} />
+                       <span className="font-bold whitespace-nowrap">
+                         {durationHours}h {durationMins}min
+                       </span>
+                     </div>
+                  </div>
+                )}
              </div>
 
              {/* Streak */}
@@ -740,6 +627,7 @@ useMemo(() => {
                       dungeons={dungeons}
                       majorDungeons={majorDungeons}
                       includeCompleted
+                      timePerRoom={getSessionUnitMinutes(state)}
                       zIndexClassName="z-[10000]"
                       onSelect={(item) => handleAddTodo(item.name, item.id)}
                       renderTrigger={({ open, toggle, triggerRef }) => (
@@ -954,22 +842,15 @@ useMemo(() => {
                                   {dungeonItem && (
                                     <div className="flex items-center gap-1 shrink-0">
                                       {(() => {
-                                        const timePerRoom = (state.standardSessionMinutes || 25) + (state.includeRestTimeInTasks ? (state.standardRestMinutes || 5) : 0);
+                                        const timePerRoom = getSessionUnitMinutes(state);
                                         const stats = getDungeonHierarchyStats(dungeonItem.id, dungeons || [], timePerRoom);
 
-                                        const formatTime = (mins: number) => {
-                                          if (mins < 60) return <>{Math.floor(mins)}<span className="text-[8px] opacity-70 ml-[0.5px]">m</span></>;
-                                          const h = Math.floor(mins / 60);
-                                          const m = Math.floor(mins % 60);
-                                          return m > 0 
-                                            ? <>{h}<span className="text-[8px] opacity-70 ml-[0.5px]">h</span> {m}<span className="text-[8px] opacity-70 ml-[0.5px]">m</span></>
-                                            : <>{h}<span className="text-[8px] opacity-70 ml-[0.5px]">h</span></>;
-                                        };
+                                        const formatTime = (mins: number) => <DurationText minutes={mins} />;
 
                                         if (stats.isOpenEnded) {
                                           return (
                                             <span className="text-[9px] font-bold text-slate-400 tabular-nums flex items-center shrink-0 font-mono">
-                                              {stats.completedMinutes}<span className="text-[8px] opacity-70 ml-[0.5px]">m</span>
+                                              {formatTime(stats.completedMinutes)}
                                             </span>
                                           );
                                         }
@@ -1069,28 +950,13 @@ useMemo(() => {
                         value={title}
                         onChange={(e) => { setTitle(e.target.value); markDirty(); }}
                         placeholder={format(parseISO(todayStr), 'MMM dd')}
-                        className="w-full bg-transparent text-xs sm:text-sm font-bold text-slate-200 placeholder:text-slate-300 placeholder:font-bold outline-none hover:bg-slate-800/40 focus:bg-slate-800/60 px-2 py-1 rounded-lg border border-transparent focus:border-indigo-500/50 transition-all truncate"
+                        className="w-full bg-transparent font-bold text-slate-200 placeholder:text-slate-300 placeholder:font-bold outline-none hover:bg-slate-800/40 focus:bg-slate-800/60 px-2 py-1 rounded-lg border border-transparent focus:border-indigo-500/50 transition-all truncate"
+                        style={{ fontSize: `${titleFontSize}px` }}
                         title="Journal Title (Click to customize)"
                       />
-                      {title && (
-                        <button
-                          type="button"
-                          onClick={() => { setTitle(''); markDirty(); }}
-                          className="p-1 text-slate-500 hover:text-slate-300 rounded transition-colors shrink-0"
-                          title="Reset to default date title"
-                        >
-                          <X size={12} />
-                        </button>
-                      )}
                     </div>
                   </div>
                   
-                  {saveStatus !== 'idle' && (
-                    <span className="text-[9px] font-black uppercase tracking-widest text-slate-500 shrink-0">
-                      {saveStatus === 'saving' ? 'Saving…' : 'Saved'}
-                    </span>
-                  )}
-
                   <ReflectionHeaderControls
                     reflection={reflection}
                     onSelectTemplate={(text) => { setReflection(text); markDirty(); }}
@@ -1111,7 +977,7 @@ useMemo(() => {
                       }
                     }}
                     onOpenImmersive={() => {
-                      onSave(todayStr, sleepTime, wakeTime, sleepDurationMin, reflection, mood, title);
+                      onSave(todayStr, sleepTime, wakeTime, sleepDurationMin, reflection, mood, title, sleepStatus);
                       onClose();
                       onOpenJournal?.(todayStr);
                     }}

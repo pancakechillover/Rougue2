@@ -44,9 +44,11 @@ interface DatePickerProps {
    * behaviour instead of silently switching to a default boundary.
    */
   timeSettings?: any;
+  /** Optional control rendered above the month grid, inside the popover. */
+  popoverHeader?: React.ReactNode;
 }
 
-export const DatePicker: React.FC<DatePickerProps> = ({ value, onChange, className, minDate, maxDate, children, indicators, nav, timeSettings }) => {
+export const DatePicker: React.FC<DatePickerProps> = ({ value, onChange, className, minDate, maxDate, children, indicators, nav, timeSettings, popoverHeader }) => {
   const [isOpen, setIsOpen] = useState(false);
   const triggerRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -84,7 +86,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({ value, onChange, classNa
         let top = rect.bottom + 8;
         let left = rect.left;
         const popoverWidth = 280;
-        const popoverHeight = 360;
+        const popoverHeight = 420;
         
         // Prevent going off right edge
         if (left + popoverWidth > document.documentElement.clientWidth) {
@@ -238,9 +240,15 @@ export const DatePicker: React.FC<DatePickerProps> = ({ value, onChange, classNa
       {isOpen && createPortal(
         <div 
           ref={popoverRef}
+          data-floating-picker="true"
           style={popoverStyle}
-          className="fixed z-[9999] p-4 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl animate-in fade-in zoom-in-95 duration-200"
+          className="fixed z-[10050] p-4 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl animate-in fade-in zoom-in-95 duration-200"
         >
+          {popoverHeader && (
+            <div className="mb-3 pb-3 border-b border-slate-800">
+              {popoverHeader}
+            </div>
+          )}
           <div className="flex items-center justify-between mb-4">
             <button onClick={handlePrevMonth} className="p-1 hover:bg-slate-800 rounded-lg text-slate-400 hover:text-white transition-colors">
               <ChevronLeft size={20} />

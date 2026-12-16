@@ -2,27 +2,8 @@ import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Edit2, Plus, X, Target, Coins, Zap, Map, Maximize, Minimize } from 'lucide-react';
 import { cn } from '../../lib/utils';
-
-export interface ExpeditionPlan {
-  title: string;
-  description: string;
-  reward: {
-    amount: number;
-    xp: number;
-    shards: number;
-  };
-  tiers: {
-    name: string;
-    requirement: string;
-    reward: {
-      amount: number;
-      xp: number;
-      shards: number;
-    };
-    sessions?: number;
-    deadline?: string;
-  }[];
-}
+import { DurationText } from '../common/DurationText';
+import { ExpeditionPlan, normalizePlan } from '../../lib/expeditionPlan';
 
 interface Props {
   plan: ExpeditionPlan;
@@ -31,7 +12,7 @@ interface Props {
 }
 
 export const ExpeditionPlanPreview: React.FC<Props> = ({ plan: initialPlan, onApply, isDarkTheme }) => {
-  const [plan, setPlan] = useState<ExpeditionPlan>(initialPlan);
+  const [plan, setPlan] = useState<ExpeditionPlan>(() => normalizePlan(initialPlan));
   const [isEditing, setIsEditing] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -52,7 +33,7 @@ export const ExpeditionPlanPreview: React.FC<Props> = ({ plan: initialPlan, onAp
   const addTier = () => {
     setPlan({
       ...plan,
-      tiers: [...plan.tiers, { name: 'New Tier', requirement: '10 sessions', sessions: 10, reward: { amount: 50, xp: 200, shards: 0 } }]
+      tiers: [...plan.tiers, { name: 'New Tier', requirement: 'Complete 250 minutes', targetMinutes: 250, reward: { amount: 50, xp: 200 } }]
     });
   };
 
@@ -160,15 +141,15 @@ export const ExpeditionPlanPreview: React.FC<Props> = ({ plan: initialPlan, onAp
                     value={tier.requirement}
                     onChange={e => updateTier(idx, 'requirement', e.target.value)}
                     className={cn("w-full px-2 py-1 rounded text-[11px] border outline-none", isDarkTheme ? "bg-slate-900 border-slate-600 text-slate-300" : "bg-slate-50 border-slate-300 text-slate-600")}
-                    placeholder="E.g. Complete 10 sessions"
+                    placeholder="E.g. Complete 250 minutes"
                   />
                   <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 mt-2">
-                    <div className="flex items-center gap-1" title="Sessions Required">
+                    <div className="flex items-center gap-1" title="Minutes Required">
                       <Target size={12} className="text-slate-400 shrink-0" />
                       <input 
                         type="number" 
-                        value={tier.sessions || 1} 
-                        onChange={e => updateTier(idx, 'sessions', Number(e.target.value))}
+                        value={tier.targetMinutes ?? 0} 
+                        onChange={e => updateTier(idx, 'targetMinutes', Number(e.target.value))}
                         className={cn("w-14 px-1 py-0.5 rounded text-[11px] sm:text-xs font-mono border outline-none text-center", isDarkTheme ? "bg-slate-900 border-slate-600 text-rose-400" : "bg-slate-50 border-slate-300 text-rose-600")}
                         min="1"
                       />
@@ -200,8 +181,8 @@ export const ExpeditionPlanPreview: React.FC<Props> = ({ plan: initialPlan, onAp
                   <div className="flex items-start justify-between gap-2">
                     <h6 className={cn("text-xs font-bold", isDarkTheme ? "text-slate-200" : "text-slate-800")}>{tier.name}</h6>
                     <div className="flex flex-col items-end gap-1 shrink-0">
-                      {(tier.sessions !== undefined) && (
-                        <div className="flex items-center gap-1.5" title="Sessions Required"><Target size={10} className="text-rose-400" /><span className="text-[10px] font-mono text-rose-500 font-bold">{tier.sessions || 1}</span></div>
+                      {(tier.targetMinutes !== undefined && tier.targetMinutes > 0) && (
+                        <div className="flex items-center gap-1.5" title="Minutes Required"><Target size={10} className="text-rose-400" /><span className="text-[10px] font-mono text-rose-500 font-bold"><DurationText minutes={tier.targetMinutes} /></span></div>
                       )}
                       <div className="flex items-center gap-1.5" title="Gold Reward"><Coins size={10} className="text-amber-400" /><span className="text-[10px] font-mono text-amber-500">{tier.reward.amount}</span></div>
                       <div className="flex items-center gap-1.5" title="XP Reward"><Zap size={10} className="text-indigo-400" /><span className="text-[10px] font-mono text-indigo-500">{tier.reward.xp}</span></div>

@@ -855,7 +855,7 @@ const SageInterface: React.FC<SageInterfaceProps> = ({ state, setState }) => {
                 msg.role === 'user' ? "flex-row-reverse" : "flex-row"
               )}>
                 <span className="text-[9px] font-bold text-slate-600 uppercase tracking-widest shrink-0">
-                  {msg.role === 'user' ? 'Scholar' : 'Emerald Sage'} • {new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  {msg.role === 'user' ? 'Scholar' : 'Emerald Sage'} • {new Date(msg.timestamp).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false })}
                 </span>
                 
                 <div className="flex items-center gap-1.5">

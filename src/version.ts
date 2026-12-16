@@ -1,6 +1,6 @@
-export const APP_VERSION = 'v9.7.5';
-export const LAST_UPDATE_DATE = '2026-10-31';
-export const LAST_UPDATE_TIME = '17:05:00';
+export const APP_VERSION = 'v1.1.3';
+export const LAST_UPDATE_DATE = '2026-12-16';
+export const LAST_UPDATE_TIME = '13:40:00';
 
 export interface ReleaseLog {
   version: string;
@@ -11,6 +11,450 @@ export interface ReleaseLog {
 }
 
 export const RELEASE_HISTORY: ReleaseLog[] = [
+  {
+    version: 'v1.1.3',
+    date: '2026-12-16',
+    time: '13:40:00',
+    title: 'Version 1.1.3 - Light Theme Icon & Coin Color Calibration',
+    items: [
+      { category: 'Theme Icons', description: 'Restored bright golden Coins (#f59e0b / #d97706 in Warm) across HeaderTimerBar, StopwatchPanel, and Explore chest/stats instead of muddy brown .ld-amber or washed-out yellow.' },
+      { category: 'Contrast', description: 'Calibrated .ld-* accents (matching theme primaries in Daylight/Warm/Candy) and darkened dark-mode pastel -400 icon/accent tokens across light themes while keeping icons inside solid dark buttons bright.' }
+    ]
+  },
+  {
+    version: 'v1.1.2',
+    date: '2026-12-16',
+    time: '13:15:00',
+    title: 'Version 1.1.2 - Top Header & Quick Switch Fit Polish',
+    items: [
+      { category: 'Header', description: 'Made HeaderTimerBar flexibly shrink its text input and optional badges cleanly before colliding with WorkstationStatusChip or the LV/XP stats bar at 1280px laptop widths.' },
+      { category: 'Explore', description: 'Expanded Quick Switch Favorites list height slightly so starter presets display cleanly without partial bottom-card clipping.' }
+    ]
+  },
+  {
+    version: 'v1.1.1',
+    date: '2026-12-16',
+    time: '13:05:00',
+    title: 'Version 1.1.1 - Ledger & Stopwatch Visual Overhaul',
+    items: [
+      { category: 'Contrast', description: 'Added theme-safe .ld-* color tokens in index.css and eliminated all pale *-200/300 button/banner contrast failures across light themes (Daylight, Warm, Candy), including Paused banners, Stop buttons, and bound Expedition pills.' },
+      { category: 'Ledger', description: 'Expanded LedgerView to full viewport width matching all peer views, replaced all native <select> and date inputs with shared DatePicker, PopoverPortal, TagBadge, and swatch pickers, added an inline 24h Day Timeline bar, and turned rows into clean click-to-edit entries.' },
+      { category: 'Explore & Header', description: 'Refined HeaderTimerBar into a lightweight native header strip with the mini Expedition progress bar restored, unwrapped StopwatchPanel from its double-nested card, and swapped the Pomodoro-only right column panel for Quick Switch Favorites in Stopwatch mode.' },
+      { category: 'Analytics & Rituals', description: 'Added an interactive SVG Category Donut alongside tag drill-down in LedgerAnalyticsPanel, taller 24h ribbons with gridlines and legend, theme-aware Recharts tooltips, and a compact collapsible Ledger Settlement triage card in End of the Day.' }
+    ]
+  },
+  {
+    version: 'v1.1.0',
+    date: '2026-12-15',
+    time: '15:35:00',
+    title: 'Version 1.1.0 - Lyubishev Time Ledger & Universal Stopwatch',
+    items: [
+      { category: 'Ledger', description: 'Added standalone Ledger page to desktop sidebar and 6-tab mobile bottom bar with time-point chain logging, inline time ripple editing, mixed-interval splitting, shorthand paste, and personal analytics (24h ribbons, category-to-tag drill-down, coverage trend, weekly comparison, and outputs log).' },
+      { category: 'Timer', description: 'Replaced the global top header focus slot with a persistent Toggl-style HeaderTimerBar (activity input, Category/Tag picker, optional Expedition binding, and live Stopwatch controls). Explore now supports Stopwatch (count-up) and Countdown (Pomodoro) modes, Favorites quick-switch, and idle detection.' },
+      { category: 'Economy', description: 'General/misc stopwatch activities log straight to the Ledger with zero coins or chest popups; focus coins (1/min) are awarded only when an Expedition is actively bound. Pausing for 1 minute or longer automatically records a separate Pause entry in the Ledger.' },
+      { category: 'Categories & Tags', description: 'Introduced freely editable Categories (defaulting to Work, Study, Life, Leisure, Social, Sleep, Drift) with two-way Tag linkage and automatic Dungeon tag/category inheritance.' },
+      { category: 'Import & Rituals', description: 'Added in-browser .xlsx Lyubishev workbook import (imported ledger takes precedence on conflicting dates while preserving legacy history) and integrated Start of the Day wake anchors and End of the Day ledger settlement + Save & Sleep Now.' }
+    ]
+  },
+  {
+    version: 'v1.0.6',
+    date: '2026-12-14',
+    time: '18:06:53',
+    title: 'Version 1.0.6 - Settings Search Anchor Fix',
+    items: [
+      { category: 'Settings', description: 'Renamed the Reward Log search anchor from settings-vault to setting-vault so Settings search highlights the section properly and matches the anchor convention checked by tests.' }
+    ]
+  },
+  {
+    version: 'v1.0.5',
+    date: '2026-12-14',
+    time: '17:47:14',
+    title: 'Version 1.0.5 - Cleanup & Dropdown Polish',
+    items: [
+      { category: 'Internal', description: 'Removed four unreferenced legacy files left behind after the v1.0 simplification: TalentIcon (and the empty talents directory), RewardModal, WorkstationHeaderControls, and the empty timerStore stub.' },
+      { category: 'Journal', description: 'The Reflection Templates dropdown no longer slides off the left edge of narrow screens. It now renders through the shared PopoverPortal, clamping itself inside the viewport next to the Templates button, and closes on Escape or any click outside it.' }
+    ]
+  },
+  {
+    version: 'v1.0.4',
+    date: '2026-12-13',
+    time: '23:58:24',
+    title: 'Version 1.0.4 - Tidy Logs, Honest Sessions',
+    items: [
+      { category: 'Mobile', description: 'The login modal now fits narrow phones: tighter padding, smaller headings, and a wrapping captcha row so the image and input no longer get clipped.' },
+      { category: 'Mobile', description: 'Start of the Day, End of the Day and Journal are now true full-page views: the floating bottom bar is hidden, and the Save button no longer sits behind it. The End of the Day editor also follows the visual viewport, so the iPad keyboard no longer leaves a black band under the page.' },
+      { category: 'Timer', description: 'Pausing and resuming no longer leaves the paused minutes inside the recorded session. A finished focus block is always startTime + focusDuration; rest is excluded from its endTime.' },
+      { category: 'Recent Sessions', description: 'While a focus is running (including while paused) Recent Sessions shows a live row with the start time, goal and planned focus/rest. It is not written to history and does not affect totals or exports.' },
+      { category: 'Vault', description: 'The old sidebar Vault is now Settings → Log → Reward Log, with its three compartments shown as a Settings-style list. Old /vault links and in-app shortcuts redirect there.' },
+      { category: 'Record', description: 'Desk Intervals in Time Breakdown can be removed again: a manual interval is deleted, an auto interval is hidden from this view without deleting its focus sessions.' },
+      { category: 'Dashboard', description: 'The Recent 7 / This Week switch now lives inside the date picker instead of a separate dropdown next to it.' },
+      { category: 'Settings', description: 'The Saving… / Saved labels are gone from the Start of the Day and End of the Day headers; autosave still runs silently.' }
+    ]
+  },
+  {
+    version: 'v1.0.3',
+    date: '2026-12-12',
+    time: '10:06:43',
+    title: 'Version 1.0.3 - No-Sleep Nights',
+    items: [
+      { category: 'Sleep', description: 'Sleep Tracker can now record an all-nighter or a night of insomnia instead of forcing a fake bedtime. Both the Start of Day card and the Stats editor offer Slept, All-nighter and Insomnia; the two no-sleep states save 0h and leave bedtime and wake time empty.' },
+      { category: 'Visual', description: 'A no-sleep night shows as a short red tick at 0h on the Sleep Duration chart, with a 0h label and a Status row in the tooltip. The Sleep Times chart leaves that night blank because there is no bedtime to plot; the calendar still marks the day as tracked.' },
+      { category: 'Data', description: 'DailyLog.sleepStatus is optional and defaults to "slept" for every existing record, so old saves, cloud sync and the demo data keep working without a migration.' }
+    ]
+  },
+  {
+    version: 'v1.0.2',
+    date: '2026-12-11',
+    time: '20:02:00',
+    title: 'Version 1.0.2 - Vault Hygiene',
+    items: [
+      { category: 'Data', description: 'Inventory ids that no longer resolve to a card in either reward pool are now stripped on load. A retired coin card, or any card deleted in the pool editor, used to leave a dead id behind that every cloud sync carried around forever; now the list heals itself every time the app starts.' },
+      { category: 'Data', description: 'The Vault counters were never affected — they read their own tallies (Talent Scrolls, medals, Double XP cards), not the inventory list. This cleanup changes nothing on screen; it just stops dead ids from riding along in the save.' }
+    ]
+  },
+  {
+    version: 'v1.0.1',
+    date: '2026-12-11',
+    time: '19:43:00',
+    title: 'Version 1.0.1 - Your Own Chest Rhythm',
+    items: [
+      { category: 'Economy', description: 'How often a reward chest opens is now a setting instead of a hard-wired 25 minutes. Settings → Timer → Session Reward Settings has a "Reward Chest Interval" field: a 90-minute session opens floor(90 / interval) chests, never fewer than one. Short intervals mean more, smaller choices; long ones mean fewer, bigger hauls.' },
+      { category: 'Economy', description: 'This does not touch the payout. Gold and XP are still focused minutes x rate, so changing the chest interval never changes how much a minute is worth — only how often you get to pick a card.' },
+      { category: 'Visual', description: 'The Economy Expectation modal now models one chest at your configured interval instead of a fixed "per 25-minute session", and it reads the live per-minute rates rather than the deleted developer overrides.' },
+      { category: 'Internal', description: 'MINUTES_PER_ROOM is now LEGACY_MINUTES_PER_SESSION, because it no longer describes anything the app measures — it converts old session counts to minutes (completed sessions, old targets, old daily goals, old expedition plans). The chest rhythm got its own named constant.' }
+    ]
+  },
+  {
+    version: 'v1.0.0',
+    date: '2026-12-11',
+    time: '19:15:00',
+    title: 'Version 1.0.0 - The Simplified Economy',
+    items: [
+      { category: 'Economy', description: 'Gold is now one coin per focused minute. Rest minutes earn nothing, and no multiplier, buff or dice roll touches the payout. The rate is adjustable in Settings for anyone who wants a different pace.' },
+      { category: 'Economy', description: 'Expeditions no longer hand out 100 coins by default. A new expedition starts with no reward attached; add one only when it means something.' },
+      { category: 'Economy', description: 'Coin cards are gone from the reward pool (double coins, percentage bonuses). They multiplied a number that is no longer multiplied. Existing copies are cleaned out of the pool on load so nothing dead keeps dropping.' },
+      { category: 'Talent Tree', description: 'The Talent Tree, the shard economy, the crit roll and the talent-triggered popups are gone. Talent Scrolls are still granted at every level-up and kept in the Vault, but nothing consumes them yet.' },
+      { category: 'Quests', description: 'Quests and achievements are removed along with their board, bulk-claim modal and notification settings. Expeditions are the only long-form goal now.' },
+      { category: 'Economy', description: 'XP follows the same rule as gold: one XP per focused minute, adjustable in Settings, fixed or random. A 50-minute session pays exactly twice a 25-minute one — the old "standard session" block multiplier and its random 50-150 roll are gone.' },
+      { category: 'Settings', description: 'Time-Based Calculation is removed. Standard focus/rest duration and the "count rest time as task time" switch no longer exist: a session unit is 25 minutes wherever a number has to be quoted, and rest minutes never count as work. Session Reward Settings now holds both per-minute rates, Fixed or Random, integers only.' },
+      { category: 'Settings', description: 'The daily progress goal is minutes instead of a session count, defaulting to 200. Old saves are converted once (sessions × 25) so the numbers on screen do not jump.' },
+      { category: 'Settings', description: 'Settings search stopped pointing at things that no longer exist: the Time-Based Calculation entry was a link to a deleted block, and the heatmap entry pointed at a panel that moved to the Record page. A test now cross-checks every entry against the sections that actually render, so a deleted block cannot leave a dead result behind again.' },
+      { category: 'Explore', description: 'Expedition plan tiers are measured in minutes (targetMinutes) instead of a session count. Plans from older Sage prompts still load: a session count is converted at 25 minutes per session, so an old "14 sessions" tier becomes 350 minutes instead of being read as 14.' },
+      { category: 'Data', description: 'AppState.dailySessions is now dailyFocusMinutes. The field had been holding minutes for a while while its name said sessions; a v5 migration moves the value and drops the old key.' },
+      { category: 'Visual', description: 'Every duration on screen now reads as hours and minutes once it passes an hour ("3h20m", never "200m"), and the digits are bold while the h/m units are lighter. One component renders all of it, so the expedition rows, the timer header, session lists and stat cards finally agree.' },
+      { category: 'Data', description: 'Saves are migrated once on load: retired fields (quests, talent state, coin buffs, the whole Time-Based set, the per-session dev overrides) are deleted rather than parked, retired reward cards are filtered out of both pools, and the goal is converted to minutes.' },
+      { category: 'Developer', description: 'New Developer Panel action: Clear Expedition Coin Rewards. Expeditions created before this release still carry the old 100-coin default, and clearing them one by one is tedious, so this sweeps every expedition and major dungeon in one pass and reports how many payouts it found first. XP, text and item rewards are left alone.' }
+    ]
+  },
+  {
+    version: 'v9.9.8',
+    date: '2026-12-11',
+    time: '00:15:00',
+    title: 'Version 9.9.8',
+    items: [
+      { category: 'Record', description: 'Switching the day while a journal draft was open wrote that draft onto the newly selected day. The editing session is now pinned to the day it was opened on, and moving the picker saves the draft to its own day and exits the editor.' },
+      { category: 'Record', description: 'Heatmap popovers can now set the mood directly: five faces, one click, without touching the rating or reflection for that day.' },
+      { category: 'Record', description: 'Heatmap popovers also show how much of the agenda for that day got done.' },
+      { category: 'Explore', description: 'New view-settings menu on the Expedition page: hide tags (also hidden in the Agenda) and hide finished tasks. The panel hides itself with a short explanation when everything is filtered out.' },
+      { category: 'Explore', description: 'The Expedition page remembers which goals and tasks were expanded. Collapsing a branch used to be undone on the next render, so it never stuck, let alone survived a reload.' },
+      { category: 'Agenda', description: 'The agenda existed twice — one copy inside the dashboard panel and another inside Start of the Day — and every fix had to be made twice. Both now share a single implementation, and the completion rule (ticking a row is not finishing an expedition) lives in one place.' }
+    ]
+  },
+  {
+    version: 'v9.9.7',
+    date: '2026-12-02',
+    time: '19:15:00',
+    title: 'Version 9.9.7',
+    items: [
+      { category: 'Record', description: 'Added direct Edit Interval, Edit Session, inline session previews, and View All Sessions buttons inside Time Breakdown ring popovers across Day, 7 Days, 30 Days, and All Time.' },
+      { category: 'Explore', description: 'Fixed Recent Sessions CSV export and Filter matching: exports only filtered records when any filter is active (otherwise all records), and includes all descendant sub-dungeons when filtering by a Major or parent Dungeon.' }
+    ]
+  },
+  {
+    version: 'v9.9.6',
+    date: '2026-12-02',
+    time: '00:48:30',
+    title: 'Version 9.9.6',
+    items: [
+      { category: 'Explore', description: 'Moving a tier could break the tree: the guard that rejects illegal destinations treated the returned object as a boolean, so it never blocked anything. The picker also listed the sub-tiers of the item being moved, and moving into one created a parent/child loop that made both tasks vanish from the list.' },
+      { category: 'Explore', description: 'Illegal moves are now rejected with a reason instead of silently doing nothing, and the destination list no longer offers the descendants of the item being moved, or anything below Tier 3.' }
+    ]
+  },
+  {
+    version: 'v9.9.5',
+    date: '2026-12-01',
+    time: '22:58:10',
+    title: 'Version 9.9.5',
+    items: [
+      { category: 'Record', description: 'Removed the invented "Unlocated" band added in 9.9.3. A day with no located focus draws its tag ring on its own again, with no extra category, hub label or legend line.' },
+      { category: 'Record', description: 'Fixed days whose only location comes from an empty desk interval (presence but zero focus) being treated as located, which left the ring grey instead of showing tags.' },
+      { category: 'Record', description: 'In the 7-Day dial, the popover action now reads "Return to Day" and opens that date in the Day view.' },
+      { category: 'Record', description: 'Desk Intervals gained an Auto button: it fills locations that were never recorded, using where each tag is usually logged. Shown in Day view and in 7 Days once a day is focused.' }
+    ]
+  },
+  {
+    version: 'v9.9.4',
+    date: '2026-12-01',
+    time: '21:35:41',
+    title: 'Version 9.9.4',
+    items: [
+      { category: 'Record', description: 'The outer and inner rings of Time Breakdown are now the same width, so the two layers read as one unit. The gap between them, not the stroke weight, is what separates location from tag.' }
+    ]
+  },
+  {
+    version: 'v9.9.3',
+    date: '2026-12-01',
+    time: '21:18:04',
+    title: 'Version 9.9.3',
+    items: [
+      { category: 'Record', description: 'Time Breakdown no longer drops minutes that were logged without a location. A day that is only partly located now gets a neutral "Unlocated" band on the outer ring, and the tags of those minutes are drawn on the inner ring instead of vanishing.' },
+      { category: 'Record', description: 'Same fix for the 30-Day and All-Time rings, which used to stop short of a full circle and hid every tag family that only appeared in unlocated time.' }
+    ]
+  },
+  {
+    version: 'v9.9.2',
+    date: '2026-12-01',
+    time: '16:49:30',
+    title: 'Version 9.9.2',
+    items: [
+      { category: 'Record', description: 'Fixed the Time Breakdown ring going blank when the location layer had no data: the tag ring is drawn on its own instead of disappearing with the empty location ring, in the 7-Day dial, 30-Day and All-Time views.' }
+    ]
+  },
+  {
+    version: 'v9.9.1',
+    date: '2026-12-01',
+    time: '16:37:38',
+    title: 'Version 9.9.1',
+    items: [
+      { category: 'Explore', description: 'Bulk import now also catches rows inside the same paste that overlap each other, keeping the earlier row and flagging the later one instead of writing both.' }
+    ]
+  },
+  {
+    version: 'v9.9.0',
+    date: '2026-12-01',
+    time: '16:23:15',
+    title: 'Version 9.9.0',
+    items: [
+      { category: 'Explore', description: 'Added Bulk Session Import: paste from Excel/CSV/Markdown or load a file, with automatic header detection for both the session sheet and a time-log sheet, per-row objective override, overlap detection against existing records, and an optional XP/Gold grant toggle.' },
+      { category: 'Explore', description: 'Import reads 12-hour and Chinese clock styles (下午2点半, 9点, 1435), single-cell spans (14:00-14:45, 下午2点到3点半), spoken durations (半小时, 一个半小时) and a 分心 column listing internal/external/unavoidable kinds.' },
+      { category: 'Settings', description: 'Added an optional 24-hour clock used by every time picker, session row and timestamp in the app.' },
+      { category: 'Record', description: 'Restored Routine pause: pausing a task pauses the routines under it, with their resets and to-dos held until it resumes.' },
+      { category: 'Dungeons', description: 'Fixed the "Invalid Input" error that blocked every task edit on saves whose tasks carry totalSessions instead of targetMinutes.' }
+    ]
+  },
+  {
+    version: 'v9.8.1',
+    date: '2026-12-01',
+    time: '01:00:00',
+    title: 'Version 9.8.1',
+    items: [
+      { category: 'Record', description: 'Fixed Routine Tracker cell editor, weekly/monthly views, detail completion rates, and upgraded cell backfilling to log full standard sessions.' },
+      { category: 'Explore', description: 'Added Default Location binding on tasks/routines with automatic top-bar check-in, timer-start location prompt, and ±1h check-in/out session snapping.' },
+      { category: 'Record', description: 'Refined Time Breakdown dual-ring size, separated Cool Brand Location colors from vivid Tag colors, and kept unlocated historical sessions out of default Home blocks.' }
+    ]
+  },
+  {
+    version: 'v9.8.0',
+    date: '2026-11-30',
+    time: '12:15:00',
+    title: 'Version 9.8.0',
+    items: [
+      { category: 'Record', description: 'Merged Tag Breakdown and Workstation Tracker into a unified Time Breakdown panel with Day 24h Clock, 7-Day Dial (smooth 1/7 single-day extraction), 30-Day / All-Time proportional rings, and interactive Daily Trend.' },
+      { category: 'Record', description: 'Added automatic On-Desk interval inference from adjacent same-location focus sessions (configurable 15/30/45/60m merge gap), manual interval priority with zero double-counting, and 3-level editing (intervals, individual session location, and location library).' },
+      { category: 'Explore', description: 'Added a lightweight Session Location pill beside the timer (defaults to active check-in or last used location) and migrated sessions to record exact start and end times across focus and rest.' },
+      { category: 'Explore', description: 'Redesigned Bulk Session Manage (Backfill & Manage tabs with distraction counters), added Start/End/Focus auto-calc helpers in Edit Session, and added pagination and filter persistence in Recent Sessions.' },
+      { category: 'Dungeons', description: 'Split target-time input into hours and minutes, preserved accumulated time when a task first becomes a parent, and synced parent open-ended status with child tasks.' }
+    ]
+  },
+  {
+    version: 'v9.7.24',
+    date: '2026-11-29',
+    time: '01:25:00',
+    title: 'Version 9.7.24',
+    items: []
+  },
+  {
+    version: 'v9.7.23',
+    date: '2026-11-29',
+    time: '01:05:00',
+    title: 'Version 9.7.23',
+    items: []
+  },
+  {
+    version: 'v9.7.22',
+    date: '2026-11-28',
+    time: '21:33:00',
+    title: 'Version 9.7.22',
+    items: []
+  },
+  {
+    version: 'v9.7.21',
+    date: '2026-11-28',
+    time: '21:00:00',
+    title: 'Version 9.7.21',
+    items: []
+  },
+  {
+    version: 'v9.7.20',
+    date: '2026-11-28',
+    time: '20:56:00',
+    title: 'Version 9.7.20: A Tool For The Doubles',
+    items: [
+      { category: 'New', description: 'Settings → Developer → Session Audit. It reads the whole history and lists every group of records that are the same run of the timer written twice: same dungeon, same study block, seconds apart, each with its own random coins and its own reward. Each group shows which copy is kept — the oldest — and what the extras earned, so the list can be checked before anything is touched. Remove one group, or all of them at once; both ask first.' },
+      { category: 'Change', description: 'The audit keeps the oldest copy of each group and deletes the rest, which is the only order that makes sense: the first report is the session that happened, the ones after it are the timer talking twice. About thirty seconds counts as the same run — wide enough for the second report to arrive after a remount, far too narrow to catch honest back-to-back sessions. A rest that got counted differently (28 minutes logged for a 25 minute block) is still the same run; a different dungeon or a different study length never is.' },
+      { category: 'Expedition', description: 'Deletion goes through the bulk path even for a single record, because that is the one that reverses dungeon progress and completion rewards in the same pass. Deleting one at a time recomputes the same dungeon from a copy that is already stale, and the counter drifts. Eleven tests pin the grouping: pairs, triples, another dungeon, another length, the window anchored on the first copy rather than the previous one, unsorted input, unusable timestamps.' },
+      { category: 'Fix', description: 'This is the cleanup half of 9.7.19. That release stopped the timer from recording a run twice; it could not do anything about the doubles already in the save. Running the audit on an 866 session history finds 37 groups and 42 extra records, and removing them leaves the save consistent: XP, gold, dungeon counters and the streak all go back with the records.' }
+    ]
+  },
+  {
+    version: 'v9.7.19',
+    date: '2026-11-28',
+    time: '20:28:00',
+    title: 'Version 9.7.19: One Run, One Session',
+    items: [
+      { category: 'Fix', description: 'The same focus session was being recorded twice, seconds apart, with identical dungeon and length but different random coins — the duplicate rows in Recent Sessions that nobody could reproduce. A session ends when the countdown reaches zero, and the timer can reach zero more than once for one run: its countdown effect is rebuilt whenever the completion callback changes identity, and the fullscreen portal unmounts and remounts the timer entirely. Each of those paths reported finishing again. The guard that was supposed to catch it fingerprinted the call and included the distraction counters, which the first completion zeroes — so the second call always looked like a different session and went straight through.' },
+      { category: 'Expedition', description: 'Completion now asks the history instead: is there already a session for this dungeon, this length, within five seconds of now? If there is, the repeat is dropped before it can award XP, coins, a chest or a reward. Distractions are deliberately not part of that comparison; they are the one thing that changes between the two reports of the same run. Nine tests pin what counts as a duplicate and what does not — another dungeon, another length, the same length twenty minutes later, a missing focus length, free study, an unusable timestamp.' },
+      { category: 'Fix', description: 'Deleting a record could take the whole app down with "Cannot read properties of null (reading \'type\')". Deleting reverses XP, and when the reversal pushes the level back, the rollback asks getDefaultRewardForLevel what that level paid — a function that returns null for every level that grants no talent scroll, which is most of them. The null was read without a check, so the error boundary caught it and replaced the entire page. It needs a session worth more XP than the level currently holds, which is why it looked random; both the single and the bulk path are guarded now, along with blank reward rows left behind by the dungeon and level editors.' },
+      { category: 'Fix', description: 'Deleting also undid things twice, and in the bulk path it undid the wrong amount. The dungeon half of the reversal was being written from inside the state updater — which React runs twice under StrictMode, and which also lands after the state half has already been calculated, so a dungeon completed by the deleted session never gave its completion reward back. Both paths now work the numbers out first and hand over finished values, the same way the session editor does.' },
+      { category: 'Change', description: 'The error screen opens its diagnostics by default and the "Inspect" affordance is gone — it was a second click to see the only part of that card worth reading. The panel now shows the real stack as well as the component stack, so the next report names a file and a line instead of just "something broke".' }
+    ]
+  },
+  {
+    version: 'v9.7.18',
+    date: '2026-11-28',
+    time: '20:03:00',
+    title: 'Version 9.7.18: The Newest Is Not The Last',
+    items: [
+      { category: 'Fix', description: 'The note box under the timer was writing to the last row of the session list, on the assumption that the last row is the newest session. It is not. The list is kept in the order sessions were added, so a session that was finished earlier and edited later sits behind one that was never edited at all — the note typed into the timer landed on a session from two days ago while the one just finished stayed empty. Both note boxes now ask for the newest session by timestamp, and prefer the session the timer actually stamped when it finished if that one is not older.' },
+      { category: 'Fix', description: 'The other half of the same pair: editing a note in Edit Session updated the session and the journal, but never the note box, which went on showing whatever draft was in it from before. The box is now written back whenever the session it belongs to is edited, from the session editor and from a day save alike, and only when the text actually differs — an untouched box is not disturbed mid-sentence.' },
+      { category: 'Change', description: 'The order was checked against a real save rather than assumed: 866 sessions, first row older than the last, which is exactly the case the old assumption breaks on. Seventeen tests cover the note contract now, four of them on which session a note box should write to — unsorted rows, a missing finish stamp, a check-in created after the session it refers to, and an empty history.' }
+    ]
+  },
+  {
+    version: 'v9.7.17',
+    date: '2026-11-28',
+    time: '18:57:00',
+    title: 'Version 9.7.17: A Date Is Not A Number',
+    items: [
+      { category: 'Fix', description: 'Edit Session could change a session\'s start time, but only the time moved. Every day-based view reads a session\'s day from `assignedDateStr`, a stamp pinned when the session is finished, and the editor never touched it — so redating a session to yesterday left the routine grid with a check mark on today and nothing on yesterday. The stamp is re-pinned whenever an edit crosses a day boundary, and only then: a session deliberately assigned to yesterday and worked on today keeps its assignment when its hour changes.' },
+      { category: 'Expedition', description: 'A routine\'s progress is a counter that gets zeroed at the boundary, not a lifetime total, so a session leaving today has to leave the counter with it. Redating a routine session to yesterday used to leave the routine reading as done today — the counter took the change as zero because the dungeon had not changed. It now steps back by the session\'s weight when the session leaves the current period, and forward when one arrives, on the same boundary hour the reset sweep uses. Weekly and monthly routines work off their own anchors.' },
+      { category: 'Fix', description: 'The dungeon counters were being updated from inside a state updater, and React runs an updater twice under StrictMode. Every edit therefore landed twice: changing a 25 minute session to 50 added 1.67 blocks instead of 0.83, and the redate above emptied a counter of 2 instead of stepping it to 1. The counters are now computed once in the handler and handed over as absolute targets, which cannot be applied twice.' },
+      { category: 'Record', description: 'A session moved to another dungeon now also only counts against the two dungeons involved when it was actually inside the receiving or leaving period, so carrying an old session into a routine no longer inflates the counter that was already reset. Eight tests pin the period arithmetic: the boundary hour, the "a reset before the boundary belongs to the day that is ending" shift, and the weekly and monthly anchors.' }
+    ]
+  },
+  {
+    version: 'v9.7.16',
+    date: '2026-11-28',
+    time: '18:44:00',
+    title: 'Version 9.7.16: One Note, Kept In Two Places',
+    items: [
+      { category: 'Fix', description: 'Editing a session\'s study note changed the session and nothing else. The journal was a separate copy that happened to be written once, when the session finished, so re-typing the note in Edit Session looked like it had been thrown away: the WYSIWYG text on the record card and in the journal still showed the old words. The note and its "- 17:15 - 30m - Admax 导出功能 - ..." bullet are now the same text in both directions, and the bullet travels with the session — retime it, lengthen it or move it to another dungeon and the old line is replaced instead of a second one appearing beside it.' },
+      { category: 'Fix', description: 'The line parser only understood 14:35 and 02:35 PM. The app spells the clock with toLocaleTimeString, which under a Chinese locale is 下午02:35, so on this machine not one bullet matched and every sync attempt silently did nothing. The day period before the digits and AM/PM after them are both accepted now, and the two are compared after whitespace normalisation.' },
+      { category: 'Journal', description: 'The other direction: saving a day reads its bullets back into the sessions they belong to, so typing straight into the journal is an equal way to edit a note. A bullet that was deleted is deliberately not read as "clear this note" — deleting a line is one keystroke away and losing the note with it was not what anybody asked for. Two sessions that start in the same minute keep their own text; the clock alone is only trusted when it is unambiguous.' },
+      { category: 'Change', description: 'The bullet format used to be built in three places — the timer\'s note box, the explore page\'s note box, and the session editor — and the third one forgot. There is one module now (lib/sessionJournalSync.ts) and the two note boxes no longer touch dailyLogs at all: they write the note to the session and the session mirrors it. Thirteen tests pin the format and both directions.' }
+    ]
+  },
+  {
+    version: 'v9.7.15',
+    date: '2026-11-28',
+    time: '18:18:00',
+    title: 'Version 9.7.15: The Second Half Of A Fix',
+    items: [
+      { category: 'Fix', description: 'The Efficiency caption sat two pixels to the right of every other left edge on the daily record card. The padding behind it was removed once already, but the card renders that caption twice — once as a label in the summary, once as the heading of the editor — and the earlier edit matched only the first, indented copy. The editor copy kept its padding, which is the one users see while editing. Both are flush now, together with the Feelings caption, the mood chips and the title icon: same left edge, no padding, no border.' }
+    ]
+  },
+  {
+    version: 'v9.7.14',
+    date: '2026-11-28',
+    time: '18:08:00',
+    title: 'Version 9.7.14: Selection Without Clipping',
+    items: [
+      { category: 'Fix', description: 'The selected mood chip was enlarged by five percent, and its row scrolls horizontally — a scroll container clips the other axis too, so the top of the chip was sliced flat. The selection is drawn as an inset outline two pixels inside the button now, in the mood\'s own colour: nothing leaves the button box, so nothing can be cut, and the chip keeps its full rounded corner.' },
+      { category: 'Change', description: 'The Saving… / Saved readout next to the Back button is gone. The entry saves on its own and does not need a status line to say so.' }
+    ]
+  },
+  {
+    version: 'v9.7.13',
+    date: '2026-11-28',
+    time: '17:34:00',
+    title: 'Version 9.7.13: The Heading Outranks The Entry',
+    items: [
+      { category: 'Fix', description: 'Journal titles were pinned at 12px while the entry body defaulted to 14px and could be raised to 18, so on the record card the entry was larger than its own heading. The heading is now derived from the body size instead of hard-coded — two points above it, floor 13, ceiling 20 — which means 16/14 at the default and 20/18 at the largest body. Applied to the record card, the fullscreen journal, the daily summary and the start of day page, and to the read-only title on the card as well.' },
+      { category: 'Fix', description: 'A larger heading left less room in the record card, where the title shares one row with the template and export buttons. The row now wraps: the title takes the full width and the controls move to a second, right-aligned row instead of the title being cut off with an ellipsis.' }
+    ]
+  },
+  {
+    version: 'v9.7.12',
+    date: '2026-11-28',
+    time: '17:18:00',
+    title: 'Version 9.7.12: The Demo Speaks Like A Student',
+    items: [
+      { category: 'Change', description: 'The preview dataset was written in the voice of a conference bio — "Evaluate needle-in-a-haystack recall across sparsity ratios", "Fixed lock contention in concurrent subscriber registry". Every name and description is rewritten short and plain, in Chinese, around a biology student finishing a thesis: 跑第三批细胞 / 前一天复苏，别忘了, 整理 WB 条带 / 灰度值导出来算比值, 背单词 / 25 分钟，别开手机. Tags followed — 论文, 代码, 运动, 文献, 写稿, 画画, 英语, 旧课.' },
+      { category: 'Change', description: 'The seeded journals were four tidy markdown sections per day with emoji headings. They are now five uneven first-person entries, reused across the fortnight: "早上五公里，回来洗个澡就开始干活，一上午是这周状态最好的。下午计数又数错一次，重来。烦，但也就那样。" Session notes, reward vouchers, shop items, the gacha pools, the fellowship chat and the Sage conversation follow the same rule — one clause, no adjectives.' },
+      { category: 'Change', description: 'Workstation locations are 实验室 / 图书馆 / 家, and the saved reflection templates are 常规复盘 / 3-2-1 / KISS 复盘 so the journal template picker matches the language of the entries it fills.' }
+    ]
+  },
+  {
+    version: 'v9.7.11',
+    date: '2026-11-28',
+    time: '16:51:00',
+    title: 'Version 9.7.11: Demo Data On The Right Scale',
+    items: [
+      { category: 'Fix', description: 'The preview dataset wrote its daily efficiency as a percentage — 82, 87, 92 — into a field the app stores on a five-point scale, so every seeded day rendered as a number between 1640% and 1840% and the journal panel showed it at headline size. The seed now converts before storing, and keeps the percentage only for the sentence inside the reflection, which reads "Maintained 82% efficiency" either way.' }
+    ]
+  },
+  {
+    version: 'v9.7.10',
+    date: '2026-11-28',
+    time: '16:47:00',
+    title: 'Version 9.7.10: One Less Cross',
+    items: [
+      { category: 'Change', description: 'The small X that sat between the journal title and the Templates button is gone. It cleared the title so the date placeholder came back, but an emptied title already reads as the date, and the button crowded the one row where the title, the templates and the export controls meet. Removed from all four places that draw a journal title: the fullscreen journal, the daily record card, the daily summary and the start of day page.' }
+    ]
+  },
+  {
+    version: 'v9.7.9',
+    date: '2026-11-28',
+    time: '16:26:00',
+    title: 'Version 9.7.9: Nothing To Confirm',
+    items: [
+      { category: 'Fix', description: 'The daily record card was the last editor in the app that still demanded a Save click — the journal page and the daily summary had been writing on their own for months. Every star, mood chip, title and reflection keystroke now schedules its own write half a second later, Cancel and Save are gone, and a single Back button leaves the card. Its label turns to "Saving…" and then "Saved" so it is visible that the text is already stored.' },
+      { category: 'Fix', description: 'Leaving the card without touching anything no longer creates an empty log entry, and opening the fullscreen journal flushes a pending edit instead of dropping it.' },
+      { category: 'Fix', description: 'The Efficiency caption carried two pixels of left padding that the Feelings caption, the mood chips and the date row did not, so the first label of the card sat slightly to the right of every other left edge.' }
+    ]
+  },
+  {
+    version: 'v9.7.8',
+    date: '2026-11-28',
+    time: '16:05:00',
+    title: 'Version 9.7.8: One Opinion About Rest',
+    items: [
+      { category: 'Fix', description: 'The same dungeon reported three different amounts of progress: the header widget and the floating timer multiplied the session count by the focus length alone, while the dungeon list multiplied it by focus plus rest. With "Include Rest Time in Tasks" on, the list and the timer disagreed by five minutes per session, and the timer could show more minutes than the dungeon had. Every surface now converts sessions to time through one function that reads the setting, and open-ended dungeons report recorded focus time instead of a fraction with no target.' },
+      { category: 'Fix', description: 'The fullscreen focus view and the expedition picker had the same division by the wrong number, the picker with a session length hard-coded to 25 minutes.' },
+      { category: 'Fix', description: 'The daily talent bonus asked for 480 recorded minutes but then measured the day as sessions times the focus length, so with rest included it could show a requirement as met and then refuse the claim. It divides by the same unit now.' }
+    ]
+  },
+  {
+    version: 'v9.7.7',
+    date: '2026-11-28',
+    time: '14:52:00',
+    title: 'Version 9.7.7: Readable On Any Screen',
+    items: [
+      { category: 'UI', description: 'The Update Available panel had no height limit, so a release with long notes grew past the bottom of the window and took the buttons with it — and nothing inside it could scroll, leaving a short screen with a dialog that could be neither read nor dismissed. The panel now stops at the viewport, the header and the buttons stay in place, and only the notes scroll, with a visible scrollbar so it is obvious there is more to read.' }
+    ]
+  },
+  {
+    version: 'v9.7.6',
+    date: '2026-11-28',
+    time: '14:45:00',
+    title: 'Version 9.7.6: The Sync That Never Ran',
+    items: [
+      { category: 'Fix', description: 'Saves written before the auto-sync preference existed carried no value for it. The loops in the app asked whether the mode was "manual", decided it was not, then looked for a debounce or interval branch that a blank value could never match — so nothing was ever scheduled. Settings showed that same blank value as "Manual", which is why the archive only moved when someone pressed Sync Now. An unset preference now resolves to the default automatic mode everywhere, through one shared resolver instead of three copies of the same guess.' },
+      { category: 'Fix', description: 'The unsynced marker is written to local storage and outlived the session that created it, and the only thing that cleared it was a successful upload. The upload fired when the tab closed, where its reply never arrives, so the marker stayed set. A silent check that finds the cloud copy identical now clears it, because a save that matches the archive has nothing left to send.' },
+      { category: 'Fix', description: 'Scholar Passport opened on every launch because of that marker: the start-of-day gate offered the archive comparison before the silent check had a chance to run, then returned before Start of the Day and never recorded that the day had been prompted. The gate now waits for the check, offers the comparison at most once per settlement day, and opens Start of the Day after a short wait if the check hangs or the server refuses to answer.' },
+      { category: 'Fix', description: 'A startup check that failed, was refused for missing credentials, or found no network left its "first check done" gate shut forever, which would have withheld Start of the Day behind it. Every path where a check cannot run or gives up now closes that gate.' }
+    ]
+  },
   {
     version: 'v9.7.5',
     date: '2026-10-31',

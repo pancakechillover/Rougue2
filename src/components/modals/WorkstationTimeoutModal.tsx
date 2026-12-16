@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { Clock, Edit3, Play, Settings2, X } from 'lucide-react';
 import { addDays, differenceInMinutes, format, parseISO, isValid } from 'date-fns';
 import { LocationIcon } from '../workstation/LocationIcon';
+import { TimePicker } from '../common/TimePicker';
 
 export interface WorkstationTimeoutInfo {
   id: string;
@@ -13,6 +14,8 @@ export interface WorkstationTimeoutInfo {
   endTime: string;
   durationMinutes: number;
   note?: string;
+  snappedToLastSession?: boolean;
+  reason?: 'idle_after_session' | 'max_duration' | 'new_settlement_day';
 }
 
 export interface WorkstationTimeoutModalProps {
@@ -123,10 +126,10 @@ export const WorkstationTimeoutModal: React.FC<WorkstationTimeoutModalProps> = (
               </div>
               <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="text-base font-bold text-white tracking-tight">
-                  Workstation Session Limit
+                  {info.snappedToLastSession ? 'Auto-Checked Out' : 'Workstation Session Limit'}
                 </h3>
                 <span className="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 uppercase tracking-wider">
-                  {limitHoursLabel}
+                  {info.snappedToLastSession ? 'Snapped to Last Session' : limitHoursLabel}
                 </span>
               </div>
             </div>
@@ -199,11 +202,11 @@ export const WorkstationTimeoutModal: React.FC<WorkstationTimeoutModalProps> = (
                     <span className="text-[11px] font-bold text-slate-400 shrink-0">
                       Actual End:
                     </span>
-                    <input
-                      type="time"
+                    <TimePicker
                       value={customEndTime}
-                      onChange={(e) => setCustomEndTime(e.target.value)}
-                      className="flex-1 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono font-bold text-slate-100 outline-none focus:border-indigo-500"
+                      minuteStep={1}
+                      onChange={setCustomEndTime}
+                      className="flex-1 px-2.5 py-1 rounded-lg bg-slate-900 border-slate-700 text-xs font-mono font-bold text-slate-100"
                     />
                     <button
                       type="button"

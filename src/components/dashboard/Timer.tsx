@@ -1,34 +1,34 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { Sword, Play, Pause, RotateCcw, SkipForward, Trophy, Coins, Zap, Flame, Coffee, Sparkles, Clock, Brain, Wind, PenLine } from 'lucide-react';
+import { Sword, Play, Pause, RotateCcw, SkipForward, Trophy, Coins, Zap, Coffee, Sparkles, Clock, Brain, Wind, PenLine } from 'lucide-react';
 import { TreasureChestIcon } from '../icons/TreasureChestIcon';
 import { RewardCard, StudySession, Dungeon } from '../../types';
-import { cn } from '../../lib/utils';
+import { cn, getSessionEndTime } from '../../lib/utils';
 import { triggerSimpleConfetti } from '../../lib/effects';
 import { createWorkerTimer } from '../../lib/workerTimer';
 import { useBackgroundKeepAlive } from '../../lib/keepAlive';
 import { generateRewardChoicesForSession } from '../../lib/rewardLogic';
-import { playSound } from '../../lib/sound';
 import { useTimerStore } from '../../hooks/useTimerStore';
+import { resolveNoteTargetSession } from '../../lib/sessionJournalSync';
 import { useDistractionButton } from '../../hooks/useLongPress';
+import { DurationText } from '../common/DurationText';
 
 interface TimerProps {
   currentDungeon: Dungeon | null;
   rewardPool: RewardCard[];
-  activeTalents: string[];
   timerSkipVictoryMode?: 'none' | 'auto_pick_highest' | 'skip_rewards' | 'defer_to_chest';
   _dailyRerollUsed: boolean;
   _history: StudySession[];
-  standardSessionMinutes?: number;
   pendingRewardChest?: { session: StudySession; choices: RewardCard[]; }[];
-  onComplete: (duration: number, focusDuration?: number, restDuration?: number, distractions?: { internal: number; external: number; unavoidable: number }) => StudySession | null;
-  onRestComplete?: () => void;
+  /** Focused minutes per reward chest; see Settings → Timer → Session Reward Settings. */
+  rewardChestIntervalMinutes?: number;
+  onComplete: (duration: number, focusDuration?: number, restDuration?: number, distractions?: { internal: number; external: number; unavoidable: number }, startTimeMs?: number) => StudySession | null;
+  onRestComplete?: (sessionId?: string, restEndMs?: number) => void;
   onInventoryAdd: (id: string) => void;
   _onReroll: () => void;
   onRewardSelect: (reward: RewardCard, sessionId: string) => void;
   onDeferReward: (session: StudySession, choices: RewardCard[]) => void;
-  onUpdateChestItem?: (sessionId: string, newChoices: RewardCard[]) => void;
   onSaveNote?: (sessionId: string, timestamp: number, duration: number, dungeonName: string, text: string) => void;
   setShowCoinRain: (show: boolean) => void;
   isFullscreen?: boolean;
@@ -54,9 +54,9 @@ interface TimerProps {
   isActive: boolean;
   setEndTime: (val: number | null) => void;
   endTime: number | null;
-  critChance: number;
-  critMultiplier: number;
   onTimerStart?: () => void;
+  /** Called when a paused interval (>= 1m) ends on resume so Ledger logs it cleanly. */
+  onPauseSegmentClosed?: (pauseStartMs: number, pauseEndMs: number) => void;
 }
 
 export interface TimerRef {
@@ -70,19 +70,17 @@ export interface TimerRef {
 export const Timer = React.memo<TimerProps>(({ 
   currentDungeon, 
   rewardPool, 
-  activeTalents,
   timerSkipVictoryMode,
   _dailyRerollUsed: __dailyRerollUsed,
   _history: __history,
-  standardSessionMinutes,
   pendingRewardChest,
+  rewardChestIntervalMinutes,
   onComplete, 
   onRestComplete,
   onInventoryAdd,
   _onReroll: __onReroll,
   onRewardSelect,
   onDeferReward,
-  onUpdateChestItem,
   onSaveNote,
   setShowCoinRain,
   isFullscreen = false,
@@ -107,14 +105,12 @@ export const Timer = React.memo<TimerProps>(({
   isActive,
   setEndTime,
   endTime,
-  critChance,
-  critMultiplier,
-  onTimerStart
+  onTimerStart,
+  onPauseSegmentClosed
 }) => {
   const { timeLeft, setTimeLeft, distractions, _setDistractions, activeRewardSession, setActiveRewardSession, showFocusPrompt: storeFocusPrompt, setShowFocusPrompt: setStoreFocusPrompt, studyNote, setStudyNote, setLastCompletedSession } = useTimerStore();
   const [showRewards, setShowRewards] = useState<{ session: StudySession; choices: RewardCard[] } | null>(null);
   const [isEditingNote, setIsEditingNote] = useState(false);
-  const [showTalentPopup, setShowTalentPopup] = useState<StudySession['triggeredTalents'] | null>(null);
   const [showFocusPrompt, setShowFocusPrompt] = useState(false);
   const [hasRerolled, setHasRerolled] = useState(false);
 
@@ -207,18 +203,14 @@ export const Timer = React.memo<TimerProps>(({
   const handleRewardSelection = useCallback((card: RewardCard | null, session: StudySession) => {
     if (card) {
       onRewardSelect(card, session.id);
-      if (card.type === 'item' && card.itemType !== 'talent_shard' && card.itemType !== 'death_defying_medal') {
+      if (card.type === 'item' && card.itemType !== 'death_defying_medal') {
         onInventoryAdd(card.id);
       }
     }
     
-    if (session.triggeredTalents) {
-      setShowTalentPopup(session.triggeredTalents);
-    }
-    
     setShowRewards(null);
     setActiveRewardSession(null);
-  }, [onRewardSelect, onInventoryAdd, setShowTalentPopup, setActiveRewardSession]);
+  }, [onRewardSelect, onInventoryAdd, setActiveRewardSession]);
 
   const completingRef = useRef(false);
 
@@ -237,7 +229,7 @@ export const Timer = React.memo<TimerProps>(({
     if (explicitSession) {
       onSaveNote(
         explicitSession.id,
-        new Date(explicitSession.timestamp).getTime(),
+        new Date(getSessionEndTime(explicitSession)).getTime(),
         explicitSession.duration,
         currentDungeon?.name || 'Free Study',
         newNote
@@ -245,26 +237,24 @@ export const Timer = React.memo<TimerProps>(({
       return;
     }
 
-    const target = useTimerStore.getState().lastCompletedSession;
-    if (target) {
-      onSaveNote(target.id, target.timestamp, target.duration, target.dungeonName, newNote);
-    } else if (__history && __history.length > 0) {
-      const latest = __history[__history.length - 1];
-      onSaveNote(
-        latest.id,
-        new Date(latest.timestamp).getTime(),
-        latest.duration,
-        currentDungeon?.name || 'Free Study',
-        newNote
-      );
-    }
+    // The box belongs to the session it is writing, i.e. the one at the top of
+    // Recent Sessions — resolved by time, not by array position.
+    const target = resolveNoteTargetSession(__history || [], useTimerStore.getState().lastCompletedSession?.id);
+    if (!target) return;
+    onSaveNote(
+      target.id,
+      new Date(getSessionEndTime(target)).getTime(),
+      target.duration,
+      currentDungeon?.name || 'Free Study',
+      newNote
+    );
   }, [setStudyNote, onSaveNote, currentDungeon?.name, __history]);
 
   const submitStudyNote = useCallback((session: StudySession) => {
     if (studyNote.trim() && onSaveNote) {
       onSaveNote(
         session.id,
-        new Date(session.timestamp).getTime(),
+        new Date(getSessionEndTime(session)).getTime(),
         session.duration,
         currentDungeon?.name || 'Free Study',
         studyNote.trim()
@@ -299,14 +289,22 @@ export const Timer = React.memo<TimerProps>(({
     cancelSkipCharge(); // Ensure skip is cleared on complete
 
     if (isResting) {
-      // Finished rest
+      useTimerStore.getState().setPausedAt(null);
+      // Rest is deliberately excluded from the session's recorded span:
+      // endTime stays at startTime + focusDuration. `restEndMs` is kept for
+      // the last-completed-session UI only.
+      const restEndMs = Date.now();
+      const prevCompleted = useTimerStore.getState().lastCompletedSession;
+      if (prevCompleted) {
+        setLastCompletedSession({ ...prevCompleted, timestamp: restEndMs });
+      }
       setIsResting(false);
       setStudyNote('');
       setDuration(focusDuration);
       setTimeLeft(focusDuration * 60);
       
       if (onRestComplete) {
-        onRestComplete();
+        onRestComplete(prevCompleted?.id, restEndMs);
       }
       
       let safeLoopCount = loopCount;
@@ -325,6 +323,8 @@ export const Timer = React.memo<TimerProps>(({
           setEndTime(null);
         } else {
           // Automatically start the next loop
+          useTimerStore.getState().setRunStartTime(Date.now());
+          useTimerStore.getState().setPausedAt(null);
           setIsActive(true);
           setEndTime(Date.now() + focusDuration * 60 * 1000);
         }
@@ -344,21 +344,33 @@ export const Timer = React.memo<TimerProps>(({
         external: Number(liveDistractions.external) || 0,
         unavoidable: Number(liveDistractions.unavoidable) || 0
       };
-      const session = onComplete(actualDuration, actualFocusDuration, actualRestDuration, recordedDistractions);
+      // Skipping while paused should also exclude the paused duration from the
+      // session span, the same way resuming does.
+      const pendingPauseAt = useTimerStore.getState().pausedAt;
+      const pendingRunStart = useTimerStore.getState().runStartTime;
+      if (pendingPauseAt !== null && pendingRunStart !== null) {
+        const pausedFor = Math.max(0, Date.now() - pendingPauseAt);
+        if (pausedFor > 0) {
+          useTimerStore.getState().setRunStartTime(pendingRunStart + pausedFor);
+        }
+      }
+      const runStartMs = useTimerStore.getState().runStartTime ?? undefined;
+      const session = onComplete(actualDuration, actualFocusDuration, actualRestDuration, recordedDistractions, runStartMs);
+      useTimerStore.getState().setRunStartTime(null);
+      useTimerStore.getState().setPausedAt(null);
       useTimerStore.getState()._setDistractions({ internal: 0, external: 0, unavoidable: 0 });
       if (session) {
         setLastCompletedSession({
           id: session.id,
-          timestamp: new Date(session.timestamp).getTime(),
+          timestamp: new Date(getSessionEndTime(session)).getTime(),
           duration: session.duration,
           dungeonName: currentDungeon?.name || 'Free Study'
         });
         setStudyNote('');
         const generated = generateRewardChoicesForSession(session, {
           rewardPool,
-          activeTalents,
           pendingRewardChest,
-          standardSessionMinutes
+          chestIntervalMinutes: rewardChestIntervalMinutes
         });
         const choicesList = generated;
 
@@ -405,9 +417,6 @@ export const Timer = React.memo<TimerProps>(({
             setActiveRewardSession(choicesList[0]);
             setHasRerolled(false);
             triggerSimpleConfetti();
-            if (session.isCrit) {
-              setShowCoinRain(true);
-            }
           }
         }
       }
@@ -435,6 +444,8 @@ export const Timer = React.memo<TimerProps>(({
             setIsActive(false);
             setEndTime(null);
           } else {
+            useTimerStore.getState().setRunStartTime(Date.now());
+            useTimerStore.getState().setPausedAt(null);
             setIsActive(true);
             setEndTime(Date.now() + focusDuration * 60 * 1000);
           }
@@ -446,7 +457,7 @@ export const Timer = React.memo<TimerProps>(({
         }
       }
     }
-  }, [duration, isResting, focusDuration, restDuration, enableRest, isLooping, loopCount, loopTarget, onComplete, onRestComplete, rewardPool, activeTalents, setShowCoinRain, setIsActive, setEndTime, setIsResting, setDuration, setTimeLeft, pushEnabled, timerSkipVictoryMode, handleRewardSelection, onDeferReward, requireFocusConfirmation, setLoopCount, setShowFocusPrompt]);
+  }, [duration, isResting, focusDuration, restDuration, enableRest, isLooping, loopCount, loopTarget, onComplete, onRestComplete, rewardPool, setShowCoinRain, setIsActive, setEndTime, setIsResting, setDuration, setTimeLeft, pushEnabled, timerSkipVictoryMode, handleRewardSelection, onDeferReward, requireFocusConfirmation, setLoopCount, setShowFocusPrompt]);
 
   useEffect(() => {
     let worker: Worker | null = null;
@@ -569,12 +580,34 @@ export const Timer = React.memo<TimerProps>(({
 
 
   const toggleTimer = () => {
+    const store = useTimerStore.getState();
     if (isActive) {
+      store.setPausedAt(Date.now());
       setIsActive(false);
       setEndTime(null);
     } else {
       if (!isResting && isLooping && loopTarget > 0 && loopCount >= loopTarget) {
         setLoopCount(0);
+      }
+      // Shift the run start forward by the paused duration. Otherwise the
+      // completed session's start→end span includes the pause, and the Time
+      // Breakdown records it as idle time.
+      if (store.pausedAt !== null && store.runStartTime !== null) {
+        const nowMs = Date.now();
+        const pausedFor = Math.max(0, nowMs - store.pausedAt);
+        if (pausedFor >= 60_000) {
+          onPauseSegmentClosed?.(store.pausedAt, nowMs);
+        }
+        if (pausedFor > 0) {
+          store.setRunStartTime(store.runStartTime + pausedFor);
+        }
+      }
+      store.setPausedAt(null);
+      // Record the focus run start only when transitioning from idle → running
+      // during focus. Resuming after a pause keeps the original start time, and
+      // rest periods never overwrite it.
+      if (!isResting && useTimerStore.getState().runStartTime === null) {
+        useTimerStore.getState().setRunStartTime(Date.now());
       }
       setIsActive(true);
       setEndTime(Date.now() + timeLeft * 1000);
@@ -591,6 +624,8 @@ export const Timer = React.memo<TimerProps>(({
     setTimeLeft(focusDuration * 60);
     setLoopCount(0);
     setStudyNote('');
+    useTimerStore.getState().setRunStartTime(null);
+    useTimerStore.getState().setPausedAt(null);
     _setDistractions({ internal: 0, external: 0, unavoidable: 0 });
   };
 
@@ -889,12 +924,7 @@ export const Timer = React.memo<TimerProps>(({
                   initial={{ y: -40, opacity: 0 }}
                   animate={{ y: 0, opacity: 1 }}
                   transition={{ delay: 0.2, type: "spring", stiffness: 100 }}
-                  className={cn(
-                    "inline-block p-3 md:p-4 rounded-full border mb-1",
-                    showRewards.session.isCrit 
-                      ? "bg-amber-500/20 border-amber-500/30 text-amber-400" 
-                      : "bg-indigo-500/20 border-indigo-500/30 text-indigo-400"
-                  )}
+                  className="inline-block p-3 md:p-4 rounded-full border mb-1 bg-indigo-500/20 border-indigo-500/30 text-indigo-400"
                 >
                   <Trophy className="w-5 h-5 md:w-8 md:h-8" />
                 </motion.div>
@@ -903,12 +933,9 @@ export const Timer = React.memo<TimerProps>(({
                     initial={{ scale: 0.8, opacity: 0 }}
                     animate={{ scale: 1, opacity: 1 }}
                     transition={{ delay: 0.3 }}
-                    className={cn(
-                      "text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-black tracking-tighter italic uppercase",
-                      showRewards.session.isCrit ? "text-amber-400" : "text-white"
-                    )}
+                    className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-black tracking-tighter italic uppercase text-white pr-1"
                   >
-                    {showRewards.session.isCrit ? 'Critical Victory!' : 'Victory!'}
+                    Victory!
                   </motion.h2>
                   <motion.p 
                     initial={{ opacity: 0 }}
@@ -916,9 +943,7 @@ export const Timer = React.memo<TimerProps>(({
                     transition={{ delay: 0.5 }}
                     className="text-xs md:text-sm text-slate-400 px-4 font-medium"
                   >
-                    {showRewards.session.isCrit 
-                      ? `Fortune favors the bold. ${critMultiplier}x Gold bonus triggered! (${Math.round(critChance * 100)}%)` 
-                      : "Dungeon room cleared. Claim your rewards."}
+                    Dungeon room cleared. Claim your rewards.
                   </motion.p>
                 </div>
               </div>
@@ -934,7 +959,7 @@ export const Timer = React.memo<TimerProps>(({
                   <div className="flex items-center gap-3 text-white">
                     <div className="flex items-center gap-1">
                       <Clock size={14} className="text-indigo-400" />
-                      <span className="text-sm font-black">{showRewards.session.duration}m</span>
+                      <span className="text-sm"><DurationText minutes={showRewards.session.duration} digitClassName="font-black" /></span>
                     </div>
                     <div className="w-[1px] h-3 bg-slate-700" />
                     <div className="flex items-center gap-1">
@@ -962,10 +987,7 @@ export const Timer = React.memo<TimerProps>(({
                   initial={{ x: 20, opacity: 0 }}
                   animate={{ x: 0, opacity: 1 }}
                   transition={{ delay: 0.6 }}
-                  className={cn(
-                    "flex items-center gap-2 md:gap-3 bg-slate-900/50 backdrop-blur-md px-4 md:px-6 py-2 md:py-3 rounded-xl md:rounded-2xl border transition-all",
-                    showRewards.session.isCrit ? "border-amber-400" : "border-amber-500/30"
-                  )}
+                  className="flex items-center gap-2 md:gap-3 bg-slate-900/50 backdrop-blur-md px-4 md:px-6 py-2 md:py-3 rounded-xl md:rounded-2xl border transition-all border-amber-500/30"
                 >
                   <Coins className="text-amber-400 w-4 h-4 md:w-6 md:h-6" />
                   <div className="text-left">
@@ -1011,46 +1033,6 @@ export const Timer = React.memo<TimerProps>(({
                       <TreasureChestIcon size={14} className="text-amber-400 group-hover:scale-110 transition-transform" />
                       <span>Defer to Chest</span>
                     </button>
-                    {activeTalents.includes('c2') && !hasRerolled && (
-                      <button
-                        onClick={() => {
-                          if (showRewards) {
-                            let vol = 0.5;
-                            let soundOn = true;
-                            try {
-                              const stored = localStorage.getItem('scholars_dungeon_state');
-                              if (stored) {
-                                const parsed = JSON.parse(stored);
-                                if (parsed.state && parsed.state.soundVolume !== undefined) vol = parsed.state.soundVolume;
-                                if (parsed.state && parsed.state.soundEnabled !== undefined) soundOn = parsed.state.soundEnabled;
-                              }
-                            } catch (e) {}
-
-                            const newChoices = generateRewardChoicesForSession(showRewards.session, {
-                              rewardPool,
-                              activeTalents,
-                              pendingRewardChest,
-                              standardSessionMinutes
-                            });
-                            if (newChoices && newChoices.length > 0) {
-                              setShowRewards({
-                                session: showRewards.session,
-                                choices: newChoices[0].choices
-                              });
-                              playSound('gacha', vol, soundOn);
-                              if (onUpdateChestItem) {
-                                onUpdateChestItem(showRewards.session.id, newChoices[0].choices);
-                              }
-                            }
-                            setHasRerolled(true);
-                          }
-                        }}
-                        className="flex items-center gap-2 px-5 py-2.5 bg-indigo-600 text-white rounded-full font-bold uppercase text-[10px] md:text-xs hover:bg-indigo-500 transition-all shadow-[0_0_15px_rgba(79,70,229,0.3)] hover:shadow-[0_0_20px_rgba(79,70,229,0.5)]"
-                      >
-                        <RotateCcw size={14} />
-                        Reroll
-                      </button>
-                    )}
                   </div>
                 </motion.div>
                 <div className={cn(
@@ -1077,11 +1059,8 @@ export const Timer = React.memo<TimerProps>(({
                           setActiveRewardSession(null);
                           setShowRewards(null);
                           onRewardSelect(card, showRewards.session.id);
-                          if (card.type === 'item' && card.itemType !== 'talent_shard' && card.itemType !== 'death_defying_medal') {
+                          if (card.type === 'item' && card.itemType !== 'death_defying_medal') {
                             onInventoryAdd(card.id);
-                          }
-                          if (showRewards.session.triggeredTalents) {
-                            setShowTalentPopup(showRewards.session.triggeredTalents);
                           }
                         }}
                         className={cn(
@@ -1186,70 +1165,6 @@ export const Timer = React.memo<TimerProps>(({
         document.body
       )}
 
-      {typeof document !== 'undefined' && createPortal(
-        <AnimatePresence>
-          {showTalentPopup && (
-            <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
-              <motion.div
-                initial={{ scale: 0.9, opacity: 0 }}
-                animate={{ scale: 1, opacity: 1 }}
-                exit={{ scale: 0.9, opacity: 0 }}
-                className="bg-slate-900 w-full max-w-md rounded-3xl border border-indigo-500/30 overflow-hidden shadow-2xl"
-              >
-              <div className="p-6 border-b border-slate-800 flex justify-between items-center bg-indigo-900/20">
-                <h3 className="text-xl font-bold text-white flex items-center gap-2">
-                  <Flame className="text-indigo-400" />
-                  Talent Triggered!
-                </h3>
-              </div>
-              <div className="p-6 space-y-4">
-                {showTalentPopup.flowExperience && (
-                  <div className="bg-slate-800/50 p-4 rounded-xl border border-slate-700">
-                    <h4 className="text-sm font-bold text-indigo-400 mb-2">Flow Experience (16th Session)</h4>
-                    <div className="flex gap-4">
-                      {showTalentPopup.flowExperience.xp > 0 && (
-                        <span className="text-emerald-400 font-bold flex items-center gap-1">
-                          <Zap size={14} /> +{showTalentPopup.flowExperience.xp} XP
-                        </span>
-                      )}
-                      {showTalentPopup.flowExperience.coins > 0 && (
-                        <span className="text-amber-400 font-bold flex items-center gap-1">
-                          <Coins size={14} /> +{showTalentPopup.flowExperience.coins} Gold
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                )}
-                {showTalentPopup.perfectTheory && (
-                  <div className="bg-slate-800/50 p-4 rounded-xl border border-slate-700">
-                    <h4 className="text-sm font-bold text-indigo-400 mb-2">Streak Bonus (Perfect Theory / Bounty Decree)</h4>
-                    <div className="flex gap-4">
-                      {showTalentPopup.perfectTheory.xp > 0 && (
-                        <span className="text-emerald-400 font-bold flex items-center gap-1">
-                          <Zap size={14} /> +{showTalentPopup.perfectTheory.xp} XP
-                        </span>
-                      )}
-                      {showTalentPopup.perfectTheory.coins > 0 && (
-                        <span className="text-amber-400 font-bold flex items-center gap-1">
-                          <Coins size={14} /> +{showTalentPopup.perfectTheory.coins} Gold
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                )}
-                <button
-                  onClick={() => setShowTalentPopup(null)}
-                  className="w-full py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-bold transition-colors mt-4"
-                >
-                  Awesome!
-                </button>
-              </div>
-            </motion.div>
-          </div>
-          )}
-        </AnimatePresence>,
-        document.body
-      )}
 
       {typeof document !== 'undefined' && createPortal(
         <AnimatePresence>
@@ -1275,6 +1190,8 @@ export const Timer = React.memo<TimerProps>(({
                     onClick={() => {
                       setShowFocusPrompt(false);
                       setStoreFocusPrompt(false);
+                      useTimerStore.getState().setRunStartTime(Date.now());
+                      useTimerStore.getState().setPausedAt(null);
                       setIsActive(true);
                       setEndTime(Date.now() + focusDuration * 60 * 1000);
                       onTimerStart?.();

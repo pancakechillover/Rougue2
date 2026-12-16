@@ -178,6 +178,7 @@ export const PopoverPortal: React.FC<PopoverPortalProps> = ({
       if (!target) return;
       if (popoverRef.current?.contains(target)) return;
       if (anchorElement?.contains(target)) return;
+      if (target instanceof Element && target.closest('[data-floating-picker="true"]')) return;
       onRequestClose();
     };
     const handleKey = (event: KeyboardEvent) => {

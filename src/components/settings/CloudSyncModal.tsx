@@ -41,7 +41,7 @@ interface CloudSyncModalProps {
 // Phrase cycling for sync overlay
 const SYNC_PHRASES = [
   "The maiden is praying...",
-  "Tip: Complete daily quests to earn valuable talent shards.",
+  "Tip: Every focused minute earns one gold coin. Rest earns nothing.",
   "Tip: Join a guild to embark on shared focus journeys.",
   "Tip: Review your timeline to discover your optimal focus hours.",
   "Tip: Adjust your level-up notifications in the settings menu.",
@@ -814,12 +814,12 @@ export function CloudSyncModal({
                           <div className="text-center text-[9px] text-slate-500 leading-tight font-mono">
                             {localState?.lastUpdated ? new Date(localState.lastUpdated).toLocaleDateString() : 'Unknown'}
                             <br />
-                            {localState?.lastUpdated ? new Date(localState.lastUpdated).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}
+                            {localState?.lastUpdated ? new Date(localState.lastUpdated).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }) : ''}
                           </div>
                           <div className="text-center text-[9px] text-indigo-500/60 leading-tight font-mono">
                             {(syncCheckResult.cloudData?.lastUpdated || syncCheckResult.cloudData?.state?.lastUpdated) ? new Date(syncCheckResult.cloudData.lastUpdated || syncCheckResult.cloudData.state.lastUpdated).toLocaleDateString() : 'Unknown'}
                             <br />
-                            {(syncCheckResult.cloudData?.lastUpdated || syncCheckResult.cloudData?.state?.lastUpdated) ? new Date(syncCheckResult.cloudData.lastUpdated || syncCheckResult.cloudData.state.lastUpdated).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}
+                            {(syncCheckResult.cloudData?.lastUpdated || syncCheckResult.cloudData?.state?.lastUpdated) ? new Date(syncCheckResult.cloudData.lastUpdated || syncCheckResult.cloudData.state.lastUpdated).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }) : ''}
                           </div>
                         </div>
                       </div>
