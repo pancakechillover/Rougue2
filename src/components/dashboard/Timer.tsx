@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { Sword, Play, Pause, RotateCcw, SkipForward, Trophy, Coins, Zap, Coffee, Sparkles, Clock, Brain, Wind, PenLine } from 'lucide-react';
+import { Play, Pause, RotateCcw, SkipForward, Trophy, Coins, Zap, Sparkles, Clock, Brain, Wind } from 'lucide-react';
 import { TreasureChestIcon } from '../icons/TreasureChestIcon';
 import { RewardCard, StudySession, Dungeon } from '../../types';
 import { cn, getSessionEndTime } from '../../lib/utils';
@@ -13,6 +13,12 @@ import { useTimerStore } from '../../hooks/useTimerStore';
 import { resolveNoteTargetSession } from '../../lib/sessionJournalSync';
 import { useDistractionButton } from '../../hooks/useLongPress';
 import { DurationText } from '../common/DurationText';
+import { TimerStatusWave } from './TimerStatusWave';
+import {
+  planCountdownComplete,
+  planCountdownPause,
+  planCountdownResume,
+} from '../../lib/timerMath';
 
 interface TimerProps {
   currentDungeon: Dungeon | null;
@@ -23,7 +29,7 @@ interface TimerProps {
   pendingRewardChest?: { session: StudySession; choices: RewardCard[]; }[];
   /** Focused minutes per reward chest; see Settings → Timer → Session Reward Settings. */
   rewardChestIntervalMinutes?: number;
-  onComplete: (duration: number, focusDuration?: number, restDuration?: number, distractions?: { internal: number; external: number; unavoidable: number }, startTimeMs?: number) => StudySession | null;
+  onComplete: (duration: number, focusDuration?: number, restDuration?: number, distractions?: { internal: number; external: number; unavoidable: number }, startTimeMs?: number, endTimeMs?: number) => StudySession | null;
   onRestComplete?: (sessionId?: string, restEndMs?: number) => void;
   onInventoryAdd: (id: string) => void;
   _onReroll: () => void;
@@ -55,8 +61,10 @@ interface TimerProps {
   setEndTime: (val: number | null) => void;
   endTime: number | null;
   onTimerStart?: () => void;
-  /** Called when a paused interval (>= 1m) ends on resume so Ledger logs it cleanly. */
-  onPauseSegmentClosed?: (pauseStartMs: number, pauseEndMs: number) => void;
+  /** Unified Countdown pause/resume handler shared with HeaderTimerBar and PiP. */
+  onToggleCountdown?: () => boolean;
+  /** Called when a paused interval (>= 1m) ends on resume or skip so Ledger logs it cleanly. */
+  onPauseSegmentClosed?: (pauseStartMs: number, pauseEndMs: number, label?: string) => void;
 }
 
 export interface TimerRef {
@@ -106,23 +114,18 @@ export const Timer = React.memo<TimerProps>(({
   setEndTime,
   endTime,
   onTimerStart,
+  onToggleCountdown,
   onPauseSegmentClosed
 }) => {
-  const { timeLeft, setTimeLeft, distractions, _setDistractions, activeRewardSession, setActiveRewardSession, showFocusPrompt: storeFocusPrompt, setShowFocusPrompt: setStoreFocusPrompt, studyNote, setStudyNote, setLastCompletedSession } = useTimerStore();
+  const { timeLeft, setTimeLeft, pausedAt, distractions, _setDistractions, activeRewardSession, setActiveRewardSession, showFocusPrompt: storeFocusPrompt, setShowFocusPrompt: setStoreFocusPrompt, studyNote, setStudyNote, setLastCompletedSession } = useTimerStore();
+  const isPaused = !isActive && !isResting && pausedAt !== null;
   const [showRewards, setShowRewards] = useState<{ session: StudySession; choices: RewardCard[] } | null>(null);
-  const [isEditingNote, setIsEditingNote] = useState(false);
   const [showFocusPrompt, setShowFocusPrompt] = useState(false);
   const [hasRerolled, setHasRerolled] = useState(false);
 
-  useEffect(() => {
-    if (!isResting) {
-      setIsEditingNote(false);
-    }
-  }, [isResting]);
-
-  const internalDistraction = useDistractionButton('internal', 'click');
-  const externalDistraction = useDistractionButton('external', 'pop');
-  const unavoidableDistraction = useDistractionButton('unavoidable', 'error');
+  const internalDistraction = useDistractionButton('internal', 'click', isResting);
+  const externalDistraction = useDistractionButton('external', 'pop', isResting);
+  const unavoidableDistraction = useDistractionButton('unavoidable', 'error', isResting);
 
   // Sync activeRewardSession and showFocusPrompt with store for PiP integration
   useEffect(() => {
@@ -262,11 +265,13 @@ export const Timer = React.memo<TimerProps>(({
     }
   }, [studyNote, onSaveNote, currentDungeon?.name]);
 
-  const handleComplete = useCallback((silent: boolean = false, overrideDuration?: number) => {
+  const handleComplete = useCallback((silent: boolean = false, kind: 'natural' | 'partial_skip' | 'full_skip' = 'natural') => {
     if (completingRef.current) return;
     completingRef.current = true;
     setTimeout(() => { completingRef.current = false; }, 1000);
     
+    const wasActiveAtComplete = isActive;
+    const endTimeAtComplete = endTime;
     setIsActive(false);
     setEndTime(null);
 
@@ -290,6 +295,7 @@ export const Timer = React.memo<TimerProps>(({
 
     if (isResting) {
       useTimerStore.getState().setPausedAt(null);
+      useTimerStore.getState().setRemainingMs(null);
       // Rest is deliberately excluded from the session's recorded span:
       // endTime stays at startTime + focusDuration. `restEndMs` is kept for
       // the last-completed-session UI only.
@@ -335,30 +341,48 @@ export const Timer = React.memo<TimerProps>(({
       }
     } else {
       // Finished focus
-      const actualFocusDuration = overrideDuration !== undefined ? overrideDuration : focusDuration;
-      const actualDuration = overrideDuration !== undefined ? overrideDuration : duration;
+      const nowMs = Date.now();
+      const store = useTimerStore.getState();
       const actualRestDuration = (enableRest && restDuration > 0) ? restDuration : 0;
-      const liveDistractions = useTimerStore.getState().distractions || distractions || { internal: 0, external: 0, unavoidable: 0 };
+      const liveDistractions = store.distractions || distractions || { internal: 0, external: 0, unavoidable: 0 };
       const recordedDistractions = {
         internal: Number(liveDistractions.internal) || 0,
         external: Number(liveDistractions.external) || 0,
         unavoidable: Number(liveDistractions.unavoidable) || 0
       };
-      // Skipping while paused should also exclude the paused duration from the
-      // session span, the same way resuming does.
-      const pendingPauseAt = useTimerStore.getState().pausedAt;
-      const pendingRunStart = useTimerStore.getState().runStartTime;
-      if (pendingPauseAt !== null && pendingRunStart !== null) {
-        const pausedFor = Math.max(0, Date.now() - pendingPauseAt);
-        if (pausedFor > 0) {
-          useTimerStore.getState().setRunStartTime(pendingRunStart + pausedFor);
-        }
+      const pauseLabel = store.pauseReason.trim() || 'Paused';
+      const completePlan = planCountdownComplete({
+        kind,
+        focusDurationMinutes: focusDuration,
+        durationMinutes: duration,
+        isActive: wasActiveAtComplete,
+        endTime: endTimeAtComplete,
+        remainingMs: store.remainingMs,
+        timeLeft: store.timeLeft,
+        runStartTime: store.runStartTime,
+        pausedAt: store.pausedAt,
+        nowMs,
+      });
+
+      store.setRunStartTime(null);
+      store.setPausedAt(null);
+      store.setRemainingMs(null);
+      store.setPauseReason('');
+      store._setDistractions({ internal: 0, external: 0, unavoidable: 0 });
+
+      const session = completePlan.focusSpan
+        ? onComplete(
+            completePlan.focusSpan.focusMinutes,
+            completePlan.focusSpan.focusMinutes,
+            actualRestDuration,
+            recordedDistractions,
+            completePlan.focusSpan.startMs,
+            completePlan.focusSpan.endMs
+          )
+        : null;
+      if (completePlan.pauseSpan) {
+        onPauseSegmentClosed?.(completePlan.pauseSpan.startMs, completePlan.pauseSpan.endMs, pauseLabel);
       }
-      const runStartMs = useTimerStore.getState().runStartTime ?? undefined;
-      const session = onComplete(actualDuration, actualFocusDuration, actualRestDuration, recordedDistractions, runStartMs);
-      useTimerStore.getState().setRunStartTime(null);
-      useTimerStore.getState().setPausedAt(null);
-      useTimerStore.getState()._setDistractions({ internal: 0, external: 0, unavoidable: 0 });
       if (session) {
         setLastCompletedSession({
           id: session.id,
@@ -457,7 +481,12 @@ export const Timer = React.memo<TimerProps>(({
         }
       }
     }
-  }, [duration, isResting, focusDuration, restDuration, enableRest, isLooping, loopCount, loopTarget, onComplete, onRestComplete, rewardPool, setShowCoinRain, setIsActive, setEndTime, setIsResting, setDuration, setTimeLeft, pushEnabled, timerSkipVictoryMode, handleRewardSelection, onDeferReward, requireFocusConfirmation, setLoopCount, setShowFocusPrompt]);
+  }, [duration, isActive, endTime, isResting, focusDuration, restDuration, enableRest, isLooping, loopCount, loopTarget, onComplete, onPauseSegmentClosed, onRestComplete, rewardPool, setShowCoinRain, setIsActive, setEndTime, setIsResting, setDuration, setTimeLeft, pushEnabled, timerSkipVictoryMode, handleRewardSelection, onDeferReward, requireFocusConfirmation, setLoopCount, setShowFocusPrompt]);
+
+  const handleCompleteRef = useRef(handleComplete);
+  useEffect(() => {
+    handleCompleteRef.current = handleComplete;
+  }, [handleComplete]);
 
   useEffect(() => {
     let worker: Worker | null = null;
@@ -468,7 +497,9 @@ export const Timer = React.memo<TimerProps>(({
       const now = Date.now();
       const remaining = Math.max(0, Math.ceil((endTime - now) / 1000));
       
-      setTimeLeft(remaining);
+      if (useTimerStore.getState().timeLeft !== remaining) {
+        setTimeLeft(remaining);
+      }
       
       if (remaining === 0) {
         isDone = true;
@@ -480,7 +511,7 @@ export const Timer = React.memo<TimerProps>(({
         setIsActive(false);
         setEndTime(null);
         
-        handleComplete(false, undefined);
+        handleCompleteRef.current(false, 'natural');
       }
     };
 
@@ -500,7 +531,7 @@ export const Timer = React.memo<TimerProps>(({
         worker.terminate();
       }
     };
-  }, [isActive, endTime, handleComplete, setIsActive, setEndTime, setTimeLeft]);
+  }, [isActive, endTime, setIsActive, setEndTime, setTimeLeft]);
 
   const skipDidTriggerRef = useRef(false);
 
@@ -526,15 +557,7 @@ export const Timer = React.memo<TimerProps>(({
            setLoopCount(0);
         }
         
-        let overrideDuration;
-        if (isResting) {
-            overrideDuration = undefined; 
-        } else {
-            const elapsedMins = Math.max(0, durationRef.current - (timeLeftRef.current / 60));
-            overrideDuration = Math.max(1, Math.round(elapsedMins));
-        }
-        
-        handleComplete(false, overrideDuration);
+        handleComplete(false, isResting ? 'natural' : 'partial_skip');
       } else {
         skipTimerRef.current = requestAnimationFrame(updateProgress);
       }
@@ -553,7 +576,7 @@ export const Timer = React.memo<TimerProps>(({
          setLoopCount(0);
       }
       
-      handleComplete(false, undefined);
+      handleComplete(false, isResting ? 'natural' : 'full_skip');
     }
     
     skipDidTriggerRef.current = false;
@@ -580,37 +603,60 @@ export const Timer = React.memo<TimerProps>(({
 
 
   const toggleTimer = () => {
+    if (onToggleCountdown) {
+      const started = onToggleCountdown();
+      if (started) {
+        onTimerStart?.();
+      }
+      return;
+    }
+
     const store = useTimerStore.getState();
+    const nowMs = Date.now();
     if (isActive) {
-      store.setPausedAt(Date.now());
+      const plan = planCountdownPause({
+        isActive: true,
+        isResting,
+        durationMinutes: duration,
+        endTime,
+        remainingMs: store.remainingMs,
+        timeLeft: store.timeLeft,
+        runStartTime: store.runStartTime,
+        nowMs,
+      });
+      if (!plan.changed) return;
+      store.setRemainingMs(plan.remainingMs);
+      store.setTimeLeft(plan.timeLeftSec);
+      store.setRunStartTime(plan.runStartTimeMs);
+      store.setPausedAt(plan.pausedAtMs);
+      store.setPauseReason('');
       setIsActive(false);
       setEndTime(null);
     } else {
+      const pauseLabel = store.pauseReason.trim() || 'Paused';
+      const plan = planCountdownResume({
+        isActive: false,
+        isResting,
+        durationMinutes: duration,
+        remainingMs: store.remainingMs,
+        timeLeft: store.timeLeft,
+        runStartTime: store.runStartTime,
+        pausedAt: store.pausedAt,
+        nowMs,
+      });
+      if (!plan.changed) return;
       if (!isResting && isLooping && loopTarget > 0 && loopCount >= loopTarget) {
         setLoopCount(0);
       }
-      // Shift the run start forward by the paused duration. Otherwise the
-      // completed session's start→end span includes the pause, and the Time
-      // Breakdown records it as idle time.
-      if (store.pausedAt !== null && store.runStartTime !== null) {
-        const nowMs = Date.now();
-        const pausedFor = Math.max(0, nowMs - store.pausedAt);
-        if (pausedFor >= 60_000) {
-          onPauseSegmentClosed?.(store.pausedAt, nowMs);
-        }
-        if (pausedFor > 0) {
-          store.setRunStartTime(store.runStartTime + pausedFor);
-        }
-      }
       store.setPausedAt(null);
-      // Record the focus run start only when transitioning from idle → running
-      // during focus. Resuming after a pause keeps the original start time, and
-      // rest periods never overwrite it.
-      if (!isResting && useTimerStore.getState().runStartTime === null) {
-        useTimerStore.getState().setRunStartTime(Date.now());
-      }
+      store.setRemainingMs(null);
+      store.setPauseReason('');
+      store.setRunStartTime(plan.nextRunStartTimeMs);
       setIsActive(true);
-      setEndTime(Date.now() + timeLeft * 1000);
+      setEndTime(plan.nextEndTimeMs);
+      if (plan.pauseSpan) {
+        onPauseSegmentClosed?.(plan.pauseSpan.startMs, plan.pauseSpan.endMs, pauseLabel);
+      }
       onTimerStart?.();
     }
   };
@@ -624,8 +670,10 @@ export const Timer = React.memo<TimerProps>(({
     setTimeLeft(focusDuration * 60);
     setLoopCount(0);
     setStudyNote('');
+    useTimerStore.getState().setRemainingMs(null);
     useTimerStore.getState().setRunStartTime(null);
     useTimerStore.getState().setPausedAt(null);
+    useTimerStore.getState().setPauseReason('');
     _setDistractions({ internal: 0, external: 0, unavoidable: 0 });
   };
 
@@ -639,135 +687,129 @@ export const Timer = React.memo<TimerProps>(({
   return (
     <div className={cn(
       "relative flex flex-col items-center justify-center w-full h-full min-h-0 flex-1 select-none",
-      isFullscreen ? "gap-3 sm:gap-5 md:gap-6 max-h-full py-0" : "gap-4 sm:gap-6 lg:gap-8"
+      isFullscreen ? "gap-4 sm:gap-6 max-h-full py-0" : "gap-3 sm:gap-3.5 lg:gap-4"
     )}>
       {/* Timer Display */}
       <div className={cn(
-        "relative min-h-0 w-full flex items-center justify-center",
-        isFullscreen 
-          ? "flex-1 max-w-[300px] xs:max-w-[340px] sm:max-w-[400px] md:max-w-[460px] lg:max-w-[500px] xl:max-w-[540px] max-h-[min(46vh,500px)] aspect-square" 
-          : "flex-1 max-w-[280px] sm:max-w-[360px] lg:max-w-[420px] xl:max-w-[480px] max-h-[280px] sm:max-h-[360px] lg:max-h-[420px] xl:max-h-[480px]"
+        "relative flex-1 min-h-0 w-full flex items-center justify-center",
+        isFullscreen
+          ? "h-full max-h-[min(46vh,460px)]"
+          : "h-[248px] sm:h-[280px] lg:h-full max-h-[288px] xl:max-h-[304px]"
       )}>
-        <div className="relative w-full h-full aspect-square max-w-full max-h-full">
+        <div className="relative h-full w-auto max-w-full aspect-square">
           <svg viewBox="0 0 320 320" className="w-full h-full transform -rotate-90">
             <circle
               cx="160"
               cy="160"
-              r="150"
+              r="148"
               stroke="currentColor"
-              strokeWidth="8"
+              strokeWidth="12"
               fill="transparent"
               className="text-slate-800"
             />
             <motion.circle
               cx="160"
               cy="160"
-              r="150"
+              r="148"
               stroke="currentColor"
-              strokeWidth="8"
+              strokeWidth="12"
+              strokeLinecap="round"
               fill="transparent"
-              strokeDasharray={2 * Math.PI * 150}
-              initial={{ strokeDashoffset: -(2 * Math.PI * 150) * (1 - timeLeft / ((duration || 25) * 60)) }}
-              animate={{ strokeDashoffset: -(2 * Math.PI * 150) * (1 - timeLeft / ((duration || 25) * 60)) }}
-              className={isResting ? "text-emerald-500" : "text-indigo-500"}
+              strokeDasharray={2 * Math.PI * 148}
+              initial={{ strokeDashoffset: -(2 * Math.PI * 148) * (1 - timeLeft / ((duration || 25) * 60)) }}
+              animate={{ strokeDashoffset: -(2 * Math.PI * 148) * (1 - timeLeft / ((duration || 25) * 60)) }}
+              transition={{ duration: 0.3, ease: "easeOut" }}
+              className={
+                isResting
+                  ? isActive ? "text-emerald-500" : "text-emerald-500/45"
+                  : isPaused
+                  ? "text-indigo-500/40"
+                  : isActive
+                  ? "text-indigo-500"
+                  : "text-indigo-500/70"
+              }
             />
           </svg>
-          <div className="absolute inset-x-0 top-[18%] sm:top-[20%] flex flex-col items-center justify-end z-10 pointer-events-none pb-2">
+          <div className="absolute inset-x-0 top-[18%] sm:top-[20%] flex flex-col items-center justify-end z-10 pointer-events-none pb-1">
             {isLooping && (
-               <span className="bg-slate-900/80 backdrop-blur-sm border border-slate-700/50 px-2.5 sm:px-3 py-0.5 sm:py-1 rounded-full text-[10px] sm:text-xs font-bold text-slate-300">
-                 {loopCount}/{loopTarget > 0 ? loopTarget : '∞'} loops
-               </span>
+              <span className="text-[10px] sm:text-[11px] font-bold tracking-wider text-slate-400 tabular-nums">
+                Loop {loopCount} / {loopTarget > 0 ? loopTarget : '∞'}
+              </span>
             )}
           </div>
           <div className="absolute inset-0 flex flex-col items-center justify-center">
-            <div 
+            <div
               className={cn(
-                "font-black font-mono text-white tracking-tighter flex items-center justify-center",
-                isFullscreen ? "text-6xl sm:text-7xl md:text-8xl" : "text-6xl sm:text-7xl lg:text-7xl"
+                "font-black font-mono tracking-tight tabular-nums leading-none flex items-center justify-center transition-colors",
+                isPaused ? "text-slate-300" : "text-white",
+                isFullscreen ? "text-6xl sm:text-7xl md:text-8xl" : "text-[2.75rem] sm:text-5xl xl:text-[3.35rem]"
               )}
             >
-              {formatTime(timeLeft).split('').map((char, i) => (
-                <span
-                  key={i}
-                  className="inline-block"
-                >
-                  {char}
-                </span>
-              ))}
+              {formatTime(timeLeft)}
             </div>
-            <div className={cn(
-                "font-bold uppercase tracking-widest text-[10px] sm:text-xs mt-1 sm:mt-2 flex items-center gap-1",
-                isResting ? "text-emerald-500" : "text-indigo-400"
-              )}>
-              {(() => {
-                const statusText = (isResting ? (isActive ? 'Resting...' : 'Ready to Rest') : (isActive ? 'Exploring...' : 'Ready to Delve'));
-                const charArray = statusText.split('');
-                const totalItems = charArray.length + 1; // +1 for the icon
-                const animationDuration = 0.6;
-                const repeatDelay = (totalItems - 1) * animationDuration;
-
-                return (
-                  <>
-                    <motion.span
-                      animate={isActive ? { y: [0, -8, 0] } : { y: 0 }}
-                      transition={{
-                        duration: animationDuration,
-                        repeat: isActive ? Infinity : 0,
-                        ease: "easeInOut",
-                        delay: 0,
-                        repeatDelay: repeatDelay
-                      }}
-                      className="inline-block mr-1"
-                    >
-                      {isResting ? <Coffee size={14} /> : <Sword size={14} />}
-                    </motion.span>
-                    {charArray.map((char, i) => (
-                      <motion.span
-                        key={i}
-                        animate={isActive ? { y: [0, -8, 0] } : { y: 0 }}
-                        transition={{
-                          duration: animationDuration,
-                          repeat: isActive ? Infinity : 0,
-                          ease: "easeInOut",
-                          delay: (i + 1) * animationDuration, // Delay based on its position in sequence
-                          repeatDelay: repeatDelay
-                        }}
-                        className="inline-block"
-                      >
-                        {char}
-                      </motion.span>
-                    ))}
-                  </>
-                );
-              })()}
+            <div
+              className={cn(
+                "font-bold uppercase tracking-widest text-xs sm:text-sm mt-2 sm:mt-3 flex items-center gap-1 transition-colors",
+                isResting
+                  ? "text-emerald-500"
+                  : isPaused
+                  ? "text-slate-400"
+                  : isActive
+                  ? "ld-indigo"
+                  : "text-slate-400"
+              )}
+            >
+              <TimerStatusWave
+                text={
+                  isResting
+                    ? isActive
+                      ? 'Resting...'
+                      : 'Ready to Rest'
+                    : isPaused
+                    ? 'Paused'
+                    : isActive
+                    ? 'Exploring...'
+                    : 'Ready to Delve'
+                }
+                icon={isResting ? 'coffee' : isPaused ? 'pause' : 'sword'}
+                isActive={isActive}
+              />
             </div>
           </div>
         </div>
       </div>
 
-      {/* Controls */}
-      <div className={cn("flex items-center shrink-0", isFullscreen ? "space-x-5 sm:space-x-8" : "space-x-6")}>
+      {/* Primary Circular Controls (Unified across Pomodoro & Stopwatch) */}
+      <div className={cn("flex items-center shrink-0", isFullscreen ? "space-x-6 sm:space-x-8" : "space-x-5 sm:space-x-6")}>
         <button
           onClick={resetTimer}
-          className={cn(
-            "bg-slate-900 text-slate-400 hover:text-white rounded-full border border-slate-800 transition-all",
-            isFullscreen ? "p-3.5 sm:p-4" : "p-4"
-          )}
+          className="w-12 h-12 rounded-full bg-slate-900/80 text-slate-400 hover:text-slate-100 hover:border-slate-700 border border-slate-800 flex items-center justify-center transition-all cursor-pointer active:scale-95"
           title="Reset Timer"
+          aria-label="Reset Timer"
         >
-          <RotateCcw size={isFullscreen ? 22 : 24} />
+          <RotateCcw size={18} />
         </button>
         <button
           onClick={toggleTimer}
           className={cn(
-            "rounded-full flex items-center justify-center transition-all shadow-2xl",
-            isFullscreen ? "w-20 h-20 sm:w-24 sm:h-24 md:w-26 md:h-26" : "w-24 h-24",
-            isActive 
-              ? (isResting ? "bg-slate-900 text-emerald-500 border-2 border-emerald-500" : "bg-slate-900 text-indigo-500 border-2 border-indigo-500") 
-              : (isResting ? "bg-emerald-600 text-white hover:bg-emerald-500" : "bg-indigo-600 text-white hover:bg-indigo-500")
+            "rounded-full flex items-center justify-center transition-all cursor-pointer active:scale-95",
+            isFullscreen ? "w-20 h-20 sm:w-22 sm:h-22" : "w-[68px] h-[68px] sm:w-[72px] sm:h-[72px]",
+            isActive
+              ? isResting
+                ? "bg-slate-900/90 text-emerald-500 border-2 border-emerald-500 hover:bg-emerald-500/10 shadow-lg"
+                : "bg-slate-900/90 text-indigo-500 border-2 border-indigo-500 hover:bg-indigo-500/10 shadow-lg"
+              : isResting
+              ? "bg-emerald-600 text-white hover:bg-emerald-500 shadow-lg shadow-emerald-500/20"
+              : "bg-indigo-600 text-white hover:bg-indigo-500 shadow-lg shadow-indigo-500/20"
           )}
+          title={isActive ? 'Pause' : isPaused ? 'Resume' : 'Start'}
+          aria-label={isActive ? 'Pause' : isPaused ? 'Resume' : 'Start'}
         >
-          {isActive ? <Pause size={isFullscreen ? 36 : 40} fill="currentColor" /> : <Play size={isFullscreen ? 36 : 40} fill="currentColor" className="ml-1.5 sm:ml-2" />}
+          {isActive ? (
+            <Pause size={isFullscreen ? 32 : 28} fill="currentColor" />
+          ) : (
+            <Play size={isFullscreen ? 32 : 28} fill="currentColor" className="ml-1" />
+          )}
         </button>
         <button
           onContextMenu={(e) => e.preventDefault()}
@@ -776,121 +818,110 @@ export const Timer = React.memo<TimerProps>(({
           onPointerLeave={handlePointerUp}
           onPointerCancel={handlePointerUp}
           onPointerMove={handlePointerMove}
-          className={cn(
-            "bg-slate-900 text-slate-400 hover:text-white rounded-full border border-slate-800 transition-all select-none relative overflow-hidden group skip-btn-area",
-            isFullscreen ? "p-3.5 sm:p-4" : "p-4"
-          )}
+          className="w-12 h-12 rounded-full bg-slate-900/80 text-slate-400 hover:text-slate-100 hover:border-slate-700 border border-slate-800 flex items-center justify-center transition-all select-none relative overflow-hidden group skip-btn-area cursor-pointer active:scale-95"
           title="Click to Skip, Hold 3s for Partial Skip"
+          aria-label="Skip Session"
           style={{ touchAction: 'none' }}
         >
           {skipProgress > 0 && (
             <div className="absolute inset-0 z-0 pointer-events-none">
               <svg viewBox="0 0 56 56" className="w-full h-full -rotate-90">
                 <circle cx="28" cy="28" r="26" fill="none" strokeWidth="4" className="text-indigo-500/20 stroke-current" />
-                <circle 
-                  cx="28" cy="28" r="26" 
-                  fill="none" 
-                  strokeWidth="4" 
-                  className="text-indigo-500 stroke-current drop-shadow-md" 
-                  strokeDasharray="163.3" 
-                  strokeDashoffset={163.3 - (163.3 * skipProgress) / 100} 
-                  strokeLinecap="round" 
+                <circle
+                  cx="28" cy="28" r="26"
+                  fill="none"
+                  strokeWidth="4"
+                  className="text-indigo-500 stroke-current drop-shadow-md"
+                  strokeDasharray="163.3"
+                  strokeDashoffset={163.3 - (163.3 * skipProgress) / 100}
+                  strokeLinecap="round"
                 />
               </svg>
             </div>
           )}
-          <SkipForward size={isFullscreen ? 22 : 24} className={cn("relative z-10 transition-transform", skipProgress > 0 && "scale-110 text-indigo-400")} />
+          <SkipForward size={18} className={cn("relative z-10 transition-transform", skipProgress > 0 && "scale-110 text-indigo-400")} />
         </button>
       </div>
 
-      {/* Distraction Controls / Rest Study Note */}
-      <motion.div 
-        initial={{ opacity: 0, y: 8 }}
+      {/* Fixed Distraction Controls */}
+      <motion.div
+        initial={{ opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
-        className={cn("flex flex-col items-center shrink-0 z-20", isFullscreen ? "gap-0.5 sm:gap-1" : "gap-1")}
+        className={cn(
+          "flex flex-col items-center shrink-0 z-20 gap-1 transition-opacity",
+          isResting && "opacity-45"
+        )}
       >
-        <span className={cn("text-[9px] md:text-[10px] uppercase tracking-widest font-bold", isResting ? "text-emerald-500/80" : "text-slate-500")}>
-          {isResting ? "Study Note" : "Distractions"}
+        <span className="text-[9px] uppercase tracking-[0.18em] font-bold text-slate-500">
+          Distractions
         </span>
-        <div className="flex items-center space-x-1.5 md:space-x-2 bg-slate-900/80 backdrop-blur-md p-1 md:p-1.5 rounded-full border border-slate-800 shadow-xl select-none transition-all">
-          {isResting ? (
-            isEditingNote ? (
-              <div className="w-[298px] sm:w-[330px] md:w-[366px] py-1.5 md:py-2 px-3.5 md:px-4 bg-slate-800 rounded-full text-[10px] md:text-xs flex items-center gap-2 border border-indigo-500/50">
-                <PenLine size={13} className="shrink-0 text-indigo-400" />
-                <input
-                  type="text"
-                  autoFocus
-                  value={studyNote}
-                  onChange={(e) => handleNoteChange(e.target.value)}
-                  onBlur={() => setIsEditingNote(false)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === 'Escape') {
-                      e.currentTarget.blur();
-                    }
-                  }}
-                  placeholder="Write your study note..."
-                  className="w-full bg-transparent text-slate-100 placeholder:text-slate-500 outline-none text-[10px] md:text-xs font-medium min-w-0"
-                />
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setIsEditingNote(true)}
-                className="w-[298px] sm:w-[330px] md:w-[366px] py-1.5 md:py-2 px-3.5 md:px-4 bg-slate-800 hover:bg-slate-800/90 border border-transparent hover:border-indigo-500/30 rounded-full text-[10px] md:text-xs transition-all flex items-center gap-2 cursor-pointer touch-manipulation group overflow-hidden"
-                title="Click to write or edit study note"
-              >
-                <PenLine size={13} className="shrink-0 text-indigo-400 group-hover:scale-110 transition-transform" />
-                <span className={cn(
-                  "truncate text-left flex-1",
-                  studyNote.trim() ? "text-slate-200 font-medium" : "text-slate-500 italic pr-1"
-                )}>
-                  {studyNote.trim() || "Add study note..."}
-                </span>
-              </button>
-            )
-          ) : (
-            <>
-              <button 
-                {...internalDistraction}
-                className="w-[86px] sm:w-[96px] md:w-[106px] py-1.5 md:py-2 bg-slate-800 rounded-full text-[10px] md:text-xs transition-colors flex items-center justify-center gap-1 md:gap-1.5 shrink-0 whitespace-nowrap select-none text-slate-300 hover:bg-indigo-500/20 hover:text-indigo-400 cursor-pointer touch-manipulation"
-                title="Internal: Distracted by your own thoughts (Hold 0.8s to decrease)"
-              >
-                <Brain size={13} className="shrink-0" />
-                <span>Internal</span>
-                {distractions.internal > 0 && (
-                  <span className="w-3.5 h-3.5 md:w-4.5 md:h-4.5 flex items-center justify-center rounded-full text-[8px] md:text-[9px] font-black shrink-0 bg-indigo-500 text-white-pure">
-                    {distractions.internal}
-                  </span>
-                )}
-              </button>
-              <button 
-                {...externalDistraction}
-                className="w-[86px] sm:w-[96px] md:w-[106px] py-1.5 md:py-2 bg-slate-800 rounded-full text-[10px] md:text-xs transition-colors flex items-center justify-center gap-1 md:gap-1.5 shrink-0 whitespace-nowrap select-none text-slate-300 hover:bg-amber-500/20 hover:text-amber-400 cursor-pointer touch-manipulation"
-                title="External: Interrupted by environment (Hold 0.8s to decrease)"
-              >
-                <Wind size={13} className="shrink-0" />
-                <span>External</span>
-                {distractions.external > 0 && (
-                  <span className="w-3.5 h-3.5 md:w-4.5 md:h-4.5 flex items-center justify-center rounded-full text-[8px] md:text-[9px] font-black shrink-0 bg-amber-500 text-white-pure">
-                    {distractions.external}
-                  </span>
-                )}
-              </button>
-              <button 
-                {...unavoidableDistraction}
-                className="w-[114px] sm:w-[126px] md:w-[138px] py-1.5 md:py-2 bg-slate-800 rounded-full text-[10px] md:text-xs transition-colors flex items-center justify-center gap-1 md:gap-1.5 shrink-0 whitespace-nowrap select-none text-slate-300 hover:bg-rose-500/20 hover:text-rose-400 cursor-pointer touch-manipulation"
-                title="Unavoidable: Forced to interrupt (Hold 0.8s to decrease)"
-              >
-                <Zap size={13} className="shrink-0" />
-                <span>Unavoidable</span>
-                {distractions.unavoidable > 0 && (
-                  <span className="w-3.5 h-3.5 md:w-4.5 md:h-4.5 flex items-center justify-center rounded-full text-[8px] md:text-[9px] font-black shrink-0 bg-rose-500 text-white-pure">
-                    {distractions.unavoidable}
-                  </span>
-                )}
-              </button>
-            </>
-          )}
+        <div className="flex items-center gap-1 bg-slate-900/50 p-1 rounded-2xl border border-slate-800/80 select-none transition-all">
+          <button
+            type="button"
+            disabled={isResting}
+            {...internalDistraction}
+            className={cn(
+              "px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] font-semibold transition-colors flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap select-none touch-manipulation",
+              isResting
+                ? "text-slate-500 cursor-not-allowed"
+                : distractions.internal > 0
+                ? "bg-indigo-500/15 ld-indigo cursor-pointer"
+                : "text-slate-400 hover:bg-slate-800/80 hover:text-slate-200 cursor-pointer"
+            )}
+            title={isResting ? "Distractions are disabled during rest" : "Internal: Distracted by your own thoughts (Hold 0.8s to decrease)"}
+          >
+            <Brain size={12.5} className="shrink-0" />
+            <span>Internal</span>
+            {!isResting && distractions.internal > 0 && (
+              <span className="min-w-[16px] h-4 px-1 flex items-center justify-center rounded-full text-[9px] font-black shrink-0 bg-indigo-500 text-white-pure tabular-nums">
+                {distractions.internal}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            disabled={isResting}
+            {...externalDistraction}
+            className={cn(
+              "px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] font-semibold transition-colors flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap select-none touch-manipulation",
+              isResting
+                ? "text-slate-500 cursor-not-allowed"
+                : distractions.external > 0
+                ? "bg-amber-500/15 ld-amber cursor-pointer"
+                : "text-slate-400 hover:bg-slate-800/80 hover:text-slate-200 cursor-pointer"
+            )}
+            title={isResting ? "Distractions are disabled during rest" : "External: Interrupted by environment (Hold 0.8s to decrease)"}
+          >
+            <Wind size={12.5} className="shrink-0" />
+            <span>External</span>
+            {!isResting && distractions.external > 0 && (
+              <span className="min-w-[16px] h-4 px-1 flex items-center justify-center rounded-full text-[9px] font-black shrink-0 bg-amber-500 text-white-pure tabular-nums">
+                {distractions.external}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            disabled={isResting}
+            {...unavoidableDistraction}
+            className={cn(
+              "px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] font-semibold transition-colors flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap select-none touch-manipulation",
+              isResting
+                ? "text-slate-500 cursor-not-allowed"
+                : distractions.unavoidable > 0
+                ? "bg-rose-500/15 ld-rose cursor-pointer"
+                : "text-slate-400 hover:bg-slate-800/80 hover:text-slate-200 cursor-pointer"
+            )}
+            title={isResting ? "Distractions are disabled during rest" : "Unavoidable: Forced to interrupt (Hold 0.8s to decrease)"}
+          >
+            <Zap size={12.5} className="shrink-0" />
+            <span>Unavoidable</span>
+            {!isResting && distractions.unavoidable > 0 && (
+              <span className="min-w-[16px] h-4 px-1 flex items-center justify-center rounded-full text-[9px] font-black shrink-0 bg-rose-500 text-white-pure tabular-nums">
+                {distractions.unavoidable}
+              </span>
+            )}
+          </button>
         </div>
       </motion.div>
 

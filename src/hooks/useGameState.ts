@@ -534,7 +534,23 @@ export function useGameState() {
         window.location.hostname === '127.0.0.1');
 
     if (isPreviewHost && !localStorage.getItem(DEMO_SEEDED_FLAG_KEY)) {
-      loadPreviewDemoDataIntoStorage();
+      const existingRaw = localStorage.getItem(STORAGE_KEY);
+      let shouldSeedDemo = !existingRaw;
+      if (existingRaw) {
+        try {
+          const parsedExisting = JSON.parse(existingRaw);
+          if (parsedExisting?.userUniqueId === 'ID-ARIA7' && !parsedExisting?.account?.token) {
+            shouldSeedDemo = true;
+          }
+        } catch {
+          shouldSeedDemo = false;
+        }
+      }
+      if (shouldSeedDemo) {
+        loadPreviewDemoDataIntoStorage();
+      } else {
+        localStorage.setItem(DEMO_SEEDED_FLAG_KEY, 'true');
+      }
     }
 
     const saved = localStorage.getItem(STORAGE_KEY);
@@ -1142,14 +1158,41 @@ export function useGameState() {
 
   const lastCompletedSessionRef = useRef<{ time: number; key: string } | null>(null);
 
-  const completeSession = useCallback((dungeonId: string | null, duration: number, focusDuration?: number, restDuration?: number, customTimestamp?: number, distractions?: { internal: number; external: number; unavoidable: number }, assignedDateStr?: string, startTimeMs?: number, location?: string, note?: string) => {
-    const absoluteNow = customTimestamp ? new Date(customTimestamp) : getNow();
-    const isManualBackfill = Boolean(customTimestamp);
+  const completeSession = useCallback((
+    dungeonId: string | null,
+    duration: number,
+    focusDuration?: number,
+    restDuration?: number,
+    customTimestamp?: number,
+    distractions?: { internal: number; external: number; unavoidable: number },
+    assignedDateStr?: string,
+    startTimeMs?: number,
+    location?: string,
+    note?: string,
+    options?: {
+      source?: 'countdown' | 'stopwatch';
+      activityName?: string;
+      extraTagIds?: string[];
+      skipRewards?: boolean;
+      endTimeMs?: number;
+      isLiveSession?: boolean;
+    }
+  ) => {
+    const absoluteNow =
+      typeof options?.endTimeMs === 'number' && Number.isFinite(options.endTimeMs)
+        ? new Date(options.endTimeMs)
+        : customTimestamp
+          ? new Date(customTimestamp)
+          : getNow();
+    const isManualBackfill =
+      options?.isLiveSession !== undefined
+        ? !options.isLiveSession
+        : Boolean(customTimestamp);
 
     // One run of the timer is one session, however many times it reports
     // finishing. See findSessionRecordedAround for why it reports more than
     // once and why the old fingerprint missed it.
-    if (!customTimestamp) {
+    if (!isManualBackfill) {
       const twin = findSessionRecordedAround(state.history, dungeonId, duration, focusDuration, absoluteNow.getTime());
       if (twin) {
         console.warn('[completeSession] This run is already recorded as session', twin.id, '- ignoring the repeat.');
@@ -1174,7 +1217,25 @@ export function useGameState() {
       } catch (e) {}
     }
     const todayStr = assignedDateStr || getSettlementDay(localTimeRecord, state.timeSettings);
-    
+
+    // Strictly enforce Focus time === end time - start time on every recorded session.
+    const rawEndMs = absoluteNow.getTime();
+    const hasExplicitStart = typeof startTimeMs === 'number' && Number.isFinite(startTimeMs);
+    const fallbackFocusMins = Math.max(1, Math.round(Number(focusDuration ?? duration) || 1));
+    let resolvedStartMs: number;
+    let resolvedEndMs: number;
+    let resolvedFocusMins: number;
+
+    if (hasExplicitStart && startTimeMs! < rawEndMs) {
+      resolvedStartMs = startTimeMs!;
+      resolvedEndMs = rawEndMs;
+      resolvedFocusMins = Math.max(1, Math.round((resolvedEndMs - resolvedStartMs) / 60_000));
+    } else {
+      resolvedEndMs = rawEndMs;
+      resolvedFocusMins = fallbackFocusMins;
+      resolvedStartMs = resolvedEndMs - resolvedFocusMins * 60_000;
+    }
+
     /**
      * Payout is per focused minute, and progress is measured in the same unit.
      *
@@ -1183,24 +1244,26 @@ export function useGameState() {
      * run pays exactly twice that. Rest is not focus, so it contributes nothing
      * to either progress or payout.
      */
-    const baseFocusOrDuration = focusDuration || duration;
     const sessionRest = restDuration !== undefined ? restDuration : 0;
-    const addedProgress = Math.max(1, Number(baseFocusOrDuration) || 0);
+    const addedProgress = resolvedFocusMins;
     const sessionDurationVal = addedProgress;
 
-    let baseXP = getSessionRateAmount(
-      addedProgress,
-      {
-        mode: state.xpPerMinuteMode,
-        value: state.xpPerMinute ?? 1,
-        min: state.xpPerMinuteMin ?? 1,
-        max: state.xpPerMinuteMax ?? 3,
-      },
-      1
-    );
+    const skipRewards = Boolean(options?.skipRewards);
+    let baseXP = skipRewards
+      ? 0
+      : getSessionRateAmount(
+          addedProgress,
+          {
+            mode: state.xpPerMinuteMode,
+            value: state.xpPerMinute ?? 1,
+            min: state.xpPerMinuteMin ?? 1,
+            max: state.xpPerMinuteMax ?? 3,
+          },
+          1
+        );
 
     // Inventory buffs still multiply XP (they are rewards, not economy rules).
-    if (!isManualBackfill) {
+    if (!isManualBackfill && !skipRewards) {
       (state.inventory || []).forEach(cardId => {
         const card = (state.rewardPool || []).find(c => c.id === cardId);
         if (card && card.type === 'item') {
@@ -1212,16 +1275,18 @@ export function useGameState() {
       if (state.doubleXpActive) baseXP *= 2;
     }
 
-    let baseCoins = getSessionRateAmount(
-      addedProgress,
-      {
-        mode: state.coinPerMinuteMode,
-        value: state.coinsPerFocusMinute ?? 1,
-        min: state.coinPerMinuteMin ?? 1,
-        max: state.coinPerMinuteMax ?? 3,
-      },
-      1
-    );
+    let baseCoins = skipRewards
+      ? 0
+      : getSessionRateAmount(
+          addedProgress,
+          {
+            mode: state.coinPerMinuteMode,
+            value: state.coinsPerFocusMinute ?? 1,
+            min: state.coinPerMinuteMin ?? 1,
+            max: state.coinPerMinuteMax ?? 3,
+          },
+          1
+        );
 
     const sessionDistractions = distractions ? {
       internal: Number(distractions.internal) || 0,
@@ -1229,21 +1294,8 @@ export function useGameState() {
       unavoidable: Number(distractions.unavoidable) || 0
     } : { internal: 0, external: 0, unavoidable: 0 };
 
-    const startIso =
-      typeof startTimeMs === 'number' && Number.isFinite(startTimeMs)
-        ? new Date(startTimeMs).toISOString()
-        : inferSessionStartTime(absoluteNow.toISOString(), focusDuration, duration);
-    // A completed focus block ends at startTime + focusDuration. Rest is a
-    // separate phase and must never extend the recorded session end.
-    const startMs = new Date(startIso).getTime();
-    const effectiveFocusMinutes = Number(focusDuration ?? duration) || 0;
-    const endIso =
-      !isManualBackfill &&
-      typeof startTimeMs === 'number' &&
-      Number.isFinite(startMs) &&
-      effectiveFocusMinutes > 0
-        ? new Date(startMs + effectiveFocusMinutes * 60_000).toISOString()
-        : absoluteNow.toISOString();
+    const startIso = new Date(resolvedStartMs).toISOString();
+    const endIso = new Date(resolvedEndMs).toISOString();
 
     const taskBoundLocation = getEffectiveDungeonLocation(dungeonId, dungeons, majorDungeons);
     const resolvedLocation = isManualBackfill
@@ -1255,23 +1307,32 @@ export function useGameState() {
         undefined);
 
     const trimmedNote = note?.trim() || undefined;
+    const trimmedActivityName = options?.activityName?.trim() || undefined;
+    const baseTagIds = getEffectiveDungeonTagIds(dungeonId || 'free_study', dungeons, majorDungeons);
+    const mergedTags = options?.extraTagIds?.length
+      ? Array.from(new Set([...baseTagIds, ...options.extraTagIds.filter(Boolean)]))
+      : baseTagIds;
+    const earnedCoins = skipRewards ? 0 : Math.ceil(baseCoins);
+    const earnedXP = skipRewards ? 0 : Math.floor(baseXP);
 
     const session: StudySession = {
       id: Math.random().toString(36).substr(2, 9),
       dungeonId: dungeonId || 'free_study',
-      duration,
-      focusDuration,
+      duration: resolvedFocusMins,
+      focusDuration: resolvedFocusMins,
       restDuration: sessionRest,
       distractions: sessionDistractions,
       timestamp: endIso,
       startTime: startIso,
       endTime: endIso,
       assignedDateStr: assignedDateStr || todayStr,
-      coinsEarned: Math.ceil(baseCoins),
-      xpEarned: Math.floor(baseXP),
+      coinsEarned: earnedCoins,
+      xpEarned: earnedXP,
       note: trimmedNote,
-      tags: getEffectiveDungeonTagIds(dungeonId || 'free_study', dungeons, majorDungeons),
-      location: resolvedLocation
+      tags: mergedTags,
+      location: resolvedLocation,
+      source: options?.source,
+      activityName: trimmedActivityName,
     };
 
     const currentTodayStr = getSettlementDay(getNow(), state.timeSettings);
@@ -1298,17 +1359,23 @@ export function useGameState() {
         return item;
       });
 
-      let newState = processTransaction({
+      const baseNextState: AppState = {
         ...prev,
         history: nextHistory,
         lastStudyDate: nextLastStudyDate,
         streak: nextStreak,
-        dailyFocusMinutes: isTodaySession ? prev.dailyFocusMinutes + addedProgress : prev.dailyFocusMinutes,
-        coins: prev.coins + Math.ceil(baseCoins),
-        inventory: isManualBackfill ? prev.inventory : [], // Keep live timer inventory on backfill
-        doubleXpActive: isManualBackfill ? prev.doubleXpActive : false,
+        dailyFocusMinutes:
+          isTodaySession && !skipRewards ? prev.dailyFocusMinutes + addedProgress : prev.dailyFocusMinutes,
+        coins: prev.coins + earnedCoins,
+        inventory: isManualBackfill || skipRewards ? prev.inventory : [], // Keep live timer inventory on backfill/unrewarded stopwatch
+        doubleXpActive: isManualBackfill || skipRewards ? prev.doubleXpActive : false,
         shopItems: newShopItems
-      }, 'coins', Math.ceil(baseCoins), 'Study Session Reward');
+      };
+
+      let newState =
+        earnedCoins > 0
+          ? processTransaction(baseNextState, 'coins', earnedCoins, 'Study Session Reward')
+          : baseNextState;
 
       // Mirror optional note to that day's journal log
       if (trimmedNote) {
@@ -1328,7 +1395,7 @@ export function useGameState() {
         }
       }
 
-      return processXP(newState, Math.floor(baseXP));
+      return earnedXP > 0 ? processXP(newState, earnedXP) : newState;
     });
 
     if (dungeonId) {
@@ -1791,6 +1858,35 @@ export function useGameState() {
           );
         }
       }
+    }
+
+    // Enforce Focus time === endTime - startTime whenever times or focusDuration are edited.
+    const touchedTime =
+      normalizedUpdates.startTime !== undefined ||
+      normalizedUpdates.endTime !== undefined ||
+      normalizedUpdates.timestamp !== undefined;
+    const touchedFocus = normalizedUpdates.focusDuration !== undefined;
+
+    if (touchedTime) {
+      const finalStartIso = normalizedUpdates.startTime ?? getSessionStartTime(session);
+      const finalEndIso = normalizedUpdates.endTime ?? getSessionEndTime(session);
+      const finalStartMs = new Date(finalStartIso).getTime();
+      const finalEndMs = new Date(finalEndIso).getTime();
+      if (Number.isFinite(finalStartMs) && Number.isFinite(finalEndMs) && finalEndMs >= finalStartMs) {
+        const spanMins = Math.max(0, Math.round((finalEndMs - finalStartMs) / 60_000));
+        normalizedUpdates.focusDuration = spanMins;
+        normalizedUpdates.duration = spanMins;
+      }
+    } else if (touchedFocus) {
+      const nextFocus = Math.max(0, Math.round(Number(normalizedUpdates.focusDuration) || 0));
+      const baseStartMs = new Date(getSessionStartTime(session)).getTime();
+      if (Number.isFinite(baseStartMs)) {
+        const nextEndIso = new Date(baseStartMs + nextFocus * 60_000).toISOString();
+        normalizedUpdates.endTime = nextEndIso;
+        normalizedUpdates.timestamp = nextEndIso;
+      }
+      normalizedUpdates.focusDuration = nextFocus;
+      normalizedUpdates.duration = nextFocus;
     }
 
     const updatedSession: StudySession = { ...session, ...normalizedUpdates };
@@ -2460,14 +2556,17 @@ export function useGameState() {
 
     resolvedEntries.forEach((entry, idx) => {
       const dungeonId = entry.objectiveId || 'free_study';
-      const focus = Math.max(0, Math.round(Number(entry.focusDuration) || 0));
       const rest = Math.max(0, Math.round(Number(entry.restDuration) || 0));
-      const duration = focus + rest;
       const endDate = new Date(entry.endTime);
       const safeEndDate = Number.isNaN(endDate.getTime()) ? now : endDate;
       const endIso = safeEndDate.toISOString();
       const startDate = new Date(entry.startTime);
-      const startIso = !Number.isNaN(startDate.getTime())
+      const hasValidSpan = !Number.isNaN(startDate.getTime()) && safeEndDate.getTime() > startDate.getTime();
+      const focus = hasValidSpan
+        ? Math.max(1, Math.round((safeEndDate.getTime() - startDate.getTime()) / 60_000))
+        : Math.max(0, Math.round(Number(entry.focusDuration) || 0));
+      const duration = focus;
+      const startIso = hasValidSpan
         ? startDate.toISOString()
         : inferSessionStartTime(endIso, focus, duration);
 

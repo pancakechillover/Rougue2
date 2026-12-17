@@ -31,6 +31,7 @@
   "exclude": [
     "src/rewrite_force.mjs",
     "node_modules",
-    "dist"
+    "dist",
+    "public"
   ]
 }

@@ -59,21 +59,30 @@ export const EditSessionModal: React.FC<EditSessionModalProps> = ({
     if (session && isOpen) {
       setDungeonId(session.dungeonId || 'free_study');
       try {
-        const initStart = format(parseISO(getSessionStartTime(session)), "yyyy-MM-dd'T'HH:mm");
-        const initEnd = format(parseISO(getSessionEndTime(session)), "yyyy-MM-dd'T'HH:mm");
+        const startIso = getSessionStartTime(session);
+        const endIso = getSessionEndTime(session);
+        const initStart = format(parseISO(startIso), "yyyy-MM-dd'T'HH:mm");
+        const initEnd = format(parseISO(endIso), "yyyy-MM-dd'T'HH:mm");
         setStartTimeInput(initStart);
         setEndTimeInput(initEnd);
         setInitialStartTimeInput(initStart);
         setInitialEndTimeInput(initEnd);
+        const startMs = new Date(initStart).getTime();
+        const endMs = new Date(initEnd).getTime();
+        if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs) {
+          setFocusDuration(Math.max(0, Math.round((endMs - startMs) / 60_000)));
+        } else {
+          setFocusDuration(session.focusDuration !== undefined ? session.focusDuration : (session.duration || 0));
+        }
       } catch {
         const fallback = format(new Date(), "yyyy-MM-dd'T'HH:mm");
         setStartTimeInput(fallback);
         setEndTimeInput(fallback);
         setInitialStartTimeInput(fallback);
         setInitialEndTimeInput(fallback);
+        setFocusDuration(session.focusDuration !== undefined ? session.focusDuration : (session.duration || 0));
       }
       setFlashedField(null);
-      setFocusDuration(session.focusDuration !== undefined ? session.focusDuration : (session.duration || 0));
       setRestDuration(session.restDuration !== undefined ? session.restDuration : 0);
       setInternalDistractions(session.distractions?.internal || 0);
       setExternalDistractions(session.distractions?.external || 0);
@@ -125,14 +134,21 @@ export const EditSessionModal: React.FC<EditSessionModalProps> = ({
       console.error('Invalid session time format:', e);
     }
 
+    const finalStartMs = new Date(isoStartTime).getTime();
+    const finalEndMs = new Date(isoEndTime).getTime();
+    const resolvedFocusDuration =
+      Number.isFinite(finalStartMs) && Number.isFinite(finalEndMs) && finalEndMs >= finalStartMs
+        ? Math.max(0, Math.round((finalEndMs - finalStartMs) / 60_000))
+        : Math.max(0, Number(focusDuration) || 0);
+
     onSave(session.id, {
       dungeonId,
       startTime: isoStartTime,
       endTime: isoEndTime,
       timestamp: isoEndTime,
-      focusDuration: Number(focusDuration) || 0,
+      focusDuration: resolvedFocusDuration,
       restDuration: Number(restDuration) || 0,
-      duration: totalDuration,
+      duration: resolvedFocusDuration,
       distractions: updatedDistractions,
       note: note.trim() || undefined,
       location: location.trim() || undefined
@@ -181,13 +197,40 @@ export const EditSessionModal: React.FC<EditSessionModalProps> = ({
 
   const canCalcFocusFromSpan = canCalcFromStart && canCalcFromEnd && !isTimeRangeInvalid;
 
+  const handleStartTimeChange = (val: string) => {
+    setStartTimeInput(val);
+    const startMs = new Date(val).getTime();
+    const endMs = new Date(endTimeInput).getTime();
+    if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs) {
+      setFocusDuration(Math.max(0, Math.round((endMs - startMs) / 60_000)));
+    }
+  };
+
+  const handleEndTimeChange = (val: string) => {
+    setEndTimeInput(val);
+    const startMs = new Date(startTimeInput).getTime();
+    const endMs = new Date(val).getTime();
+    if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs) {
+      setFocusDuration(Math.max(0, Math.round((endMs - startMs) / 60_000)));
+    }
+  };
+
+  const handleFocusDurationChange = (val: number | string) => {
+    const safeFocus = typeof val === 'number' ? Math.max(0, Math.round(val)) : 0;
+    setFocusDuration(safeFocus);
+    if (canCalcFromStart) {
+      const startMs = new Date(startTimeInput).getTime();
+      setEndTimeInput(format(new Date(startMs + safeFocus * 60_000), "yyyy-MM-dd'T'HH:mm"));
+      triggerFlash('end');
+    }
+  };
+
   const handleAutoFocusFromSpan = () => {
     if (!canCalcFocusFromSpan) return;
     const startMs = new Date(startTimeInput).getTime();
     const endMs = new Date(endTimeInput).getTime();
     const spanMins = Math.round((endMs - startMs) / 60_000);
-    const restMins = Math.max(0, Number(restDuration) || 0);
-    setFocusDuration(Math.max(0, spanMins - restMins));
+    setFocusDuration(Math.max(0, spanMins));
   };
 
   return createPortal(
@@ -317,7 +360,7 @@ export const EditSessionModal: React.FC<EditSessionModalProps> = ({
                   </div>
                   <DateTime24Picker
                     value={startTimeInput}
-                    onChange={(val) => setStartTimeInput(val)}
+                    onChange={handleStartTimeChange}
                     tone={isStartChanged || flashedField === 'start' ? 'indigo' : 'default'}
                     flashed={flashedField === 'start'}
                   />
@@ -342,7 +385,7 @@ export const EditSessionModal: React.FC<EditSessionModalProps> = ({
                   </div>
                   <DateTime24Picker
                     value={endTimeInput}
-                    onChange={(val) => setEndTimeInput(val)}
+                    onChange={handleEndTimeChange}
                     tone={
                       isTimeRangeInvalid
                         ? 'rose'
@@ -372,7 +415,7 @@ export const EditSessionModal: React.FC<EditSessionModalProps> = ({
                         type="button"
                         onClick={handleAutoFocusFromSpan}
                         disabled={!canCalcFocusFromSpan}
-                        title="Calculate as End − Start − Rest"
+                        title="Calculate as End − Start"
                         className="text-xs text-slate-500 hover:text-indigo-400 transition-colors font-medium flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
                       >
                         <PencilLine size={12} />
@@ -381,7 +424,7 @@ export const EditSessionModal: React.FC<EditSessionModalProps> = ({
                     </div>
                     <SpinnerInput
                       value={focusDuration}
-                      onChange={(val) => setFocusDuration(typeof val === 'number' ? Math.max(0, val) : 0)}
+                      onChange={handleFocusDurationChange}
                       className="w-full bg-slate-950/70"
                     />
                   </div>

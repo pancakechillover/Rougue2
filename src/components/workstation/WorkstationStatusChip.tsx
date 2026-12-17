@@ -16,6 +16,7 @@ import { cn, getSettlementDay } from '../../lib/utils';
 import { LocationIcon } from './LocationIcon';
 import { DurationText } from '../common/DurationText';
 import { ManageLocationsModal } from './ManageLocationsModal';
+import { PopoverPortal } from '../common/PopoverPortal';
 
 interface WorkstationStatusChipProps {
   state: AppState;
@@ -57,7 +58,7 @@ export const WorkstationStatusChip: React.FC<WorkstationStatusChipProps> = ({
   const [now, setNow] = useState<Date>(() => new Date());
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isManageOpen, setIsManageOpen] = useState(false);
-  const wrapperRef = useRef<HTMLDivElement>(null);
+  const triggerBtnRef = useRef<HTMLButtonElement>(null);
 
   const locations = useMemo(() => getWorkstationLocations(state), [state.workstationLocations]);
   const maxSessionMins = getMaxWorkstationSessionMinutes(state);
@@ -87,27 +88,10 @@ export const WorkstationStatusChip: React.FC<WorkstationStatusChipProps> = ({
     return () => clearInterval(timer);
   }, [active, effectiveMenuOpen]);
 
-  useEffect(() => {
-    if (!effectiveMenuOpen) return;
-    const handleOutside = (event: MouseEvent) => {
-      if (wrapperRef.current && !wrapperRef.current.contains(event.target as Node)) {
-        setIsMenuOpen(false);
-        if (promptOpen) onDismissPrompt?.();
-      }
-    };
-    const handleKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setIsMenuOpen(false);
-        if (promptOpen) onDismissPrompt?.();
-      }
-    };
-    document.addEventListener('mousedown', handleOutside);
-    document.addEventListener('keydown', handleKey);
-    return () => {
-      document.removeEventListener('mousedown', handleOutside);
-      document.removeEventListener('keydown', handleKey);
-    };
-  }, [effectiveMenuOpen, promptOpen, onDismissPrompt]);
+  const closeMenu = () => {
+    setIsMenuOpen(false);
+    if (promptOpen) onDismissPrompt?.();
+  };
 
   const todayStr = useMemo(
     () => getSettlementDay(new Date(), state.timeSettings),
@@ -184,8 +168,7 @@ export const WorkstationStatusChip: React.FC<WorkstationStatusChipProps> = ({
     } else {
       punchIn({ location });
     }
-    setIsMenuOpen(false);
-    if (promptOpen) onDismissPrompt?.();
+    closeMenu();
   };
 
   const handleCheckOut = (useSnap: boolean = false) => {
@@ -211,8 +194,9 @@ export const WorkstationStatusChip: React.FC<WorkstationStatusChipProps> = ({
   };
 
   return (
-    <div ref={wrapperRef} className="relative flex items-center shrink-0">
+    <div className="relative flex items-center shrink-0">
       <button
+        ref={triggerBtnRef}
         type="button"
         onClick={handleClick}
         title={
@@ -221,22 +205,22 @@ export const WorkstationStatusChip: React.FC<WorkstationStatusChipProps> = ({
             : 'Not checked in — click to choose a location'
         }
         className={cn(
-          'flex items-center gap-1.5 p-1 -m-1 rounded-lg transition-all active:scale-95',
+          'flex items-center gap-1.5 h-7 sm:h-6 px-1.5 rounded-md transition-all active:scale-95 cursor-pointer',
           isRunning ? 'hover:bg-indigo-500/10' : 'hover:bg-slate-500/10',
-          promptOpen && !isRunning && 'ring-1 ring-indigo-400/70 bg-indigo-500/10'
+          promptOpen && !isRunning && 'ring-1 ring-indigo-500/60 bg-indigo-500/10'
         )}
       >
         <LocationIcon
           locName={displayLocation}
           customIcons={state.workstationLocationIcons}
           size={14}
-          className={cn('transition-colors duration-300', !isRunning && 'text-slate-500')}
+          className={cn('transition-colors duration-300 shrink-0', !isRunning && 'text-slate-500')}
         />
 
         <span
           className={cn(
-            'hidden lg:inline-flex items-center text-xs sm:text-sm leading-none transition-colors',
-            isRunning ? 'text-indigo-400 font-bold' : 'text-slate-500'
+            'hidden xl:inline-flex items-center min-w-[42px] text-xs leading-none transition-colors tabular-nums',
+            isRunning ? 'ld-indigo font-bold' : 'text-slate-500 font-medium'
           )}
         >
           <DurationText minutes={todayTotalMinutes} />
@@ -244,22 +228,25 @@ export const WorkstationStatusChip: React.FC<WorkstationStatusChipProps> = ({
       </button>
 
       {effectiveMenuOpen && (
-        <div className="absolute left-0 top-full mt-1.5 w-60 rounded-2xl border border-slate-800 bg-slate-900 text-slate-100 shadow-2xl p-2 z-[100] animate-in fade-in zoom-in-95 duration-150">
+        <PopoverPortal
+          anchorElement={triggerBtnRef.current}
+          onRequestClose={closeMenu}
+          preferPlacement="below"
+          showArrow={false}
+        >
+        <div className="w-60 rounded-2xl border border-slate-700/80 bg-slate-900 text-slate-100 shadow-2xl p-2">
           {/* Prompt Banner when triggered automatically on timer start */}
           {promptOpen && !isRunning && (
             <div className="mb-2 p-2.5 rounded-xl bg-indigo-500/10 border border-indigo-500/30 space-y-1">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-bold text-indigo-300 flex items-center gap-1.5">
+                <span className="text-[11px] font-bold ld-indigo flex items-center gap-1.5">
                   <MapPin size={12} />
                   Where are you studying?
                 </span>
                 <button
                   type="button"
-                  onClick={() => {
-                    setIsMenuOpen(false);
-                    onDismissPrompt?.();
-                  }}
-                  className="text-[10px] font-semibold text-slate-400 hover:text-slate-200 px-1.5 py-0.5 rounded hover:bg-slate-800/70 transition-colors"
+                  onClick={closeMenu}
+                  className="text-[10px] font-semibold text-slate-400 hover:text-slate-200 px-1.5 py-0.5 rounded hover:bg-slate-800/70 transition-colors cursor-pointer"
                 >
                   Skip
                 </button>
@@ -326,7 +313,7 @@ export const WorkstationStatusChip: React.FC<WorkstationStatusChipProps> = ({
           <div className="px-2 py-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
             <span>{isRunning ? 'Switch location' : 'Check in location'}</span>
             {!isRunning && !promptOpen && timerSnapStartLabel && (
-              <span className="normal-case font-medium text-indigo-400/80">
+              <span className="normal-case font-medium ld-indigo">
                 from {timerSnapStartLabel}
               </span>
             )}
@@ -397,6 +384,7 @@ export const WorkstationStatusChip: React.FC<WorkstationStatusChipProps> = ({
             </button>
           </div>
         </div>
+        </PopoverPortal>
       )}
 
       <ManageLocationsModal

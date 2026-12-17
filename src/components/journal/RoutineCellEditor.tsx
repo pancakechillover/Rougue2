@@ -200,7 +200,6 @@ export const RoutineCellEditor = ({
 
   const focusMins = Math.max(0, parseInt(focusStr, 10) || 0);
   const restMins = Math.max(0, parseInt(restStr, 10) || 0);
-  const totalMins = focusMins + restMins;
 
   const handleAdd = () => {
     if (focusMins <= 0) return;
@@ -214,7 +213,7 @@ export const RoutineCellEditor = ({
     const dayOffset = resetHour > 0 && safeHour < resetHour ? 1 : 0;
     const endDate = new Date(y, m - 1, d + dayOffset, safeHour, safeMin, 0, 0);
     const endMs = endDate.getTime();
-    const startMs = endMs - Math.max(1, totalMins) * 60_000;
+    const startMs = endMs - Math.max(1, focusMins) * 60_000;
     const trimmedNote = note.trim() || undefined;
     const chosenDungeonId = targetObjectiveId || routineId;
 
@@ -223,7 +222,7 @@ export const RoutineCellEditor = ({
     if (completeSession) {
       completeSession(
         chosenDungeonId,
-        totalMins,
+        focusMins,
         focusMins,
         restMins,
         endMs,
@@ -241,10 +240,10 @@ export const RoutineCellEditor = ({
         timestamp: endIso,
         startTime: Number.isFinite(startMs)
           ? new Date(startMs).toISOString()
-          : inferSessionStartTime(endIso, focusMins, totalMins),
+          : inferSessionStartTime(endIso, focusMins, focusMins),
         endTime: endIso,
         assignedDateStr: safeDateStr,
-        duration: totalMins,
+        duration: focusMins,
         focusDuration: focusMins,
         restDuration: restMins,
         distractions: { internal: 0, external: 0, unavoidable: 0 },

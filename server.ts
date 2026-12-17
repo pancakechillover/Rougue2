@@ -1,4 +1,5 @@
 import express from "express";
+import fs from "fs";
 import path from "path";
 import { createClient } from "redis";
 import dotenv from "dotenv";
@@ -698,12 +699,18 @@ app.get(['/api/auth/google/callback', '/api/auth/google/callback/'], async (req,
 });
 
 async function startServer() {
-  // Vite middleware
+  // Vite middleware vs bundled dist (serve bundled dist in production or when HMR is disabled and dist exists, preventing preview proxy rate-limit bursts from 100+ unbundled ESM requests)
   try {
-    if (process.env.NODE_ENV !== "production") {
+    const distPath = path.join(process.cwd(), 'dist');
+    const hasBundledDist = fs.existsSync(path.join(distPath, 'index.html'));
+    const useBundledDist =
+      process.env.NODE_ENV === "production" ||
+      (process.env.DISABLE_HMR === "true" && hasBundledDist);
+
+    if (!useBundledDist) {
       const { createServer: createViteServer } = await import("vite");
       const vite = await createViteServer({
-        server: { 
+        server: {
           middlewareMode: true,
           hmr: process.env.DISABLE_HMR === 'true' ? false : undefined,
         },
@@ -711,9 +718,40 @@ async function startServer() {
       });
       app.use(vite.middlewares);
     } else {
-      const distPath = path.join(process.cwd(), 'dist');
-      app.use(express.static(distPath));
-      app.get('*', (_req, res) => res.sendFile(path.join(distPath, 'index.html')));
+      // In AI Studio preview (DISABLE_HMR=true, non-production), unregister any stale SW precache so rebuilt dist/ updates appear immediately on reload
+      if (process.env.DISABLE_HMR === "true" && process.env.NODE_ENV !== "production") {
+        app.get('/sw.js', (_req, res) => {
+          res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          res.send(
+            "self.addEventListener('install',()=>self.skipWaiting());" +
+            "self.addEventListener('activate',e=>e.waitUntil(" +
+            "caches.keys().then(ks=>Promise.all(ks.map(k=>caches.delete(k))))" +
+            ".then(()=>self.registration.unregister())" +
+            "));"
+          );
+        });
+      }
+      app.use(
+        express.static(distPath, {
+          setHeaders(res, filePath) {
+            if (
+              filePath.endsWith('index.html') ||
+              filePath.endsWith('version.json') ||
+              filePath.endsWith('sw.js') ||
+              filePath.endsWith('registerSW.js')
+            ) {
+              res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+              res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+            }
+          },
+        })
+      );
+      app.get('*', (_req, res) => {
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.sendFile(path.join(distPath, 'index.html'));
+      });
     }
   } catch (err) {
     console.error("Vite/Static middleware error:", err);

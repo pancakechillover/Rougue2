@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { format, addDays, subDays, parseISO } from 'date-fns';
 import {
@@ -10,16 +10,17 @@ import {
   SlidersHorizontal,
   List,
   BarChart3,
-  MessageSquare,
   Sparkles,
   Sword,
   Pause,
   Check,
+  ChevronDown,
   X,
-  Clock,
   Calendar,
+  CalendarDays,
   Tag as TagIcon,
 } from 'lucide-react';
+import { TimelineIcon } from '../icons/TimelineIcon';
 import type {
   AppState,
   Dungeon,
@@ -29,7 +30,6 @@ import type {
 import { PageHeader } from '../common/PageHeader';
 import { DatePicker } from '../common/DatePicker';
 import { PopoverPortal } from '../common/PopoverPortal';
-import { TagBadge } from '../common/TagBadge';
 import { DurationText } from '../common/DurationText';
 import { TAG_COLOR_STYLES } from '../../lib/tags';
 import {
@@ -49,9 +49,51 @@ import {
   updatePointStartTime,
 } from '../../lib/ledgerUtils';
 import { cn, getSettlementDay } from '../../lib/utils';
-import { CategoryTagManagerModal } from './CategoryTagManagerModal';
-import { LedgerImportModal } from './LedgerImportModal';
-import { LedgerAnalyticsPanel } from './LedgerAnalyticsPanel';
+import {
+  createCalendarIntervalEntry,
+  formatCalendarRangeTitle,
+  getCalendarDays,
+  getCalendarTone,
+  moveCalendarEntry,
+  shiftCalendarAnchor,
+  updateCalendarEntryRange,
+  type CalendarRangeMode,
+} from '../../lib/ledgerCalendar';
+import { LedgerCalendarView } from './LedgerCalendarView';
+import type { AnalyticsRangeKey } from './LedgerAnalyticsPanel';
+
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  loader: () => Promise<{ default: T }>
+) {
+  return lazy(async () => {
+    try {
+      return await loader();
+    } catch {
+      await new Promise((r) => setTimeout(r, 350));
+      return await loader();
+    }
+  });
+}
+
+const CategoryTagManagerModal = lazyWithRetry(() =>
+  import('./CategoryTagManagerModal').then((m) => ({ default: m.CategoryTagManagerModal }))
+);
+const LedgerImportModal = lazyWithRetry(() =>
+  import('./LedgerImportModal').then((m) => ({ default: m.LedgerImportModal }))
+);
+const LedgerAnalyticsPanel = lazyWithRetry(() =>
+  import('./LedgerAnalyticsPanel').then((m) => ({ default: m.LedgerAnalyticsPanel }))
+);
+
+const ANALYTICS_RANGE_OPTIONS: [AnalyticsRangeKey, string][] = [
+  ['day', 'Selected Day'],
+  ['this_week', 'This Week'],
+  ['last_week', 'Last Week'],
+  ['7d', 'Last 7 Days'],
+  ['14d', 'Last 14 Days'],
+  ['30d', 'Last 30 Days'],
+  ['all', 'All Time'],
+];
 
 interface LedgerViewProps {
   state: AppState;
@@ -80,7 +122,15 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   const dayStartHour = getSettlementDayStartHour(state.timeSettings);
 
   const [selectedDate, setSelectedDate] = useState<string>(todayStr);
-  const [subView, setSubView] = useState<'entries' | 'analytics'>('entries');
+  const [subView, setSubView] = useState<'calendar' | 'entries' | 'analytics'>('calendar');
+  const [calendarRange, setCalendarRange] = useState<CalendarRangeMode>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 1024 ? '3d' : '7d'
+  );
+  const [calendarRangeMenuOpen, setCalendarRangeMenuOpen] = useState(false);
+  const calendarRangeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const [analyticsRange, setAnalyticsRange] = useState<AnalyticsRangeKey>('this_week');
+  const [analyticsRangeMenuOpen, setAnalyticsRangeMenuOpen] = useState(false);
+  const analyticsRangeBtnRef = useRef<HTMLButtonElement | null>(null);
   const [showCatManager, setShowCatManager] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -96,10 +146,11 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   const newCatBtnRef = useRef<HTMLButtonElement | null>(null);
 
   // Inline editing & row tag/category popover
-  const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
   const [editingTimeRowId, setEditingTimeRowId] = useState<string | null>(null);
   const [editingTimeVal, setEditingTimeVal] = useState<string>('');
   const [editingEventRowId, setEditingEventRowId] = useState<string | null>(null);
+  const [editingNoteRowId, setEditingNoteRowId] = useState<string | null>(null);
+  const [editingOutputRowId, setEditingOutputRowId] = useState<string | null>(null);
   const [rowPicker, setRowPicker] = useState<{ entryId: string; anchor: HTMLElement } | null>(null);
 
   // Split modal
@@ -108,6 +159,9 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   const [splitSecondEvent, setSplitSecondEvent] = useState<string>('');
   const [splitSecondCatId, setSplitSecondCatId] = useState<string | null>(null);
   const [splitSecondTagId, setSplitSecondTagId] = useState<string | undefined>(undefined);
+
+  // List view category filter
+  const [listFilterCat, setListFilterCat] = useState<'all' | 'untagged' | string>('all');
 
   // Day ribbon hover label
   const [hoveredRibbonSeg, setHoveredRibbonSeg] = useState<{
@@ -124,11 +178,44 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
 
   const catMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
   const tagMap = useMemo(() => new Map(tags.map((t) => [t.id, t])), [tags]);
+  const dungeonNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const d of dungeons) map.set(d.id, d.name);
+    for (const m of majorDungeons) map.set(m.id, m.name);
+    return map;
+  }, [dungeons, majorDungeons]);
+  const resolvedAnalyticsEntries = useMemo(
+    () =>
+      entries.map((e) => {
+        const boundName = e.dungeonId ? dungeonNameMap.get(e.dungeonId) : undefined;
+        return boundName ? { ...e, event: boundName } : e;
+      }),
+    [entries, dungeonNameMap]
+  );
 
   const dayEntries = useMemo(
     () => sortLedgerEntries(entries.filter((e) => e.settlementDate === selectedDate)),
     [entries, selectedDate]
   );
+
+  const filteredDayEntries = useMemo(() => {
+    if (listFilterCat === 'all') return dayEntries;
+    if (listFilterCat === 'untagged') return dayEntries.filter((e) => !e.categoryId);
+    return dayEntries.filter((e) => e.categoryId === listFilterCat);
+  }, [dayEntries, listFilterCat]);
+
+  const dayCategoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    let untagged = 0;
+    for (const e of dayEntries) {
+      if (!e.categoryId) {
+        untagged += 1;
+      } else {
+        counts.set(e.categoryId, (counts.get(e.categoryId) || 0) + 1);
+      }
+    }
+    return { counts, untagged };
+  }, [dayEntries]);
 
   const dayStats = useMemo(
     () => computeDayLedgerStats(entries, categories, selectedDate),
@@ -163,20 +250,25 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
         if (offsetMin >= 1440) offsetMin = offsetMin % 1440;
         const clamped = Math.min(mins, 1440 - offsetMin);
         const cat = e.categoryId ? catMap.get(e.categoryId) : undefined;
-        const hex = cat ? TAG_COLOR_STYLES[cat.color]?.hex || '#6366f1' : '#64748b';
+        const hex = getCalendarTone(cat?.color).bar;
+        const dimmed =
+          listFilterCat !== 'all' &&
+          (listFilterCat === 'untagged' ? Boolean(e.categoryId) : e.categoryId !== listFilterCat);
+        const boundName = e.dungeonId ? dungeonNameMap.get(e.dungeonId) : undefined;
         return {
           id: e.id,
           leftPct: (offsetMin / 1440) * 100,
           widthPct: Math.max(0.45, (clamped / 1440) * 100),
           hex,
+          dimmed,
           span: `${formatIsoToHHMM(e.startedAt)}–${formatIsoToHHMM(e.endedAt)}`,
-          event: e.event,
+          event: boundName || e.event,
           mins,
           catName: cat ? cat.name : 'Uncategorized',
         };
       })
       .filter((s): s is NonNullable<typeof s> => Boolean(s));
-  }, [dayEntries, selectedDate, catMap]);
+  }, [dayEntries, selectedDate, catMap, dungeonNameMap, listFilterCat]);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -191,19 +283,83 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
     }));
   };
 
+  const calendarDays = useMemo(
+    () => getCalendarDays(selectedDate, calendarRange),
+    [selectedDate, calendarRange]
+  );
+
   const handleShiftDate = (delta: number) => {
+    if (subView === 'calendar') {
+      setSelectedDate((cur) => shiftCalendarAnchor(cur, calendarRange, delta > 0 ? 1 : -1));
+      return;
+    }
+    if (subView === 'analytics' && (analyticsRange === 'this_week' || analyticsRange === 'last_week')) {
+      setSelectedDate((cur) => shiftCalendarAnchor(cur, '7d', delta > 0 ? 1 : -1));
+      return;
+    }
     const base = parseISO(selectedDate);
     const next = delta > 0 ? addDays(base, delta) : subDays(base, Math.abs(delta));
     setSelectedDate(format(next, 'yyyy-MM-dd'));
   };
 
+  const handleResizeCalendarEntry = (
+    entryId: string,
+    newStartMs: number,
+    newEndMs: number | undefined
+  ) => {
+    updateEntries((prev) =>
+      updateCalendarEntryRange(prev, entryId, newStartMs, newEndMs, state.timeSettings)
+    );
+  };
+
+  const handleMoveCalendarEntry = (entryId: string, newStartMs: number) => {
+    updateEntries((prev) =>
+      moveCalendarEntry(prev, entryId, newStartMs, state.timeSettings)
+    );
+  };
+
+  const handleCreateCalendarInterval = (draft: {
+    startMs: number;
+    endMs: number;
+    event: string;
+    categoryId: string | null;
+    tagId?: string;
+    output?: string;
+    note?: string;
+  }) => {
+    updateEntries(
+      (prev) =>
+        createCalendarIntervalEntry(prev, {
+          ...draft,
+          timeSettings: state.timeSettings,
+        }).entries
+    );
+  };
+
+  const parseTimeOrRangeInput = (
+    raw: string
+  ): { kind: 'range'; start: string; end: string } | { kind: 'point'; start: string } | null => {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const rangeMatch = trimmed.match(/^(.+?)\s*[-–—~]\s*(.+)$/);
+    if (rangeMatch) {
+      const start = parseClockInput(rangeMatch[1]);
+      const end = parseClockInput(rangeMatch[2]);
+      if (start && end) return { kind: 'range', start, end };
+    }
+    const single = parseClockInput(trimmed);
+    return single ? { kind: 'point', start: single } : null;
+  };
+
   const handleAddPoint = () => {
-    const clock = parseClockInput(newTimeInput) || format(new Date(), 'HH:mm');
     const eventText = newEventInput.trim();
     if (!eventText) return;
 
+    const parsedInput = parseTimeOrRangeInput(newTimeInput) || {
+      kind: 'point' as const,
+      start: format(new Date(), 'HH:mm'),
+    };
     const lastOnDay = dayEntries[dayEntries.length - 1];
-    const startedAt = buildPointIso(selectedDate, clock, lastOnDay?.startedAt, dayStartHour);
 
     let resolvedCatId: string | null = newCatId;
     let resolvedTagId: string | undefined = newTagId;
@@ -216,17 +372,40 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
       resolvedTagId = guessed.tagId;
     }
 
-    updateEntries((prev) =>
-      insertPointEntry(prev, {
-        settlementDate: selectedDate,
-        startedAt,
-        event: eventText,
-        categoryId: resolvedCatId,
-        tagId: resolvedTagId,
-        output: newOutputInput.trim() || undefined,
-        source: 'point',
-      }).entries
-    );
+    if (parsedInput.kind === 'range') {
+      const startIso = buildPointIso(selectedDate, parsedInput.start, lastOnDay?.startedAt, dayStartHour);
+      const endIso = buildPointIso(selectedDate, parsedInput.end, startIso, dayStartHour);
+      const startMs = new Date(startIso).getTime();
+      let endMs = new Date(endIso).getTime();
+      if (endMs <= startMs) endMs += 24 * 60 * 60_000;
+
+      updateEntries(
+        (prev) =>
+          createCalendarIntervalEntry(prev, {
+            startMs,
+            endMs,
+            event: eventText,
+            categoryId: resolvedCatId,
+            tagId: resolvedTagId,
+            output: newOutputInput.trim() || undefined,
+            timeSettings: state.timeSettings,
+          }).entries
+      );
+      showToast(`Added interval ${parsedInput.start}–${parsedInput.end}`);
+    } else {
+      const startedAt = buildPointIso(selectedDate, parsedInput.start, lastOnDay?.startedAt, dayStartHour);
+      updateEntries((prev) =>
+        insertPointEntry(prev, {
+          settlementDate: selectedDate,
+          startedAt,
+          event: eventText,
+          categoryId: resolvedCatId,
+          tagId: resolvedTagId,
+          output: newOutputInput.trim() || undefined,
+          source: 'point',
+        }).entries
+      );
+    }
 
     setNewEventInput('');
     setNewOutputInput('');
@@ -283,10 +462,23 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   };
 
   const datePickerLabel = useMemo(() => {
+    if (subView === 'calendar') {
+      return formatCalendarRangeTitle(calendarDays);
+    }
+    if (subView === 'analytics') {
+      if (analyticsRange === 'this_week') {
+        return formatCalendarRangeTitle(getCalendarDays(selectedDate, '7d'));
+      }
+      if (analyticsRange === 'last_week') {
+        return formatCalendarRangeTitle(
+          getCalendarDays(shiftCalendarAnchor(selectedDate, '7d', -1), '7d')
+        );
+      }
+    }
     const parsed = parseISO(selectedDate);
     if (Number.isNaN(parsed.getTime())) return selectedDate;
     return selectedDate === todayStr ? `Today · ${format(parsed, 'MMM dd')}` : format(parsed, 'EEE, MMM dd');
-  }, [selectedDate, todayStr]);
+  }, [analyticsRange, calendarDays, selectedDate, subView, todayStr]);
 
   const activeRowEntry = rowPicker ? entries.find((e) => e.id === rowPicker.entryId) || null : null;
   const newSelectedCat = newCatId ? catMap.get(newCatId) : undefined;
@@ -294,133 +486,315 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   const newCatStyle = newSelectedCat ? TAG_COLOR_STYLES[newSelectedCat.color] : null;
 
   return (
-    <div className="w-full p-4 sm:p-6 lg:p-8 pb-28 md:pb-12 space-y-6">
+    <div className="w-full p-4 sm:p-6 lg:p-8 pb-28 md:pb-12 space-y-4">
       <PageHeader
         title="Ledger"
-        description="Time-point chain & personal Lyubishev review"
-        icon={Clock}
-        className="mb-4"
+        icon={TimelineIcon}
+        className="mb-2"
         action={
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => setShowImportModal(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/70 text-xs font-bold text-slate-200 transition-colors cursor-pointer"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700/70 text-indigo-500 transition-colors cursor-pointer"
+              title="Import / Paste"
+              aria-label="Import or paste ledger"
             >
-              <Upload size={14} className="text-indigo-500" />
-              <span>Import / Paste</span>
+              <Upload size={15} />
             </button>
             <button
               type="button"
               onClick={() => setShowCatManager(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/70 text-xs font-bold text-slate-200 transition-colors cursor-pointer"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700/70 text-indigo-500 transition-colors cursor-pointer"
+              title="Categories & Tags"
+              aria-label="Manage categories and tags"
             >
-              <SlidersHorizontal size={14} className="text-indigo-500" />
-              <span className="hidden sm:inline">Categories & Tags</span>
-              <span className="sm:hidden">Tags</span>
+              <SlidersHorizontal size={15} />
             </button>
           </div>
         }
       />
 
       {toastMsg && (
-        <div className="px-4 py-2.5 rounded-2xl bg-slate-900 border border-indigo-500/45 text-xs font-bold ld-indigo">
+        <div className="px-4 py-2 rounded-xl bg-slate-900 border border-indigo-500/45 text-xs font-bold ld-indigo">
           {toastMsg}
         </div>
       )}
 
-      {/* Sub-view Tabs + Native DatePicker Navigator */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-xl bg-slate-800/50 border border-slate-800 p-1 gap-1">
+      {/* Toggl-Style Top Bar: Date Range Nav + Today on Left | Range Mode + View Switcher on Right */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2">
+          <div className="flex items-center justify-center bg-slate-900 border border-slate-800 rounded-lg p-1">
+            <DatePicker
+              value={selectedDate}
+              onChange={(dStr) => dStr && setSelectedDate(dStr)}
+              indicators={dateIndicators}
+              timeSettings={state.timeSettings}
+              className="text-xs font-bold text-slate-200 min-w-[144px] text-center hover:text-indigo-400 transition-colors cursor-pointer"
+              nav={{
+                size: 'sm',
+                onPrev: () => handleShiftDate(-1),
+                onNext: () => handleShiftDate(1),
+                onToday: () => setSelectedDate(todayStr),
+              }}
+            >
+              <div className="flex items-center justify-center gap-1.5 px-2.5 py-1 hover:bg-slate-800/70 rounded-md transition-colors text-slate-100 font-bold">
+                <Calendar size={13} className="text-indigo-500 shrink-0" />
+                <span className="whitespace-nowrap">{datePickerLabel}</span>
+              </div>
+            </DatePicker>
+          </div>
+
           <button
             type="button"
-            onClick={() => setSubView('entries')}
-            className={cn(
-              'inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer',
-              subView === 'entries'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-slate-100'
-            )}
+            onClick={() => setSelectedDate(todayStr)}
+            className="px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-bold text-slate-200 transition-colors cursor-pointer"
           >
-            <List size={14} />
-            Point Chain
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubView('analytics')}
-            className={cn(
-              'inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer',
-              subView === 'analytics'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-slate-100'
-            )}
-          >
-            <BarChart3 size={14} />
-            Analytics
+            Today
           </button>
         </div>
 
-        <div className="flex items-center justify-center bg-slate-800/50 border border-slate-800/70 rounded-xl p-1">
-          <DatePicker
-            value={selectedDate}
-            onChange={(dStr) => dStr && setSelectedDate(dStr)}
-            indicators={dateIndicators}
-            timeSettings={state.timeSettings}
-            className="text-xs font-bold text-slate-200 min-w-[126px] text-center hover:text-indigo-400 transition-colors cursor-pointer"
-            nav={{
-              size: 'sm',
-              onPrev: () => handleShiftDate(-1),
-              onNext: () => handleShiftDate(1),
-              onToday: () => setSelectedDate(todayStr),
-            }}
-          >
-            <div className="flex items-center justify-center gap-1.5 px-2.5 py-1 hover:bg-slate-700/40 rounded-lg transition-colors text-slate-100 font-bold">
-              <Calendar size={13} className="text-indigo-500 shrink-0" />
-              <span>{datePickerLabel}</span>
-            </div>
-          </DatePicker>
+        <div className="flex flex-wrap items-center gap-2">
+          {subView === 'calendar' && (
+            <>
+              <button
+                ref={calendarRangeBtnRef}
+                type="button"
+                onClick={() => setCalendarRangeMenuOpen((o) => !o)}
+                className="inline-flex items-center gap-1.5 h-[38px] px-3 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-bold text-slate-200 transition-colors cursor-pointer"
+                aria-label="Calendar range"
+              >
+                <span>
+                  {calendarRange === '1d'
+                    ? 'Day'
+                    : calendarRange === '3d'
+                    ? '3 Days'
+                    : 'Week'}
+                </span>
+                <ChevronDown
+                  size={13}
+                  className={cn(
+                    'text-slate-400 transition-transform duration-150',
+                    calendarRangeMenuOpen && 'rotate-180'
+                  )}
+                />
+              </button>
+
+              {calendarRangeMenuOpen && (
+                <PopoverPortal
+                  anchorElement={calendarRangeBtnRef.current}
+                  onRequestClose={() => setCalendarRangeMenuOpen(false)}
+                  preferPlacement="below"
+                  showArrow={false}
+                >
+                  <div className="w-36 rounded-xl bg-slate-900 border border-slate-700/80 shadow-2xl p-1.5 space-y-0.5">
+                    {(
+                      [
+                        ['1d', 'Day'],
+                        ['3d', '3 Days'],
+                        ['7d', 'Week'],
+                      ] as [CalendarRangeMode, string][]
+                    ).map(([mode, label]) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => {
+                          setCalendarRange(mode);
+                          setCalendarRangeMenuOpen(false);
+                        }}
+                        className={cn(
+                          'w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer',
+                          calendarRange === mode
+                            ? 'bg-indigo-600/15 ld-indigo font-bold'
+                            : 'text-slate-300 hover:bg-slate-800 hover:text-slate-100'
+                        )}
+                      >
+                        <span>{label}</span>
+                        {calendarRange === mode && <Check size={13} className="shrink-0" />}
+                      </button>
+                    ))}
+                  </div>
+                </PopoverPortal>
+              )}
+            </>
+          )}
+
+          {subView === 'analytics' && (
+            <>
+              <button
+                ref={analyticsRangeBtnRef}
+                type="button"
+                onClick={() => setAnalyticsRangeMenuOpen((o) => !o)}
+                className="inline-flex items-center gap-1.5 h-[38px] px-3 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-bold text-slate-200 transition-colors cursor-pointer"
+                aria-label="Analytics range"
+              >
+                <Calendar size={13} className="text-indigo-500 shrink-0" />
+                <span>
+                  {ANALYTICS_RANGE_OPTIONS.find(([k]) => k === analyticsRange)?.[1] || 'This Week'}
+                </span>
+                <ChevronDown
+                  size={13}
+                  className={cn(
+                    'text-slate-400 transition-transform duration-150',
+                    analyticsRangeMenuOpen && 'rotate-180'
+                  )}
+                />
+              </button>
+
+              {analyticsRangeMenuOpen && (
+                <PopoverPortal
+                  anchorElement={analyticsRangeBtnRef.current}
+                  onRequestClose={() => setAnalyticsRangeMenuOpen(false)}
+                  preferPlacement="below"
+                  showArrow={false}
+                >
+                  <div className="w-40 rounded-xl bg-slate-900 border border-slate-700/80 shadow-2xl p-1.5 space-y-0.5">
+                    {ANALYTICS_RANGE_OPTIONS.map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => {
+                          setAnalyticsRange(key);
+                          setAnalyticsRangeMenuOpen(false);
+                        }}
+                        className={cn(
+                          'w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer',
+                          analyticsRange === key
+                            ? 'bg-indigo-600/15 ld-indigo font-bold'
+                            : 'text-slate-300 hover:bg-slate-800 hover:text-slate-100'
+                        )}
+                      >
+                        <span>{label}</span>
+                        {analyticsRange === key && <Check size={13} className="shrink-0" />}
+                      </button>
+                    ))}
+                  </div>
+                </PopoverPortal>
+              )}
+            </>
+          )}
+
+          <div className="inline-flex rounded-lg bg-slate-900 border border-slate-800 p-1 gap-0.5">
+            <button
+              type="button"
+              onClick={() => setSubView('calendar')}
+              className={cn(
+                'inline-flex items-center justify-center w-8 h-7 rounded-md transition-colors cursor-pointer',
+                subView === 'calendar'
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-slate-100'
+              )}
+              title="Calendar"
+              aria-label="Calendar view"
+            >
+              <CalendarDays size={15} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubView('entries')}
+              className={cn(
+                'inline-flex items-center justify-center w-8 h-7 rounded-md transition-colors cursor-pointer',
+                subView === 'entries'
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-slate-100'
+              )}
+              title="List"
+              aria-label="List view"
+            >
+              <List size={15} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubView('analytics')}
+              className={cn(
+                'inline-flex items-center justify-center w-8 h-7 rounded-md transition-colors cursor-pointer',
+                subView === 'analytics'
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-slate-100'
+              )}
+              title="Analytics"
+              aria-label="Analytics view"
+            >
+              <BarChart3 size={15} />
+            </button>
+          </div>
         </div>
       </div>
 
-      {subView === 'analytics' ? (
-        <LedgerAnalyticsPanel
+      {subView === 'calendar' ? (
+        <LedgerCalendarView
           entries={entries}
           categories={categories}
           tags={tags}
-          selectedDate={selectedDate}
-          onSelectDate={(d) => {
-            setSelectedDate(d);
+          dungeons={dungeons}
+          majorDungeons={majorDungeons}
+          days={calendarDays}
+          rangeMode={calendarRange}
+          todayStr={todayStr}
+          timeSettings={state.timeSettings}
+          onSelectDayForList={(dayStr) => {
+            setSelectedDate(dayStr);
             setSubView('entries');
           }}
+          onViewReport={() => setSubView('analytics')}
+          onPatchEntry={handlePatchEntry}
+          onResizeEntry={handleResizeCalendarEntry}
+          onMoveEntry={handleMoveCalendarEntry}
+          onCreateInterval={handleCreateCalendarInterval}
+          onDeleteEntry={handleDeleteEntry}
+          onSplitEntry={openSplitModal}
+          onResumeEntry={onResumeEntry}
+          onNavigateDate={(dir) => handleShiftDate(dir)}
+          onJumpToday={() => setSelectedDate(todayStr)}
         />
+      ) : subView === 'analytics' ? (
+        <Suspense
+          fallback={
+            <div className="rounded-xl bg-slate-900 border border-slate-800 p-10 flex items-center justify-center">
+              <div className="w-6 h-6 rounded-full border-2 border-indigo-500/30 border-t-indigo-500 animate-spin" />
+            </div>
+          }
+        >
+          <LedgerAnalyticsPanel
+            entries={resolvedAnalyticsEntries}
+            categories={categories}
+            tags={tags}
+            selectedDate={selectedDate}
+            range={analyticsRange}
+            onSelectDate={(d) => {
+              setSelectedDate(d);
+              setSubView('calendar');
+            }}
+          />
+        </Suspense>
       ) : (
-        <div className="space-y-5">
-          {/* Selected Day KPI Cards (matches StatsOverviewCards) */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 sm:p-4">
-              <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">Awake</div>
-              <div className="text-lg sm:text-xl font-black text-slate-100 tabular-nums mt-1">
+        <div className="space-y-3">
+          {/* Compact Single-Strip Day Summary */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-800/80 bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+            <div className="px-4 py-2.5 flex items-baseline justify-between sm:block">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Awake</div>
+              <div className="text-base sm:text-lg font-black text-slate-100 tabular-nums sm:mt-0.5">
                 <DurationText minutes={dayStats.awakeMinutes} />
               </div>
             </div>
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 sm:p-4">
-              <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">Productive</div>
-              <div className="text-lg sm:text-xl font-black ld-indigo tabular-nums mt-1 flex items-baseline gap-1.5">
+            <div className="px-4 py-2.5 flex items-baseline justify-between sm:block">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Productive</div>
+              <div className="text-base sm:text-lg font-black ld-indigo tabular-nums sm:mt-0.5 flex items-baseline gap-1.5">
                 <DurationText minutes={dayStats.productiveMinutes} />
-                <span className="text-xs font-bold text-slate-400">
-                  ({(dayStats.productiveShare * 100).toFixed(0)}%)
+                <span className="text-[11px] font-bold text-slate-400">
+                  {(dayStats.productiveShare * 100).toFixed(0)}%
                 </span>
               </div>
             </div>
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 sm:p-4">
-              <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">Sleep</div>
-              <div className="text-lg sm:text-xl font-black ld-sky tabular-nums mt-1">
+            <div className="px-4 py-2.5 flex items-baseline justify-between sm:block">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Sleep</div>
+              <div className="text-base sm:text-lg font-black ld-sky tabular-nums sm:mt-0.5">
                 {dayStats.sleepMinutes > 0 ? <DurationText minutes={dayStats.sleepMinutes} /> : '—'}
               </div>
             </div>
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 sm:p-4">
-              <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">Entries</div>
-              <div className="text-lg sm:text-xl font-black text-slate-100 tabular-nums mt-1 flex items-baseline gap-1.5">
+            <div className="px-4 py-2.5 flex items-baseline justify-between sm:block">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Points</div>
+              <div className="text-base sm:text-lg font-black text-slate-100 tabular-nums sm:mt-0.5 flex items-baseline gap-1.5">
                 <span>{dayStats.entryCount}</span>
                 {dayStats.unclassifiedCount > 0 && (
                   <span className="text-[11px] font-bold ld-amber">
@@ -431,13 +805,13 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
             </div>
           </div>
 
-          {/* Main Point-Chain Card (matches Stats section cards) */}
-          <section className="bg-slate-900 rounded-3xl border border-slate-800 overflow-hidden">
-            {/* Day 24h Ribbon Bar */}
-            <div className="px-4 sm:px-6 pt-4 pb-3 border-b border-slate-800/70 space-y-2 bg-slate-950/30">
+          {/* Main Single-Line Point-Chain Card */}
+          <section className="bg-slate-900 rounded-xl border border-slate-800 overflow-hidden">
+            {/* Slim 24h Ribbon Bar */}
+            <div className="px-4 sm:px-6 pt-3.5 pb-2.5 border-b border-slate-800/70 space-y-1.5 bg-slate-950/25">
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                 <span className="font-bold uppercase tracking-wider text-slate-400">
-                  24h Day Timeline
+                  24h Timeline
                 </span>
                 {hoveredRibbonSeg ? (
                   <span className="font-semibold text-slate-200 tabular-nums">
@@ -445,11 +819,11 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                   </span>
                 ) : (
                   <span className="text-slate-500 tabular-nums">
-                    Coverage {Math.round(dayStats.recordedCoverage * 100)}% of 24h
+                    Coverage {Math.round(dayStats.recordedCoverage * 100)}%
                   </span>
                 )}
               </div>
-              <div className="relative h-4 rounded-full bg-slate-950/70 border border-slate-800 overflow-hidden">
+              <div className="relative h-2.5 rounded-full bg-slate-950/75 border border-slate-800 overflow-hidden">
                 {[25, 50, 75].map((pct) => (
                   <div
                     key={pct}
@@ -461,6 +835,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                   <button
                     key={seg.id}
                     type="button"
+                    onClick={() => setEditingNoteRowId(seg.id)}
                     onMouseEnter={() =>
                       setHoveredRibbonSeg({
                         span: seg.span,
@@ -474,8 +849,9 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                       left: `${seg.leftPct}%`,
                       width: `${seg.widthPct}%`,
                       backgroundColor: seg.hex,
+                      opacity: seg.dimmed ? 0.25 : 0.92,
                     }}
-                    className="absolute top-0 bottom-0 opacity-90 hover:opacity-100 transition-opacity cursor-pointer"
+                    className="absolute top-0 bottom-0 hover:opacity-100 transition-opacity cursor-pointer"
                     title={`${seg.span} ${seg.event}`}
                   />
                 ))}
@@ -489,146 +865,251 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
               </div>
             </div>
 
-            {/* Clean Editorial Timeline List */}
+            {/* Quiet Category Filter Bar */}
+            {dayEntries.length > 0 && (
+              <div className="px-4 sm:px-6 py-2 border-b border-slate-800/70 flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setListFilterCat('all')}
+                  className={cn(
+                    'inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer',
+                    listFilterCat === 'all'
+                      ? 'bg-slate-800 text-slate-100'
+                      : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/50'
+                  )}
+                >
+                  <span>All</span>
+                  <span className="text-slate-500 tabular-nums">{dayEntries.length}</span>
+                </button>
+
+                {dayCategoryCounts.untagged > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setListFilterCat((cur) => (cur === 'untagged' ? 'all' : 'untagged'))
+                    }
+                    className={cn(
+                      'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer',
+                      listFilterCat === 'untagged'
+                        ? 'bg-amber-500/15 ld-amber'
+                        : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/50'
+                    )}
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                    <span>Untagged</span>
+                    <span className="tabular-nums opacity-75">{dayCategoryCounts.untagged}</span>
+                  </button>
+                )}
+
+                {activeCategories
+                  .filter((c) => (dayCategoryCounts.counts.get(c.id) || 0) > 0)
+                  .map((c) => {
+                    const count = dayCategoryCounts.counts.get(c.id) || 0;
+                    const isSel = listFilterCat === c.id;
+                    const tone = getCalendarTone(c.color);
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => setListFilterCat((cur) => (cur === c.id ? 'all' : c.id))}
+                        className={cn(
+                          'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer',
+                          isSel
+                            ? 'bg-slate-800 text-slate-100'
+                            : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/50'
+                        )}
+                      >
+                        <span
+                          className="w-1.5 h-1.5 rounded-full shrink-0"
+                          style={{ backgroundColor: tone.bar }}
+                        />
+                        <span>{c.name}</span>
+                        <span className="tabular-nums text-slate-500">{count}</span>
+                      </button>
+                    );
+                  })}
+              </div>
+            )}
+
+            {/* Continuous Single-Line Columnar Timeline */}
             {dayEntries.length === 0 ? (
               <div className="px-6 py-12 text-center space-y-2">
-                <Clock size={26} className="mx-auto text-slate-500" />
+                <TimelineIcon size={26} className="mx-auto text-slate-500" />
                 <div className="text-sm font-bold text-slate-200">
                   No time points recorded for {selectedDate}
                 </div>
                 <p className="text-xs text-slate-400 max-w-md mx-auto">
-                  Start the top timer bar, log a starting time point below, or click Import / Paste to load your Excel notebook.
+                  Start the top timer bar, log a starting time point below, or click Import to load your notebook.
                 </p>
               </div>
+            ) : filteredDayEntries.length === 0 ? (
+              <div className="px-6 py-10 text-center space-y-2">
+                <div className="text-sm font-bold text-slate-200">
+                  No matching entries for this filter
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setListFilterCat('all')}
+                  className="text-xs font-bold ld-indigo hover:underline cursor-pointer"
+                >
+                  Show all {dayEntries.length} entries
+                </button>
+              </div>
             ) : (
-              <div className="divide-y divide-slate-800/60">
-                {dayEntries.map((entry) => {
-                  const mins = getEntryDurationMinutes(entry);
-                  const cat = entry.categoryId ? catMap.get(entry.categoryId) : undefined;
-                  const tag = entry.tagId ? tagMap.get(entry.tagId) : undefined;
-                  const catStyle = cat ? TAG_COLOR_STYLES[cat.color] : null;
-                  const isExpanded = expandedRowId === entry.id;
-                  const isEditingTime = editingTimeRowId === entry.id;
-                  const isEditingEvent = editingEventRowId === entry.id;
-                  const dungeonName = entry.dungeonId
-                    ? dungeons.find((d) => d.id === entry.dungeonId)?.name ||
-                      majorDungeons.find((m) => m.id === entry.dungeonId)?.name
-                    : undefined;
+              <div>
+                {/* Column Header Row (Desktop) */}
+                <div className="hidden lg:grid lg:grid-cols-[44px_16px_minmax(150px,1.4fr)_minmax(115px,0.85fr)_minmax(150px,1.25fr)_minmax(130px,1.05fr)_54px_64px] lg:gap-x-3 px-4 sm:px-6 py-2 border-b border-slate-800/70 bg-slate-950/20 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  <span className="text-right">Time</span>
+                  <span />
+                  <span>Task</span>
+                  <span>Category</span>
+                  <span>Note (Goal / Think)</span>
+                  <span>Output</span>
+                  <span className="text-right">Dur</span>
+                  <span />
+                </div>
 
-                  return (
-                    <div key={entry.id} className="transition-colors hover:bg-slate-800/20">
-                      <div className="px-4 sm:px-6 py-3 flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-4">
-                        {/* Left: Timestamp Anchor + Category Dot */}
-                        <div className="flex items-center justify-between sm:justify-start gap-3 shrink-0">
-                          <div className="flex items-center gap-2.5">
-                            <span
-                              className={cn(
-                                'w-2.5 h-2.5 rounded-full shrink-0',
-                                catStyle ? catStyle.dot : 'bg-slate-600'
-                              )}
+                <div className="py-1">
+                  {filteredDayEntries.map((entry, idx) => {
+                    const isFirst = idx === 0;
+                    const isLast = idx === filteredDayEntries.length - 1;
+                    const mins = getEntryDurationMinutes(entry);
+                    const cat = entry.categoryId ? catMap.get(entry.categoryId) : undefined;
+                    const tag = entry.tagId ? tagMap.get(entry.tagId) : undefined;
+                    const catTone = getCalendarTone(cat?.color);
+                    const isEditingTime = editingTimeRowId === entry.id;
+                    const isEditingEvent = editingEventRowId === entry.id;
+                    const isEditingNote = editingNoteRowId === entry.id;
+                    const isEditingOutput = editingOutputRowId === entry.id;
+                    const isLive = !entry.endedAt;
+                    const dungeonName = entry.dungeonId
+                      ? dungeonNameMap.get(entry.dungeonId)
+                      : undefined;
+                    const displayEvent = dungeonName || entry.event;
+
+                    return (
+                      <div
+                        key={entry.id}
+                        className="group/row transition-colors hover:bg-slate-800/20 px-4 sm:px-6 flex items-stretch gap-3 lg:grid lg:grid-cols-[44px_16px_minmax(150px,1.4fr)_minmax(115px,0.85fr)_minmax(150px,1.25fr)_minmax(130px,1.05fr)_54px_64px] lg:gap-x-3"
+                      >
+                        {/* Col 1: Single Start Time Point (No Endtime) */}
+                        <div className="w-11 lg:w-auto shrink-0 py-2.5 flex items-start justify-end">
+                          {isEditingTime ? (
+                            <input
+                              type="text"
+                              autoFocus
+                              value={editingTimeVal}
+                              onChange={(e) => setEditingTimeVal(e.target.value)}
+                              onBlur={() => handleCommitTimeEdit(entry)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') handleCommitTimeEdit(entry);
+                                if (e.key === 'Escape') setEditingTimeRowId(null);
+                              }}
+                              className="w-12 bg-slate-950 border border-indigo-500 rounded-md px-1 py-0.5 text-[11px] font-mono font-bold text-slate-100 text-right focus:outline-none"
                             />
-                            {isEditingTime ? (
-                              <input
-                                type="text"
-                                autoFocus
-                                value={editingTimeVal}
-                                onChange={(e) => setEditingTimeVal(e.target.value)}
-                                onBlur={() => handleCommitTimeEdit(entry)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') handleCommitTimeEdit(entry);
-                                  if (e.key === 'Escape') setEditingTimeRowId(null);
-                                }}
-                                className="w-16 bg-slate-950 border border-indigo-500 rounded-lg px-2 py-0.5 text-xs font-mono font-bold text-slate-100 focus:outline-none"
-                              />
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingTimeRowId(entry.id);
-                                  setEditingTimeVal(formatIsoToHHMM(entry.startedAt));
-                                }}
-                                className="font-mono text-xs font-bold text-slate-200 hover:text-indigo-500 bg-slate-950/60 border border-slate-800 px-2 py-1 rounded-lg tabular-nums cursor-pointer transition-colors"
-                                title="Click to edit start time point"
-                              >
-                                {formatIsoToHHMM(entry.startedAt)}
-                              </button>
-                            )}
-                          </div>
-
-                          {/* Mobile Duration */}
-                          <span className={cn('sm:hidden font-mono text-xs font-bold tabular-nums', entry.endedAt ? 'text-slate-300' : 'ld-indigo')}>
-                            <DurationText minutes={mins} />
-                            {!entry.endedAt && ' · live'}
-                          </span>
-                        </div>
-
-                        {/* Center: Clean Title + Output / Note Pills */}
-                        <div className="flex-1 min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                            {entry.isPause && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-800/80 border border-amber-500/40 text-[10px] font-bold ld-amber shrink-0">
-                                <Pause size={9} />
-                                Pause
-                              </span>
-                            )}
-                            {dungeonName && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-800/80 border border-indigo-500/40 text-[10px] font-bold text-slate-100 shrink-0 max-w-[130px] truncate">
-                                <Sword size={9} className="text-indigo-500 shrink-0" />
-                                <span className="truncate">{dungeonName}</span>
-                              </span>
-                            )}
-
-                            {isEditingEvent ? (
-                              <input
-                                type="text"
-                                autoFocus
-                                value={entry.event}
-                                onChange={(e) => handlePatchEntry(entry.id, { event: e.target.value })}
-                                onBlur={() => setEditingEventRowId(null)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter' || e.key === 'Escape') setEditingEventRowId(null);
-                                }}
-                                className="flex-1 min-w-[140px] bg-slate-950/80 border border-indigo-500 rounded-lg px-2.5 py-0.5 text-sm font-semibold text-slate-100 focus:outline-none"
-                              />
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setEditingEventRowId(entry.id)}
-                                className="text-left text-sm font-semibold text-slate-100 hover:text-indigo-500 truncate transition-colors cursor-text"
-                                title="Click to rename event"
-                              >
-                                {entry.event}
-                              </button>
-                            )}
-
-                            {entry.estimated && (
-                              <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-slate-800 border border-slate-700 font-semibold ld-amber shrink-0">
-                                split
-                              </span>
-                            )}
-                          </div>
-
-                          {(entry.output || entry.note) && !isExpanded && (
-                            <div className="flex flex-wrap items-center gap-2.5 text-xs">
-                              {entry.output && (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-500/10 border border-indigo-500/30 text-[11px] font-semibold ld-indigo max-w-full">
-                                  <Sparkles size={10} className="shrink-0" />
-                                  <span className="truncate">{entry.output}</span>
-                                </span>
-                              )}
-                              {entry.note && (
-                                <span className="inline-flex items-center gap-1 text-[11px] text-slate-400 truncate max-w-full">
-                                  <MessageSquare size={10} className="shrink-0" />
-                                  <span className="truncate">{entry.note}</span>
-                                </span>
-                              )}
-                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingTimeRowId(entry.id);
+                                setEditingTimeVal(formatIsoToHHMM(entry.startedAt));
+                              }}
+                              className="font-mono text-xs font-semibold text-slate-400 hover:text-indigo-500 tabular-nums leading-5 cursor-pointer transition-colors"
+                              title="Click to edit start time"
+                            >
+                              {formatIsoToHHMM(entry.startedAt)}
+                            </button>
                           )}
                         </div>
 
-                        {/* Right: Custom Category/Tag Badge + Duration + Actions */}
-                        <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
-                          <div className="flex items-center gap-1.5">
+                        {/* Col 2: Continuous Vertical Timeline Line + Colored Node */}
+                        <div className="relative w-4 shrink-0 flex justify-center">
+                          {!isFirst && (
+                            <span className="absolute top-0 h-[20px] left-1/2 -translate-x-1/2 w-[1.5px] bg-slate-800" />
+                          )}
+                          {!isLast && (
+                            <span className="absolute top-[20px] bottom-0 left-1/2 -translate-x-1/2 w-[1.5px] bg-slate-800" />
+                          )}
+                          <span
+                            style={{ backgroundColor: catTone.bar }}
+                            className={cn(
+                              'relative z-10 mt-[15px] w-2.5 h-2.5 rounded-full ring-[3px] ring-slate-900 shrink-0',
+                              isLive && 'animate-pulse'
+                            )}
+                          />
+                        </div>
+
+                        {/* Mobile/Tablet Wrapper (< lg) vs Desktop Flat Grid Cells (lg:contents) */}
+                        <div
+                          className={cn(
+                            'flex-1 min-w-0 py-2.5 flex flex-col gap-1.5 lg:contents',
+                            !isLast && 'border-b border-slate-800/45 lg:border-b-0'
+                          )}
+                        >
+                          {/* Col 3: Task Name */}
+                          <div
+                            className={cn(
+                              'min-w-0 lg:py-2.5 lg:flex lg:items-center',
+                              !isLast && 'lg:border-b lg:border-slate-800/45'
+                            )}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0 w-full">
+                              {entry.isPause && (
+                                <Pause
+                                  size={11}
+                                  className="text-amber-500 shrink-0"
+                                  aria-label="Paused interval"
+                                />
+                              )}
+                              {dungeonName && !entry.isPause && (
+                                <Sword
+                                  size={11}
+                                  className="text-indigo-500/85 shrink-0"
+                                  aria-label="Linked Expedition"
+                                />
+                              )}
+                              {isEditingEvent && !dungeonName ? (
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  value={entry.event}
+                                  onChange={(e) => handlePatchEntry(entry.id, { event: e.target.value })}
+                                  onBlur={() => setEditingEventRowId(null)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === 'Escape') setEditingEventRowId(null);
+                                  }}
+                                  className="w-full bg-slate-950/80 border border-indigo-500 rounded-md px-2 py-0.5 text-sm font-semibold text-slate-100 focus:outline-none"
+                                />
+                              ) : dungeonName ? (
+                                <span
+                                  className="text-left text-sm font-semibold leading-5 text-slate-100 truncate"
+                                  title={dungeonName}
+                                >
+                                  {displayEvent}
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingEventRowId(entry.id)}
+                                  className={cn(
+                                    'text-left text-sm font-semibold leading-5 hover:text-indigo-500 truncate transition-colors cursor-text',
+                                    entry.isPause ? 'text-slate-400 italic pr-1' : 'text-slate-100'
+                                  )}
+                                  title="Click to rename task"
+                                >
+                                  {displayEvent}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Col 4: Category (& optional #Tag) */}
+                          <div
+                            className={cn(
+                              'min-w-0 flex items-center lg:py-2.5',
+                              !isLast && 'lg:border-b lg:border-slate-800/45'
+                            )}
+                          >
                             <button
                               type="button"
                               onClick={(e) =>
@@ -639,153 +1120,251 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                                 )
                               }
                               className={cn(
-                                'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-colors cursor-pointer',
-                                catStyle
-                                  ? cn(catStyle.bg, catStyle.border, catStyle.text)
-                                  : 'bg-slate-800/60 border-dashed border-slate-700 text-slate-400 hover:text-slate-100'
+                                'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer max-w-full',
+                                cat || tag
+                                  ? 'text-slate-300 hover:text-slate-100 bg-slate-950/45 hover:bg-slate-800/70 border border-slate-800/80'
+                                  : 'text-slate-500 hover:text-slate-200 hover:bg-slate-800/50'
                               )}
                               title="Click to assign Category & Tag"
                             >
-                              <span className={cn('w-1.5 h-1.5 rounded-full', catStyle ? catStyle.dot : 'bg-slate-500')} />
-                              <span>{cat ? cat.name : '+ Classify'}</span>
+                              {cat && (
+                                <span
+                                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: catTone.bar }}
+                                />
+                              )}
+                              <span className="truncate">
+                                {cat ? cat.name : 'Classify'}
+                                {tag ? ` · #${tag.name}` : ''}
+                              </span>
                             </button>
+                          </div>
 
-                            {tag && (
-                              <TagBadge
-                                tag={tag}
-                                size="xs"
-                                onClick={(e) =>
-                                  setRowPicker({
-                                    entryId: entry.id,
-                                    anchor: e.currentTarget as unknown as HTMLElement,
-                                  })
+                          {/* Col 5: Note (Goal / Think) — Inline Editable */}
+                          <div
+                            className={cn(
+                              'min-w-0 flex items-center lg:py-2.5',
+                              !isLast && 'lg:border-b lg:border-slate-800/45'
+                            )}
+                          >
+                            {isEditingNote ? (
+                              <input
+                                type="text"
+                                autoFocus
+                                value={entry.note || ''}
+                                onChange={(e) =>
+                                  handlePatchEntry(entry.id, { note: e.target.value || undefined })
                                 }
+                                onBlur={() => setEditingNoteRowId(null)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === 'Escape') setEditingNoteRowId(null);
+                                }}
+                                placeholder="Goal or thoughts..."
+                                className="w-full bg-slate-950/80 border border-indigo-500 rounded-md px-2 py-0.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none"
                               />
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setEditingNoteRowId(entry.id)}
+                                className={cn(
+                                  'w-full text-left text-xs leading-5 truncate rounded px-1.5 py-0.5 -mx-1.5 hover:bg-slate-800/60 transition-colors cursor-text flex items-center gap-1.5',
+                                  entry.note ? 'text-slate-300' : 'text-slate-600 hover:text-slate-400'
+                                )}
+                                title={entry.note || 'Click to add Goal / Think note'}
+                              >
+                                <span className="lg:hidden text-[10px] font-bold uppercase text-slate-500 shrink-0">
+                                  Note:
+                                </span>
+                                <span className="truncate">
+                                  {entry.note || '—'}
+                                </span>
+                              </button>
                             )}
                           </div>
 
-                          <div className="hidden sm:block w-14 text-right font-mono text-xs font-bold tabular-nums">
-                            <span className={entry.endedAt ? 'text-slate-300' : 'ld-indigo'}>
-                              <DurationText minutes={mins} />
-                            </span>
+                          {/* Col 6: Output (Deliverable) — Inline Editable */}
+                          <div
+                            className={cn(
+                              'min-w-0 flex items-center lg:py-2.5',
+                              !isLast && 'lg:border-b lg:border-slate-800/45'
+                            )}
+                          >
+                            {isEditingOutput ? (
+                              <input
+                                type="text"
+                                autoFocus
+                                value={entry.output || ''}
+                                onChange={(e) =>
+                                  handlePatchEntry(entry.id, { output: e.target.value || undefined })
+                                }
+                                onBlur={() => setEditingOutputRowId(null)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === 'Escape') setEditingOutputRowId(null);
+                                }}
+                                placeholder="Deliverable / output..."
+                                className="w-full bg-slate-950/80 border border-indigo-500 rounded-md px-2 py-0.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none"
+                              />
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setEditingOutputRowId(entry.id)}
+                                className={cn(
+                                  'w-full text-left text-xs leading-5 truncate rounded px-1.5 py-0.5 -mx-1.5 hover:bg-slate-800/60 transition-colors cursor-text flex items-center gap-1',
+                                  entry.output
+                                    ? 'ld-indigo font-medium'
+                                    : 'text-slate-600 hover:text-slate-400'
+                                )}
+                                title={entry.output || 'Click to add Output'}
+                              >
+                                <span className="lg:hidden text-[10px] font-bold uppercase text-slate-500 shrink-0">
+                                  Out:
+                                </span>
+                                {entry.output && <Sparkles size={10} className="shrink-0 opacity-85" />}
+                                <span className="truncate">
+                                  {entry.output || '—'}
+                                </span>
+                              </button>
+                            )}
                           </div>
 
-                          <div className="flex items-center gap-0.5">
+                          {/* Col 7: Duration */}
+                          <div
+                            className={cn(
+                              'flex items-center justify-between lg:justify-end lg:py-2.5 font-mono text-xs font-semibold tabular-nums',
+                              !isLast && 'lg:border-b lg:border-slate-800/45'
+                            )}
+                          >
+                            <div className="flex items-center gap-1">
+                              <span className={isLive ? 'ld-indigo font-bold' : 'text-slate-300'}>
+                                <DurationText minutes={mins} />
+                              </span>
+                              {entry.estimated && (
+                                <span className="text-[10px] font-sans text-slate-500">split</span>
+                              )}
+                              {isLive && (
+                                <span className="text-[10px] font-sans ld-indigo">live</span>
+                              )}
+                            </div>
+
+                            {/* Mobile Actions */}
+                            <div className="flex lg:hidden items-center gap-0.5">
+                              {onResumeEntry && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onResumeEntry({
+                                      event: displayEvent,
+                                      categoryId: entry.categoryId,
+                                      tagId: entry.tagId,
+                                      dungeonId: entry.dungeonId,
+                                    })
+                                  }
+                                  className="p-1.5 rounded-md text-slate-500 hover:text-indigo-500 hover:bg-slate-800/70 transition-colors cursor-pointer"
+                                  title="Continue in Stopwatch"
+                                  aria-label="Continue activity"
+                                >
+                                  <Play size={13} />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => openSplitModal(entry)}
+                                className="p-1.5 rounded-md text-slate-500 hover:text-amber-500 hover:bg-slate-800/70 transition-colors cursor-pointer"
+                                title="Split mixed block"
+                                aria-label="Split block"
+                              >
+                                <Scissors size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteEntry(entry.id)}
+                                className="p-1.5 rounded-md text-slate-500 hover:text-rose-500 hover:bg-slate-800/70 transition-colors cursor-pointer"
+                                title="Delete entry"
+                                aria-label="Delete entry"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Col 8: Desktop Actions */}
+                          <div
+                            className={cn(
+                              'hidden lg:flex items-center justify-end gap-0.5 py-2.5',
+                              !isLast && 'border-b border-slate-800/45'
+                            )}
+                          >
                             {onResumeEntry && (
                               <button
                                 type="button"
                                 onClick={() =>
                                   onResumeEntry({
-                                    event: entry.event,
+                                    event: displayEvent,
                                     categoryId: entry.categoryId,
                                     tagId: entry.tagId,
                                     dungeonId: entry.dungeonId,
                                   })
                                 }
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-500 hover:bg-slate-800/70 transition-colors cursor-pointer"
+                                className="p-1 rounded-md text-slate-500 hover:text-indigo-500 hover:bg-slate-800/70 transition-colors cursor-pointer"
                                 title="Continue in Stopwatch"
                                 aria-label="Continue activity"
                               >
-                                <Play size={14} />
+                                <Play size={13} />
                               </button>
                             )}
                             <button
                               type="button"
                               onClick={() => openSplitModal(entry)}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-amber-500 hover:bg-slate-800/70 transition-colors cursor-pointer"
+                              className="p-1 rounded-md text-slate-500 hover:text-amber-500 hover:bg-slate-800/70 transition-colors cursor-pointer"
                               title="Split mixed block"
                               aria-label="Split block"
                             >
-                              <Scissors size={14} />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setExpandedRowId(isExpanded ? null : entry.id)}
-                              className={cn(
-                                'p-1.5 rounded-lg transition-colors cursor-pointer',
-                                isExpanded
-                                  ? 'bg-indigo-600 text-white'
-                                  : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/70'
-                              )}
-                              title="Edit output & note"
-                              aria-label="Edit details"
-                            >
-                              <MessageSquare size={14} />
+                              <Scissors size={13} />
                             </button>
                             <button
                               type="button"
                               onClick={() => handleDeleteEntry(entry.id)}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-slate-800/70 transition-colors cursor-pointer"
+                              className="p-1 rounded-md text-slate-500 hover:text-rose-500 hover:bg-slate-800/70 transition-colors cursor-pointer"
                               title="Delete entry"
                               aria-label="Delete entry"
                             >
-                              <Trash2 size={14} />
+                              <Trash2 size={13} />
                             </button>
                           </div>
                         </div>
                       </div>
-
-                      {/* Expanded Output & Note Drawer */}
-                      {isExpanded && (
-                        <div className="px-4 sm:px-6 pb-3.5 pt-2 bg-slate-950/40 border-t border-slate-800/60 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div>
-                            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                              Output (Deliverable)
-                            </label>
-                            <input
-                              type="text"
-                              value={entry.output || ''}
-                              onChange={(e) =>
-                                handlePatchEntry(entry.id, { output: e.target.value || undefined })
-                              }
-                              placeholder="e.g. 3 vocab sets, 2100 rows checked..."
-                              className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                              Note / Context
-                            </label>
-                            <input
-                              type="text"
-                              value={entry.note || ''}
-                              onChange={(e) =>
-                                handlePatchEntry(entry.id, { note: e.target.value || undefined })
-                              }
-                              placeholder="Thoughts, mood, context..."
-                              className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500"
-                            />
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
             )}
 
             {/* Minimal Bottom Quick-Add Bar */}
-            <div className="p-3.5 sm:px-6 bg-slate-950/50 border-t border-slate-800 space-y-2.5">
+            <div className="p-3.5 sm:px-6 bg-slate-950/40 border-t border-slate-800 space-y-2">
               <div className="flex flex-wrap items-center gap-2">
                 <input
                   type="text"
                   value={newTimeInput}
                   onChange={(e) => setNewTimeInput(e.target.value)}
                   onBlur={() => {
-                    const p = parseClockInput(newTimeInput);
-                    if (p) setNewTimeInput(p);
+                    const parsed = parseTimeOrRangeInput(newTimeInput);
+                    if (parsed?.kind === 'range') {
+                      setNewTimeInput(`${parsed.start}-${parsed.end}`);
+                    } else if (parsed?.kind === 'point') {
+                      setNewTimeInput(parsed.start);
+                    }
                   }}
                   placeholder="HH:mm"
-                  className="w-20 bg-slate-900 border border-slate-700/80 rounded-xl px-2.5 py-2 text-xs font-mono font-bold text-slate-100 text-center focus:outline-none focus:border-indigo-500"
-                  title="Start time point (e.g. 1018 -> 10:18)"
+                  className="w-24 bg-slate-900 border border-slate-700/80 rounded-lg px-2.5 py-2 text-xs font-mono font-bold text-slate-100 text-center focus:outline-none focus:border-indigo-500"
+                  title="Start time point (e.g. 14:20 or 1420) or interval (14:20-15:10)"
                 />
                 <input
                   type="text"
                   value={newEventInput}
                   onChange={(e) => setNewEventInput(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && handleAddPoint()}
-                  placeholder="Add time point (e.g. Thesis, Lunch, Phone)..."
-                  className="flex-1 min-w-[180px] bg-slate-900 border border-slate-700/80 rounded-xl px-3.5 py-2 text-xs font-semibold text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500"
+                  placeholder="Log next time point..."
+                  className="flex-1 min-w-[180px] bg-slate-900 border border-slate-700/80 rounded-lg px-3 py-2 text-xs font-semibold text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500"
                 />
 
                 <button
@@ -793,7 +1372,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                   type="button"
                   onClick={() => setShowNewCatPicker(!showNewCatPicker)}
                   className={cn(
-                    'inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold transition-colors cursor-pointer',
+                    'inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer',
                     newCatStyle
                       ? cn(newCatStyle.bg, newCatStyle.border, newCatStyle.text)
                       : 'bg-slate-900 border-slate-700/80 text-slate-300 hover:border-slate-600'
@@ -805,7 +1384,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                       ? `#${newSelectedTag.name}`
                       : newSelectedCat
                       ? newSelectedCat.name
-                      : 'Auto Tag / Cat'}
+                      : 'Category'}
                   </span>
                 </button>
 
@@ -813,7 +1392,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                   type="button"
                   onClick={() => setShowNewOutputInput(!showNewOutputInput)}
                   className={cn(
-                    'inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border text-xs font-bold transition-colors cursor-pointer',
+                    'inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer',
                     showNewOutputInput || newOutputInput.trim()
                       ? 'bg-indigo-500/15 border-indigo-500/45 ld-indigo'
                       : 'bg-slate-900 border-slate-700/80 text-slate-400 hover:text-slate-100'
@@ -828,10 +1407,10 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                   type="button"
                   onClick={handleAddPoint}
                   disabled={!newEventInput.trim()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold shadow-sm transition-all cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold shadow-sm transition-all cursor-pointer"
                 >
                   <Plus size={14} />
-                  <span>Add Point</span>
+                  <span>Add</span>
                 </button>
               </div>
 
@@ -842,7 +1421,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                   onChange={(e) => setNewOutputInput(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && handleAddPoint()}
                   placeholder="Optional deliverable / output for this time point..."
-                  className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3.5 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500"
+                  className="w-full bg-slate-900 border border-slate-700/80 rounded-lg px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500"
                 />
               )}
             </div>
@@ -1161,43 +1740,49 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
           document.body
         )}
 
-      {/* Modals */}
-      <CategoryTagManagerModal
-        isOpen={showCatManager}
-        onClose={() => setShowCatManager(false)}
-        categories={categories}
-        tags={state.tags || []}
-        onSave={(nextCats, nextTags) => {
-          setState((prev) => ({
-            ...prev,
-            ledgerCategories: nextCats,
-            tags: nextTags,
-            lastUpdated: new Date().toISOString(),
-          }));
-          showToast('Saved categories & linked tags.');
-        }}
-      />
+      {/* Lazy Modals */}
+      <Suspense fallback={null}>
+        {showCatManager && (
+          <CategoryTagManagerModal
+            isOpen={showCatManager}
+            onClose={() => setShowCatManager(false)}
+            categories={categories}
+            tags={state.tags || []}
+            onSave={(nextCats, nextTags) => {
+              setState((prev) => ({
+                ...prev,
+                ledgerCategories: nextCats,
+                tags: nextTags,
+                lastUpdated: new Date().toISOString(),
+              }));
+              showToast('Saved categories & linked tags.');
+            }}
+          />
+        )}
 
-      <LedgerImportModal
-        isOpen={showImportModal}
-        onClose={() => setShowImportModal(false)}
-        defaultDate={selectedDate}
-        categories={activeCategories}
-        tags={tags}
-        existingEntries={entries}
-        legacyHistory={state.history || []}
-        dungeons={dungeons}
-        majorDungeons={majorDungeons}
-        timeSettings={state.timeSettings}
-        onConfirmImport={(nextEntries, summaryMsg) => {
-          setState((prev) => ({
-            ...prev,
-            ledgerEntries: nextEntries,
-            lastUpdated: new Date().toISOString(),
-          }));
-          showToast(summaryMsg);
-        }}
-      />
+        {showImportModal && (
+          <LedgerImportModal
+            isOpen={showImportModal}
+            onClose={() => setShowImportModal(false)}
+            defaultDate={selectedDate}
+            categories={activeCategories}
+            tags={tags}
+            existingEntries={entries}
+            legacyHistory={state.history || []}
+            dungeons={dungeons}
+            majorDungeons={majorDungeons}
+            timeSettings={state.timeSettings}
+            onConfirmImport={(nextEntries, summaryMsg) => {
+              setState((prev) => ({
+                ...prev,
+                ledgerEntries: nextEntries,
+                lastUpdated: new Date().toISOString(),
+              }));
+              showToast(summaryMsg);
+            }}
+          />
+        )}
+      </Suspense>
     </div>
   );
 };

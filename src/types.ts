@@ -73,9 +73,11 @@ export interface LedgerEntry {
   tagId?: string;
   /** Optional Expedition (Dungeon) ID — coins only accrue when an Expedition focus is active. */
   dungeonId?: string;
+  /** Intended goal for this session. */
+  goal?: string;
   /** Tangible deliverable / output. */
   output?: string;
-  /** Personal thoughts / context. */
+  /** Personal thoughts / context (Think). */
   note?: string;
   /** Optional workstation location. */
   location?: string;
@@ -548,6 +550,10 @@ export interface StudySession {
   tags?: string[];
   /** Desk / study location where this session took place (e.g. "Home", "Lab", "Library"). */
   location?: string;
+  /** Timer source that created this session ('countdown' default, or 'stopwatch'). */
+  source?: 'countdown' | 'stopwatch';
+  /** Optional custom activity label entered in Stopwatch mode. */
+  activityName?: string;
 }
 
 export interface TeamMember {

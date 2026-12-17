@@ -2,41 +2,22 @@ import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { createPortal } from 'react-dom';
 import { 
-  Users, LogIn, Plus, X, Activity, Crown, Clock, Target, Check, AlertCircle, RefreshCw, Send, Settings, User, UserCheck, UserX, Landmark,
-  Cat, Dog, Ghost, Bot, Skull, Lock, ArrowDown,
+  Users, LogIn, Plus, X, Activity, Crown, Clock, Target, Check, AlertCircle, RefreshCw, Send, Settings, UserCheck, UserX, Landmark,
+  Lock, ArrowDown,
   BookOpen, Library, Coffee, Brain, ShieldHalf, Swords, Flame, Sparkles, Castle, Mountain
 } from 'lucide-react';
 import { AppState, Team, TeamMessage, TeamEvent, TeamMember } from '../../types';
 import { cn, getTitleForLevel } from '../../lib/utils';
 import { getTeamCycleState, calculateUserTotalFocus, calculateUserCycleFocus, getCycleKey, getCycleBounds } from '../../lib/teamUtils';
 import { DurationText } from '../common/DurationText';
+import { renderAvatar } from './avatarUtils';
+export { renderAvatar };
 
 interface TeamModuleProps {
   state: AppState;
   setState: React.Dispatch<React.SetStateAction<AppState>>;
   onRequirePassportAuth?: (message?: string) => void;
 }
-
-export const renderAvatar = (avatarValue: string | undefined, size: number = 14) => {
-  if (!avatarValue) {
-    return <User size={size} className="text-slate-500 m-auto" />;
-  }
-  const icons: Record<string, React.ComponentType<{ size: number; className?: string }>> = {
-    User, Cat, Dog, Ghost, Bot, Skull
-  };
-  
-  // Normalize string for safety
-  const safeAvatarValue = avatarValue.charAt(0).toUpperCase() + avatarValue.slice(1).toLowerCase();
-  
-  const IconComponent = icons[safeAvatarValue] || icons[avatarValue];
-  if (IconComponent) {
-    return <IconComponent size={size} className="text-indigo-400 m-auto drop-shadow-md" />;
-  }
-  if (avatarValue.startsWith('http') || avatarValue.startsWith('data:')) {
-    return <img src={avatarValue} className="w-full h-full object-cover rounded-full" alt="" />;
-  }
-  return <User size={size} className="text-slate-500 m-auto" />;
-};
 
 export const GUILD_ICONS = [
   { id: 'book', icon: BookOpen },

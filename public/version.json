@@ -1,21 +1,17 @@
 {
-  "version": "v1.1.3",
-  "date": "2026-12-16",
+  "version": "v1.1.40",
+  "date": "2026-12-17",
   "latestRelease": {
-    "version": "v1.1.3",
-    "date": "2026-12-16",
-    "time": "13:40:00",
-    "title": "Version 1.1.3 - Light Theme Icon & Coin Color Calibration",
+    "version": "v1.1.40",
+    "date": "2026-12-17",
+    "time": "23:59:30",
+    "title": "Version 1.1.40 - Theme-Colored Time Needle & Day/3 Days/Week Dropdown",
     "items": [
       {
-        "category": "Theme Icons",
-        "description": "Restored bright golden Coins (#f59e0b / #d97706 in Warm) across HeaderTimerBar, StopwatchPanel, and Explore chest/stats instead of muddy brown .ld-amber or washed-out yellow."
-      },
-      {
-        "category": "Contrast",
-        "description": "Calibrated .ld-* accents (matching theme primaries in Daylight/Warm/Candy) and darkened dark-mode pastel -400 icon/accent tokens across light themes while keeping icons inside solid dark buttons bright."
+        "category": "Ledger Calendar",
+        "description": "Updated the current-time indicator needle to use the active theme accent color (indigo-500) instead of hardcoded rose, and converted the 1D/3D/Week range toggle into a compact Day / 3 Days / Week dropdown menu."
       }
     ]
   },
-  "timestamp": 1797400279750
+  "timestamp": 1797524171345
 }

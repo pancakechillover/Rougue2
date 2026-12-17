@@ -99,6 +99,7 @@ export function filterRecentSessionsList({
       q === '' ||
       dungeonName.toLowerCase().includes(q) ||
       majorName.toLowerCase().includes(q) ||
+      Boolean(session.activityName?.toLowerCase().includes(q)) ||
       Boolean(session.rewardName?.toLowerCase().includes(q)) ||
       Boolean(session.note?.toLowerCase().includes(q)) ||
       Boolean(session.location?.toLowerCase().includes(q));

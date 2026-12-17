@@ -1,10 +1,36 @@
-import React, { useState } from 'react';
-import { Settings2, Plus, Trash2 } from 'lucide-react';
-import { cn } from '../../lib/utils';
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  ChevronDown,
+  PenLine,
+  Plus,
+  Settings2,
+  Sword,
+  Tag as TagIcon,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { cn, getDungeonProgress } from '../../lib/utils';
+import { TAG_COLOR_STYLES } from '../../lib/tags';
+import { resolveTagAndCategoryFromDungeon } from '../../lib/ledgerUtils';
+import { useTimerStore, type TimerMode } from '../../hooks/useTimerStore';
+import type { Dungeon, LedgerCategory, MajorDungeon, Tag, TagColor } from '../../types';
 import { TimerLoopSettings } from './TimerLoopSettings';
 import { SpinnerInput } from '../common/SpinnerInput';
+import { ExpeditionSelect, type ExpeditionSelection } from '../common/ExpeditionSelect';
+import { CategoryTagCascaderPopover } from '../common/CategoryTagCascaderPopover';
+import { DurationText } from '../common/DurationText';
 
 interface TimerSettingsProps {
+  timerMode: TimerMode;
+  dungeons: Dungeon[];
+  majorDungeons: MajorDungeon[];
+  currentDungeon: Dungeon | null;
+  categories: LedgerCategory[];
+  tags: Tag[];
+  timePerRoom?: number;
+  onSelectExpedition: (dungeonId: string | null) => void;
+  onBindTagToExpedition?: (expeditionId: string, tagId: string | undefined) => void;
+  onCreateTag?: (name: string, color: TagColor, categoryId?: string | null) => Tag | null;
   focusDuration: number;
   _setFocusDuration: (val: number) => void;
   restDuration: number;
@@ -21,12 +47,22 @@ interface TimerSettingsProps {
   _isResting: boolean;
   applyPreset: (focus: number, rest: number) => void;
   handleCustomChange: (focus: number, rest: number) => void;
-  presets: { focus: number, rest: number }[];
+  presets: { focus: number; rest: number }[];
   addPreset: (focus: number, rest: number) => void;
   removePreset: (focus: number, rest: number) => void;
 }
 
 export const TimerSettings: React.FC<TimerSettingsProps> = ({
+  timerMode,
+  dungeons,
+  majorDungeons,
+  currentDungeon,
+  categories,
+  tags,
+  timePerRoom = 25,
+  onSelectExpedition,
+  onBindTagToExpedition,
+  onCreateTag,
   focusDuration,
   _setFocusDuration: __setFocusDuration,
   restDuration,
@@ -45,138 +81,528 @@ export const TimerSettings: React.FC<TimerSettingsProps> = ({
   handleCustomChange,
   presets,
   addPreset,
-  removePreset
+  removePreset,
 }) => {
-  const [deleteConfirm, setDeleteConfirm] = useState<{ focus: number, rest: number } | null>(null);
+  const { stopwatch, patchStopwatch, studyNote, setStudyNote } = useTimerStore();
+  const [deleteConfirm, setDeleteConfirm] = useState<{ focus: number; rest: number } | null>(null);
+  const [expOpen, setExpOpen] = useState(false);
+  const [tagOpen, setTagOpen] = useState(false);
+  const [isActivityFocused, setIsActivityFocused] = useState(false);
+  const tagBtnRef = useRef<HTMLButtonElement | null>(null);
+  const activityInputRef = useRef<HTMLInputElement | null>(null);
 
-  const isCurrentMatchPreset = presets.some(p => p.focus === focusDuration && p.rest === restDuration);
+  const isCountdown = timerMode === 'countdown';
+  const isCurrentMatchPreset = presets.some(
+    (p) => p.focus === focusDuration && p.rest === restDuration
+  );
+
+  const activeCategories = useMemo(
+    () => categories.filter((c) => !c.archived).sort((a, b) => a.order - b.order),
+    [categories]
+  );
+  const activeTags = useMemo(() => tags.filter((t) => !t.archived), [tags]);
+
+  const boundDungeon = useMemo(() => {
+    if (isCountdown) {
+      return currentDungeon || null;
+    }
+    return (
+      (stopwatch.expeditionId && dungeons.find((d) => d.id === stopwatch.expeditionId)) || null
+    );
+  }, [isCountdown, currentDungeon, stopwatch.expeditionId, dungeons]);
+
+  const boundMajor = useMemo(() => {
+    if (boundDungeon) return null;
+    const targetId = isCountdown ? currentDungeon?.id : stopwatch.expeditionId;
+    if (!targetId) return null;
+    return majorDungeons.find((m) => m.id === targetId) || null;
+  }, [boundDungeon, isCountdown, currentDungeon, stopwatch.expeditionId, majorDungeons]);
+
+  const boundName = boundDungeon?.name || boundMajor?.name || null;
+  const boundId = boundDungeon?.id || boundMajor?.id || undefined;
+
+  const boundProgress = useMemo(
+    () => (boundDungeon ? getDungeonProgress(boundDungeon, dungeons) : null),
+    [boundDungeon, dungeons]
+  );
+
+  const boundResolved = useMemo(() => {
+    if (!boundId) return null;
+    return resolveTagAndCategoryFromDungeon(
+      boundId,
+      dungeons,
+      majorDungeons,
+      activeTags,
+      activeCategories
+    );
+  }, [boundId, dungeons, majorDungeons, activeTags, activeCategories]);
+
+  const effectiveCategoryId = boundId
+    ? stopwatch.categoryId ?? boundResolved?.categoryId ?? null
+    : stopwatch.categoryId;
+  const effectiveTagId = boundId
+    ? stopwatch.tagId ?? boundResolved?.tagId
+    : stopwatch.tagId;
+
+  const selectedCategory = activeCategories.find((c) => c.id === effectiveCategoryId) || null;
+  const selectedTag = activeTags.find((t) => t.id === effectiveTagId) || null;
+  const catStyle = selectedCategory ? TAG_COLOR_STYLES[selectedCategory.color] : null;
+  const tagStyle = selectedTag ? TAG_COLOR_STYLES[selectedTag.color] : null;
+
+  const manualActivityValue = isCountdown
+    ? studyNote || stopwatch.event
+    : stopwatch.event || studyNote;
+  const displayedActivityValue = boundName || manualActivityValue;
+
+  const handleActivityChange = (val: string) => {
+    if (boundId) {
+      onSelectExpedition(null);
+    }
+    setStudyNote(val);
+    patchStopwatch({ expeditionId: null, event: val });
+  };
+
+  const handleClearActivity = () => {
+    const hadContent = displayedActivityValue.length > 0 || Boolean(boundId);
+    if (boundId) {
+      onSelectExpedition(null);
+    }
+    setStudyNote('');
+    patchStopwatch({ expeditionId: null, event: '' });
+    if (!hadContent) {
+      activityInputRef.current?.blur();
+      setIsActivityFocused(false);
+    }
+  };
+
+  const handleSelectExpeditionItem = (selection: ExpeditionSelection) => {
+    if (!selection.id) {
+      onSelectExpedition(null);
+      patchStopwatch({ expeditionId: null });
+      return;
+    }
+    const dungeonId = selection.id;
+    onSelectExpedition(dungeonId);
+    setStudyNote('');
+    const resolved = resolveTagAndCategoryFromDungeon(
+      dungeonId,
+      dungeons,
+      majorDungeons,
+      activeTags,
+      activeCategories
+    );
+    patchStopwatch({
+      expeditionId: dungeonId,
+      event: '',
+      categoryId: resolved.categoryId,
+      tagId: resolved.tagId,
+    });
+  };
+
+  const handleSelectCategoryTag = ({
+    categoryId,
+    tagId,
+  }: {
+    categoryId: string | null;
+    tagId?: string;
+  }) => {
+    patchStopwatch({ categoryId, tagId });
+    if (boundId) {
+      if (tagId) {
+        onBindTagToExpedition?.(boundId, tagId);
+      } else if (categoryId === null) {
+        onBindTagToExpedition?.(boundId, undefined);
+      }
+    }
+  };
 
   return (
-    <div className="bg-slate-900/50 border border-slate-800 rounded-3xl p-6 space-y-6 backdrop-blur-sm relative overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <h3 className="text-sm font-bold text-slate-400 uppercase tracking-widest flex items-center gap-2 shrink-0">
-          <Settings2 size={16} />
+    <div className="bg-slate-900/45 border border-slate-800/80 rounded-3xl p-3.5 backdrop-blur-sm relative h-full min-h-0 flex flex-col gap-2.5 overflow-hidden">
+      {/* Header */}
+      <div className="flex items-center justify-between gap-2 shrink-0">
+        <h3 className="text-xs font-bold text-slate-400 uppercase tracking-[0.16em] flex items-center gap-2 shrink-0">
+          <Settings2 size={14} className="text-indigo-500" />
           Timer Settings
         </h3>
-
-        {/* Dynamic Preset Management moved to Header */}
-        <div className="flex-1 flex items-center justify-end gap-3 px-2">
-          {!isCurrentMatchPreset && (
-            <button
-              onClick={() => addPreset(focusDuration, restDuration)}
-              className="px-2 py-1.5 rounded-lg text-xs font-bold transition-all border border-dashed border-slate-700 text-slate-500 hover:border-emerald-500/50 hover:text-emerald-400 flex items-center justify-center bg-slate-900/30"
-              title="Save current time as preset"
-            >
-              <Plus size={14} />
-            </button>
-          )}
-          {isCurrentMatchPreset && presets.length > 1 && (
-            <button
-              onClick={() => {
-                const preset = presets.find(p => p.focus === focusDuration && p.rest === restDuration);
-                if (preset) setDeleteConfirm(preset);
-              }}
-              className="px-2 py-1.5 rounded-lg text-xs font-bold transition-all border border-slate-800 text-slate-500 hover:border-red-500/30 hover:text-red-400 flex items-center justify-center bg-slate-900/30"
-              title="Remove this preset"
-            >
-              <Trash2 size={14} />
-            </button>
-          )}
-        </div>
-
-        <div className="flex items-center gap-4 shrink-0">
-          <label className="flex items-center gap-2 text-sm font-bold text-slate-300 cursor-pointer group">
-            <div className={cn(
-              "w-8 h-5 rounded-full transition-colors relative",
-              enableRest ? "bg-emerald-500" : "bg-slate-700"
-            )}>
-              <div className={cn(
-                "absolute top-1 left-1 w-3 h-3 rounded-full bg-white transition-transform",
-                enableRest ? "translate-x-3" : "translate-x-0"
-              )} />
-            </div>
-            <input 
-              type="checkbox" 
-              className="hidden"
-              checked={enableRest}
-              onChange={(e) => setEnableRest(e.target.checked)}
-            />
-            Rest
-          </label>
-          <TimerLoopSettings 
-            isLooping={isLooping}
-            setIsLooping={setIsLooping}
-            loopTarget={loopTarget}
-            setLoopTarget={setLoopTarget}
-            setLoopCount={setLoopCount}
-          />
-        </div>
       </div>
 
-      <div className="flex flex-wrap justify-center gap-3">
-        {presets.map((p, idx) => (
-          <div key={idx} className="group relative">
-            <button
-              onClick={() => applyPreset(p.focus, p.rest)}
+      {/* Body */}
+      <div className="flex-1 min-h-0 flex flex-col gap-2.5 overflow-y-auto custom-scrollbar pr-0.5">
+        {/* Session Setup: Unified Activity + Expedition Picker & Category/Tag */}
+        <div className="flex flex-col gap-2.5 shrink-0">
+          {/* Unified Activity (Input on Left, Expedition Picker / "X" while typing on Right) */}
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="timer-settings-activity"
+                className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400 flex items-center gap-1.5 leading-normal"
+              >
+                {boundName ? (
+                  <Sword size={11} className="text-indigo-500 shrink-0" />
+                ) : (
+                  <PenLine size={11} className="text-indigo-500 shrink-0" />
+                )}
+                <span>Activity</span>
+              </label>
+              {boundProgress && (
+                <span className="text-[10px] font-semibold text-slate-500 tabular-nums truncate leading-normal">
+                  {boundProgress.isOpenEnded ? (
+                    <>
+                      <DurationText minutes={boundProgress.completedMinutes} /> logged
+                    </>
+                  ) : (
+                    <>
+                      <DurationText minutes={boundProgress.completedMinutes} /> /{' '}
+                      <DurationText minutes={boundProgress.targetMinutes} />
+                    </>
+                  )}
+                </span>
+              )}
+            </div>
+
+            <div
               className={cn(
-                "px-4 py-2 rounded-xl text-sm font-bold transition-all border flex items-center gap-2",
-                focusDuration === p.focus && restDuration === p.rest 
-                  ? "bg-indigo-600/20 text-indigo-400 border-indigo-500/30 ring-1 ring-indigo-500/30" 
-                  : "bg-slate-800 text-slate-400 border-slate-700 hover:bg-slate-700 hover:text-white"
+                'relative overflow-hidden w-full h-8 flex items-center rounded-lg border transition-colors',
+                boundName
+                  ? 'bg-indigo-500/10 border-indigo-500/40 focus-within:border-indigo-400'
+                  : 'bg-slate-950/50 border-slate-800/90 focus-within:border-indigo-500/60'
               )}
             >
-              {enableRest ? `${p.focus} min + ${p.rest} min` : `${p.focus} min`}
+              <input
+                ref={activityInputRef}
+                id="timer-settings-activity"
+                type="text"
+                value={displayedActivityValue}
+                onFocus={() => {
+                  setExpOpen(false);
+                  setTagOpen(false);
+                  setIsActivityFocused(true);
+                }}
+                onBlur={() => setIsActivityFocused(false)}
+                onChange={(e) => handleActivityChange(e.target.value)}
+                placeholder="Type activity or pick Expedition..."
+                className={cn(
+                  'flex-1 min-w-0 h-full bg-transparent pl-2.5 pr-2 text-xs leading-normal text-slate-100 placeholder:text-slate-500 placeholder:font-normal outline-none theme-caret',
+                  boundName ? 'font-semibold' : 'font-medium'
+                )}
+              />
+
+              {isActivityFocused ? (
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={handleClearActivity}
+                  className={cn(
+                    'w-8 h-full shrink-0 flex items-center justify-center border-l transition-colors cursor-pointer',
+                    boundName
+                      ? 'border-indigo-500/25 text-slate-400 hover:text-slate-100 hover:bg-indigo-500/15'
+                      : 'border-slate-800/80 text-slate-400 hover:text-slate-100 hover:bg-slate-800/50'
+                  )}
+                  aria-label="Clear activity"
+                  title="Clear activity"
+                >
+                  <X size={13} />
+                </button>
+              ) : (
+                <ExpeditionSelect
+                  dungeons={dungeons}
+                  majorDungeons={majorDungeons}
+                  selectedId={boundId}
+                  clearOptionLabel="Misc / No Expedition"
+                  timePerRoom={timePerRoom}
+                  open={expOpen}
+                  onOpenChange={(next) => {
+                    setExpOpen(next);
+                    if (next) setTagOpen(false);
+                  }}
+                  onSelect={handleSelectExpeditionItem}
+                  renderTrigger={({ open, toggle, triggerRef }) => (
+                    <button
+                      ref={triggerRef}
+                      type="button"
+                      onClick={toggle}
+                      className={cn(
+                        'w-8 h-full shrink-0 flex items-center justify-center border-l transition-colors cursor-pointer',
+                        boundName
+                          ? cn(
+                              'border-indigo-500/25 text-indigo-500 hover:bg-indigo-500/15',
+                              open && 'bg-indigo-500/20'
+                            )
+                          : cn(
+                              'border-slate-800/80 text-slate-400 hover:text-indigo-500 hover:bg-slate-800/50',
+                              open && 'text-indigo-500 bg-slate-800/60'
+                            )
+                      )}
+                      aria-label={boundName ? 'Change Expedition' : 'Select Expedition'}
+                      title={boundName ? `Expedition: ${boundName}` : 'Select Expedition'}
+                    >
+                      <Sword size={13} />
+                    </button>
+                  )}
+                />
+              )}
+
+              {boundProgress && !boundProgress.isOpenEnded && (
+                <span className="pointer-events-none absolute bottom-0 left-0 right-0 h-[2px] bg-slate-800/60">
+                  <span
+                    className={cn(
+                      'block h-full transition-all duration-300',
+                      boundProgress.isComplete ? 'bg-emerald-500' : 'bg-indigo-500'
+                    )}
+                    style={{ width: `${Math.min(100, boundProgress.percent)}%` }}
+                  />
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Category & Tag */}
+          <div className="flex flex-col gap-1">
+            <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400 flex items-center gap-1.5 leading-normal">
+              <TagIcon size={11} className="text-indigo-500 shrink-0" />
+              <span>Category & Tag</span>
+            </span>
+            <button
+              ref={tagBtnRef}
+              type="button"
+              onClick={() => {
+                setExpOpen(false);
+                setTagOpen((v) => !v);
+              }}
+              className={cn(
+                'w-full h-8 flex items-center justify-between gap-2 px-2.5 rounded-lg border text-xs leading-normal transition-colors cursor-pointer',
+                tagStyle
+                  ? cn('font-semibold', tagStyle.bg, tagStyle.border, tagStyle.text)
+                  : catStyle
+                  ? cn('font-semibold', catStyle.bg, catStyle.border, catStyle.text)
+                  : 'bg-slate-950/50 border-slate-800/90 hover:border-slate-700 text-slate-400 hover:text-slate-200 font-medium',
+                tagOpen && 'border-indigo-500/60'
+              )}
+              title={
+                selectedCategory && selectedTag
+                  ? `${selectedCategory.name} / ${selectedTag.name}`
+                  : selectedTag
+                  ? `Tag: ${selectedTag.name}`
+                  : selectedCategory
+                  ? `Category: ${selectedCategory.name}`
+                  : 'Pick Category or Tag'
+              }
+            >
+              <span className="truncate text-left flex-1 min-w-0 leading-normal py-0.5">
+                {selectedCategory && selectedTag
+                  ? `${selectedCategory.name} · ${selectedTag.name}`
+                  : selectedTag
+                  ? selectedTag.name
+                  : selectedCategory
+                  ? selectedCategory.name
+                  : 'Pick Category or Tag'}
+              </span>
+              <ChevronDown
+                size={13}
+                className={cn(
+                  'shrink-0 opacity-70 transition-transform duration-150',
+                  tagOpen && 'rotate-180'
+                )}
+              />
             </button>
           </div>
-        ))}
-      </div>
-
-      <div className="pt-4 border-t border-slate-800 flex items-center justify-center gap-6 text-center">
-        <div className="flex flex-col items-center gap-2">
-          <span className="text-xs font-bold text-slate-500 uppercase tracking-widest whitespace-nowrap">Focus (min)</span>
-          <SpinnerInput 
-            min={1}
-            value={focusDuration} 
-            onChange={(val) => handleCustomChange(typeof val === 'number' ? val : 1, restDuration)}
-            className="w-24 text-center text-white font-mono focus:border-indigo-500"
-          />
         </div>
-        {enableRest && (
-          <div className="flex flex-col items-center gap-2">
-            <span className="text-xs font-bold text-slate-500 uppercase tracking-widest whitespace-nowrap">Rest (min)</span>
-            <SpinnerInput 
-              min={1}
-              value={restDuration} 
-              onChange={(val) => handleCustomChange(focusDuration, typeof val === 'number' ? val : 1)}
-              className="w-24 text-center text-emerald-400 font-mono focus:border-emerald-500"
-            />
+
+        {/* Pomodoro Timing Controls */}
+        {isCountdown && (
+          <div className="pt-2.5 border-t border-slate-800/80 flex flex-col gap-2.5 shrink-0">
+            {/* Rest / Loop Toggles & Preset Save/Delete */}
+            <div className="flex items-center justify-between gap-2 h-7">
+              <div className="flex items-center gap-4 min-w-0">
+                <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-300 leading-none cursor-pointer select-none shrink-0">
+                  <div
+                    className={cn(
+                      'w-8 h-[18px] rounded-full transition-colors relative shrink-0',
+                      enableRest ? 'bg-emerald-500' : 'bg-slate-700'
+                    )}
+                  >
+                    <div
+                      className={cn(
+                        'absolute top-[3px] left-[3px] w-3 h-3 rounded-full bg-[#ffffff] shadow-xs transition-transform',
+                        enableRest ? 'translate-x-[14px]' : 'translate-x-0'
+                      )}
+                    />
+                  </div>
+                  <input
+                    type="checkbox"
+                    className="hidden"
+                    checked={enableRest}
+                    onChange={(e) => setEnableRest(e.target.checked)}
+                  />
+                  <span>Rest</span>
+                </label>
+                <TimerLoopSettings
+                  isLooping={isLooping}
+                  setIsLooping={setIsLooping}
+                  setLoopCount={setLoopCount}
+                />
+              </div>
+
+              <div className="flex items-center shrink-0">
+                {!isCurrentMatchPreset && (
+                  <button
+                    type="button"
+                    onClick={() => addPreset(focusDuration, restDuration)}
+                    className="h-7 w-7 rounded-lg text-xs font-bold transition-colors border border-dashed border-slate-700 text-slate-400 hover:border-emerald-500/50 hover:text-emerald-500 flex items-center justify-center bg-slate-900/30 cursor-pointer"
+                    title="Save current duration as preset"
+                  >
+                    <Plus size={13} />
+                  </button>
+                )}
+                {isCurrentMatchPreset && presets.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const preset = presets.find(
+                        (p) => p.focus === focusDuration && p.rest === restDuration
+                      );
+                      if (preset) setDeleteConfirm(preset);
+                    }}
+                    className="h-7 w-7 rounded-lg text-xs font-bold transition-colors border border-slate-800 text-slate-500 hover:border-rose-500/35 hover:text-rose-500 flex items-center justify-center bg-slate-900/30 cursor-pointer"
+                    title="Remove this preset"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Loop Count Target (when Loop is enabled) */}
+            {isLooping && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-[0.14em] select-none">
+                  Loop Cycles
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <SpinnerInput
+                    allowInfinity
+                    min={2}
+                    value={loopTarget < 2 ? -1 : loopTarget}
+                    onChange={(val) => {
+                      if (typeof val === 'number' && val >= 2) {
+                        setLoopTarget(val);
+                      } else {
+                        setLoopTarget(0);
+                      }
+                      setLoopCount(0);
+                    }}
+                    className="w-20 h-7 py-0 px-2 rounded-lg text-xs leading-normal text-center bg-slate-950/50 border-slate-800/90 text-slate-100 focus:border-indigo-500/60 font-mono font-bold"
+                  />
+                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider select-none">
+                    Times
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* Duration Presets (Centered) */}
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {presets.map((p, idx) => {
+                const active = focusDuration === p.focus && restDuration === p.rest;
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => applyPreset(p.focus, p.rest)}
+                    className={cn(
+                      'px-2.5 py-1 rounded-lg text-xs font-bold tabular-nums leading-normal transition-all border cursor-pointer',
+                      active
+                        ? 'bg-indigo-500/15 ld-indigo border-indigo-500/45'
+                        : 'bg-slate-950/45 text-slate-400 border-slate-800/80 hover:border-slate-700 hover:text-slate-100'
+                    )}
+                  >
+                    {enableRest ? `${p.focus}m + ${p.rest}m` : `${p.focus}m`}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Focus / Rest Custom Spinners */}
+            <div
+              className={cn(
+                'grid gap-2.5',
+                enableRest ? 'grid-cols-2' : 'grid-cols-1'
+              )}
+            >
+              <div className="flex flex-col gap-1">
+                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-[0.14em] whitespace-nowrap leading-normal">
+                  Focus (min)
+                </span>
+                <SpinnerInput
+                  min={1}
+                  value={focusDuration}
+                  onChange={(val) =>
+                    handleCustomChange(typeof val === 'number' ? val : 1, restDuration)
+                  }
+                  className="w-full h-8 py-0 leading-normal rounded-lg text-center bg-slate-950/50 border-slate-800/90 text-slate-100 font-mono text-xs font-bold focus:border-indigo-500/60"
+                />
+              </div>
+              {enableRest && (
+                <div className="flex flex-col gap-1">
+                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-[0.14em] whitespace-nowrap leading-normal">
+                    Rest (min)
+                  </span>
+                  <SpinnerInput
+                    min={1}
+                    value={restDuration}
+                    onChange={(val) =>
+                      handleCustomChange(focusDuration, typeof val === 'number' ? val : 1)
+                    }
+                    className="w-full h-8 py-0 leading-normal rounded-lg text-center bg-slate-950/50 border-slate-800/90 ld-emerald font-mono text-xs font-bold focus:border-emerald-500/60"
+                  />
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>
 
-      {/* Delete Confirmation Modal */}
+      {/* Category / Tag Cascader Popover */}
+      {tagOpen && (
+        <CategoryTagCascaderPopover
+          anchorElement={tagBtnRef.current}
+          categories={categories}
+          tags={tags}
+          selectedCategoryId={effectiveCategoryId}
+          selectedTagId={effectiveTagId}
+          onSelect={handleSelectCategoryTag}
+          onCreateTag={onCreateTag}
+          onRequestClose={() => setTagOpen(false)}
+        />
+      )}
+
+      {/* Delete Preset Confirmation Overlay */}
       {deleteConfirm && (
-        <div className="absolute inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 w-full max-w-xs shadow-2xl space-y-4">
+        <div className="absolute inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-4 rounded-3xl">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 w-full max-w-[240px] shadow-2xl space-y-4">
             <div className="text-center">
-              <p className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">Delete Preset?</p>
-              <p className="text-sm font-bold text-white">
+              <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1.5">
+                Delete Preset?
+              </p>
+              <p className="text-sm font-bold text-slate-100 tabular-nums">
                 {deleteConfirm.focus} min {enableRest ? `+ ${deleteConfirm.rest} min` : ''}
               </p>
             </div>
-            <div className="flex gap-3">
+            <div className="flex gap-2.5">
               <button
+                type="button"
                 onClick={() => setDeleteConfirm(null)}
-                className="flex-1 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-bold transition-colors"
+                className="flex-1 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded-xl text-xs font-bold transition-colors cursor-pointer"
               >
                 Cancel
               </button>
               <button
+                type="button"
                 onClick={() => {
                   removePreset(deleteConfirm.focus, deleteConfirm.rest);
                   setDeleteConfirm(null);
                 }}
-                className="flex-1 py-2 bg-red-600 hover:bg-red-500 text-white rounded-xl text-xs font-bold transition-colors shadow-lg shadow-red-500/20"
+                className="flex-1 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold transition-colors shadow-sm cursor-pointer"
               >
                 Delete
               </button>

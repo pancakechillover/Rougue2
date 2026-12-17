@@ -307,8 +307,7 @@ export const BulkSessionModal: React.FC<BulkSessionModalProps> = ({
     const startMs = new Date(singleStartInput).getTime();
     const endMs = new Date(singleEndInput).getTime();
     const spanMins = Math.round((endMs - startMs) / 60_000);
-    const restMins = Math.max(0, Number(restDuration) || 0);
-    setFocusDuration(Math.max(1, spanMins - restMins));
+    setFocusDuration(Math.max(1, spanMins));
     setPreset('custom');
   };
 
@@ -394,13 +393,16 @@ export const BulkSessionModal: React.FC<BulkSessionModalProps> = ({
 
     if (backfillMode === 'single') {
       if (isSingleRangeInvalid || !singleStartInput || !singleEndInput) return;
-      const startIso = new Date(singleStartInput).toISOString();
-      const endIso = new Date(singleEndInput).toISOString();
+      const startMs = new Date(singleStartInput).getTime();
+      const endMs = new Date(singleEndInput).getTime();
+      const startIso = new Date(startMs).toISOString();
+      const endIso = new Date(endMs).toISOString();
+      const spanFocusMins = Math.max(1, Math.round((endMs - startMs) / 60_000));
       const entry: BulkCreateEntry = {
         objectiveId: objectiveId || 'free_study',
         startTime: startIso,
         endTime: endIso,
-        focusDuration: Math.max(1, Number(focusDuration) || 25),
+        focusDuration: spanFocusMins,
         restDuration: Math.max(0, Number(restDuration) || 0),
         distractions: distractionsPayload,
         location: backfillLocation.trim() || undefined,

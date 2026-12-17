@@ -21,8 +21,12 @@ interface ExpeditionTreePickerProps {
   selectedId?: string;
   includeCompleted?: boolean;
   allowFreeStudy?: boolean;
+  /** Optional top option that clears the selection (emits id: '', name: ''). */
+  clearOptionLabel?: string;
   /** Minutes per session, from getSessionUnitMinutes, so mixed subtrees agree with the rest of the app. */
   timePerRoom?: number;
+  /** Render inline inside an existing popover/card without floating shadow or duplicate header. */
+  embedded?: boolean;
 }
 
 export const ExpeditionTreePicker: React.FC<ExpeditionTreePickerProps> = ({
@@ -34,7 +38,9 @@ export const ExpeditionTreePicker: React.FC<ExpeditionTreePickerProps> = ({
   selectedId,
   includeCompleted = false,
   allowFreeStudy = false,
-  timePerRoom = 25
+  clearOptionLabel,
+  timePerRoom = 25,
+  embedded = false
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [expandedNodes, setExpandedNodes] = useState<Record<string, boolean>>({});
@@ -150,11 +156,12 @@ export const ExpeditionTreePicker: React.FC<ExpeditionTreePickerProps> = ({
           className={cn(
             "group flex items-center justify-between gap-1.5 py-1.5 px-2 rounded-xl transition-all cursor-pointer select-none border",
             isSelected 
-              ? "bg-indigo-500/20 border-indigo-500/40 text-indigo-200" 
-              : "hover:bg-indigo-500/15 hover:border-indigo-500/30 border-transparent text-slate-300 hover:text-white"
+              ? "bg-indigo-500/12 border-indigo-500/55 text-slate-100 shadow-xs" 
+              : "hover:bg-slate-800/70 hover:border-slate-700/70 border-transparent text-slate-200 hover:text-slate-100"
           )}
           style={{ paddingLeft: `${Math.max(8, depthLevel * 14)}px` }}
-          onClick={() => {
+          onClick={(e) => {
+            e.stopPropagation();
             if (hasChildren) {
               // A tier with children is a summary node — expand/collapse it
               // instead of picking it as an active timer target.
@@ -170,7 +177,7 @@ export const ExpeditionTreePicker: React.FC<ExpeditionTreePickerProps> = ({
               <button 
                 type="button"
                 onClick={(e) => toggleExpand(tier.id, e)}
-                className="w-4 h-4 rounded hover:bg-slate-700/60 flex items-center justify-center text-slate-400 hover:text-slate-200 transition-colors shrink-0"
+                className="w-4 h-4 rounded hover:bg-slate-700/60 flex items-center justify-center text-slate-400 hover:text-slate-100 transition-colors shrink-0"
               >
                 {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
               </button>
@@ -178,7 +185,7 @@ export const ExpeditionTreePicker: React.FC<ExpeditionTreePickerProps> = ({
               <div className="w-4 flex items-center justify-center shrink-0">
                 <div className={cn(
                   "w-1.5 h-1.5 rounded-full transition-colors",
-                  isSelected ? "bg-indigo-400" : (isCompleted ? "bg-emerald-400" : "bg-slate-600 group-hover:bg-indigo-400")
+                  isSelected ? "bg-indigo-500" : (isCompleted ? "bg-emerald-500" : "bg-slate-500 group-hover:bg-indigo-500")
                 )} />
               </div>
             )}
@@ -186,27 +193,29 @@ export const ExpeditionTreePicker: React.FC<ExpeditionTreePickerProps> = ({
             <div className="min-w-0 flex-1 flex items-center gap-1.5">
               <span className={cn(
                 "text-[10px] font-bold px-1.5 py-0.5 rounded transition-colors shrink-0 uppercase tracking-wider",
-                isSelected ? "bg-indigo-500/30 text-indigo-300" : "bg-slate-800 text-slate-400 group-hover:bg-indigo-500/20 group-hover:text-indigo-300"
+                isSelected
+                  ? "bg-indigo-600 text-white"
+                  : "bg-slate-800 text-slate-400 group-hover:bg-slate-700 group-hover:text-slate-200"
               )}>
                 Tier {tierDepth}
               </span>
-              <span className="text-xs font-semibold truncate">
+              <span className={cn("text-xs truncate", isSelected ? "font-bold text-slate-100" : "font-semibold text-slate-200")}>
                 {tier.name}
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0 text-[10px] font-mono pr-1">
+          <div className="flex items-center gap-1.5 shrink-0 text-[10px] font-mono tabular-nums pr-1">
             {isSelected && (
-              <span className="text-indigo-400 flex items-center gap-0.5 font-bold mr-1">
-                <Check size={12} />
+              <span className="ld-indigo flex items-center gap-0.5 font-bold mr-0.5">
+                <Check size={13} strokeWidth={2.5} />
               </span>
             )}
             {(() => {
               const stats = getDungeonHierarchyStats(tier.id, dungeons, timePerRoom);
               if (stats.isOpenEnded) {
                 return (
-                  <span className={stats.hasChildren ? "text-indigo-400/90" : "text-slate-500 group-hover:text-indigo-300"}>
+                  <span className={isSelected ? "ld-indigo font-bold" : stats.hasChildren ? "ld-indigo font-semibold" : "text-slate-400 group-hover:text-slate-200"}>
                     {Math.round(stats.completedMinutes)}m
                   </span>
                 );
@@ -215,7 +224,7 @@ export const ExpeditionTreePicker: React.FC<ExpeditionTreePickerProps> = ({
                 ? `${Math.round(mins)}m`
                 : `${Math.floor(mins / 60)}h${mins % 60 ? ` ${Math.round(mins % 60)}m` : ''}`;
               return (
-                <span className={stats.hasChildren ? "text-indigo-300/90" : "text-slate-500 group-hover:text-indigo-300"}>
+                <span className={isSelected ? "ld-indigo font-bold" : stats.hasChildren ? "ld-indigo font-semibold" : "text-slate-400 group-hover:text-slate-200"}>
                   {fmt(stats.completedMinutes)}/{fmt(stats.targetMinutes)}
                 </span>
               );
@@ -236,56 +245,74 @@ export const ExpeditionTreePicker: React.FC<ExpeditionTreePickerProps> = ({
   // Find standalone sub-dungeons that don't belong to any major
   const standaloneDungeons = activeDungeons.filter(d => !d.parentId || !majorDungeons.some(m => m.id === d.parentId) && !dungeons.some(p => p.id === d.parentId));
 
-  const totalItemCount = activeMajors.length + activeDungeons.length + (allowFreeStudy ? 1 : 0);
+  const totalItemCount =
+    activeMajors.length +
+    activeDungeons.length +
+    (allowFreeStudy ? 1 : 0) +
+    (clearOptionLabel ? 1 : 0);
 
   return (
-    <div className={cn("bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl overflow-hidden flex flex-col z-50", className)}>
+    <div
+      className={cn(
+        embedded
+          ? "bg-slate-950/60 border border-slate-800 rounded-xl overflow-hidden flex flex-col"
+          : "bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl overflow-hidden flex flex-col z-50",
+        className
+      )}
+    >
       {/* Header */}
-      <div className="p-3 border-b border-slate-800 bg-slate-900/90 flex flex-col gap-2 shrink-0">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 shrink-0">
-            <Layers size={14} className="text-indigo-400" />
-            <span className="text-xs font-bold text-slate-300 uppercase tracking-wider whitespace-nowrap">
-              Select from Expedition
-            </span>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            {includeCompleted && (
-              <div className="flex items-center gap-0.5 bg-slate-950/80 p-0.5 rounded-lg border border-slate-800 text-[10px]">
+      <div
+        className={cn(
+          "border-b border-slate-800 flex flex-col gap-2 shrink-0",
+          embedded ? "p-2 bg-slate-950/40" : "p-3 bg-slate-900/90"
+        )}
+      >
+        {!embedded && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 shrink-0">
+              <Layers size={14} className="text-indigo-400" />
+              <span className="text-xs font-bold text-slate-300 uppercase tracking-wider whitespace-nowrap">
+                Select from Expedition
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {includeCompleted && (
+                <div className="flex items-center gap-0.5 bg-slate-950/80 p-0.5 rounded-lg border border-slate-800 text-[10px]">
+                  <button
+                    type="button"
+                    onClick={() => setFilterMode('all')}
+                    className={cn(
+                      "px-2 py-0.5 rounded font-semibold transition-all",
+                      filterMode === 'all' ? "bg-indigo-600 text-white shadow-sm" : "text-slate-400 hover:text-slate-200"
+                    )}
+                  >
+                    All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFilterMode('active')}
+                    className={cn(
+                      "px-2 py-0.5 rounded font-semibold transition-all",
+                      filterMode === 'active' ? "bg-indigo-600 text-white shadow-sm" : "text-slate-400 hover:text-slate-200"
+                    )}
+                  >
+                    Incomplete
+                  </button>
+                </div>
+              )}
+              {onClose && (
                 <button
                   type="button"
-                  onClick={() => setFilterMode('all')}
-                  className={cn(
-                    "px-2 py-0.5 rounded font-semibold transition-all",
-                    filterMode === 'all' ? "bg-indigo-600 text-white shadow-sm" : "text-slate-400 hover:text-slate-200"
-                  )}
+                  onClick={onClose}
+                  className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white transition-colors ml-0.5"
+                  title="Close"
                 >
-                  All
+                  <X size={13} />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setFilterMode('active')}
-                  className={cn(
-                    "px-2 py-0.5 rounded font-semibold transition-all",
-                    filterMode === 'active' ? "bg-indigo-600 text-white shadow-sm" : "text-slate-400 hover:text-slate-200"
-                  )}
-                >
-                  Incomplete
-                </button>
-              </div>
-            )}
-            {onClose && (
-              <button
-                type="button"
-                onClick={onClose}
-                className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white transition-colors ml-0.5"
-                title="Close"
-              >
-                <X size={13} />
-              </button>
-            )}
+              )}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Search Bar */}
         <div className="relative">
@@ -295,22 +322,56 @@ export const ExpeditionTreePicker: React.FC<ExpeditionTreePickerProps> = ({
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder="Search expedition or tier..."
-            className="w-full bg-slate-950/70 border border-slate-800 rounded-xl pl-8 pr-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500/50 transition-colors"
-            autoFocus
+            className="w-full bg-slate-950/70 border border-slate-800 rounded-xl pl-8 pr-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500/50 transition-colors theme-caret"
+            autoFocus={!embedded}
           />
         </div>
       </div>
 
       {/* Content List */}
-      <div className="p-2 overflow-y-auto max-h-72 custom-scrollbar space-y-2">
+      <div className={cn("p-2 overflow-y-auto custom-scrollbar space-y-2", embedded ? "max-h-48" : "max-h-72")}>
+        {/* Optional Clear / Misc Option */}
+        {clearOptionLabel && (!searchTerm.trim() || clearOptionLabel.toLowerCase().includes(searchTerm.toLowerCase())) && (
+          <div
+            role="button"
+            tabIndex={0}
+            className={cn(
+              "group flex items-center justify-between gap-1.5 py-1.5 px-2 rounded-xl transition-all cursor-pointer select-none border",
+              !selectedId
+                ? "bg-indigo-500/12 border-indigo-500/55 text-slate-100"
+                : "hover:bg-slate-800/70 hover:border-slate-700/70 border-transparent text-slate-200 hover:text-slate-100"
+            )}
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect({ id: '', name: '', depth: 0 });
+              if (onClose) onClose();
+            }}
+          >
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <div className="w-4 flex items-center justify-center shrink-0">
+                <div className={cn("w-1.5 h-1.5 rounded-full", !selectedId ? "bg-indigo-500" : "bg-slate-500")} />
+              </div>
+              <span className={cn("text-xs truncate", !selectedId ? "font-bold text-slate-100" : "font-semibold")}>{clearOptionLabel}</span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {!selectedId && (
+                <span className="text-[10px] font-bold ld-indigo flex items-center gap-0.5">
+                  <Check size={13} strokeWidth={2.5} />
+                </span>
+              )}
+              <span className="text-[10px] text-slate-400 font-mono">0 coins</span>
+            </div>
+          </div>
+        )}
+
         {/* Free Study Option */}
         {allowFreeStudy && (!searchTerm.trim() || 'free study'.includes(searchTerm.toLowerCase())) && (
           <div 
             className={cn(
               "group flex items-center justify-between gap-1.5 py-1.5 px-2 rounded-xl transition-all cursor-pointer select-none border",
               selectedId === 'free_study'
-                ? "bg-amber-500/15 border-amber-500/40 text-amber-300"
-                : "hover:bg-amber-500/10 hover:border-amber-500/20 border-transparent text-slate-300 hover:text-white"
+                ? "bg-amber-500/15 border-amber-500/50 text-slate-100"
+                : "hover:bg-amber-500/10 hover:border-amber-500/30 border-transparent text-slate-200 hover:text-slate-100"
             )}
             onClick={() => {
               onSelect({ id: 'free_study', name: 'Free Study', depth: 0 });
@@ -319,18 +380,18 @@ export const ExpeditionTreePicker: React.FC<ExpeditionTreePickerProps> = ({
           >
             <div className="flex items-center gap-2 min-w-0 flex-1">
               <div className="w-4 flex items-center justify-center shrink-0">
-                <Sparkles size={13} className="text-amber-400" />
+                <Sparkles size={13} className="text-amber-500" />
               </div>
               <span className="text-xs font-semibold">Free Study</span>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               {selectedId === 'free_study' && (
-                <span className="text-[10px] font-bold text-amber-400 flex items-center gap-0.5">
-                  <Check size={12} />
+                <span className="text-[10px] font-bold ld-amber flex items-center gap-0.5">
+                  <Check size={12} strokeWidth={2.5} />
                   Current
                 </span>
               )}
-              <span className="text-[10px] text-slate-500 font-mono">No Tier</span>
+              <span className="text-[10px] text-slate-400 font-mono">No Tier</span>
             </div>
           </div>
         )}
@@ -357,12 +418,12 @@ export const ExpeditionTreePicker: React.FC<ExpeditionTreePickerProps> = ({
               return (
                 <div key={major.id} className={cn(
                   "border rounded-xl p-1.5 space-y-1 transition-colors",
-                  isSelected ? "border-indigo-500/40 bg-indigo-950/20" : "border-slate-800/80 bg-slate-950/30"
+                  isSelected ? "border-indigo-500/50 bg-indigo-500/8" : "border-slate-800/80 bg-slate-950/30"
                 )}>
                   <div 
                     className={cn(
                       "group flex items-center justify-between gap-1.5 py-1 px-2 rounded-lg transition-colors cursor-pointer select-none",
-                      isSelected ? "bg-indigo-500/20 text-white" : "hover:bg-slate-800/80 text-slate-200"
+                      isSelected ? "bg-indigo-500/15 text-slate-100" : "hover:bg-slate-800/70 text-slate-100"
                     )}
                     onClick={(e) => {
                       if (hasTiers) {
@@ -379,29 +440,29 @@ export const ExpeditionTreePicker: React.FC<ExpeditionTreePickerProps> = ({
                         <button 
                           type="button"
                           onClick={(e) => toggleExpand(major.id, e)}
-                          className="w-4 h-4 rounded hover:bg-slate-700/60 flex items-center justify-center text-slate-400 hover:text-slate-200 transition-colors shrink-0"
+                          className="w-4 h-4 rounded hover:bg-slate-700/60 flex items-center justify-center text-slate-400 hover:text-slate-100 transition-colors shrink-0"
                         >
                           {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                         </button>
                       ) : (
-                        <Target size={13} className="text-indigo-400 shrink-0" />
+                        <Target size={13} className="ld-indigo shrink-0" />
                       )}
                       
-                      <span className="text-[10px] font-black uppercase tracking-widest text-indigo-400/90 bg-indigo-500/10 px-1.5 py-0.5 rounded border border-indigo-500/20 shrink-0">
+                      <span className="text-[10px] font-black uppercase tracking-widest ld-indigo bg-indigo-500/12 px-1.5 py-0.5 rounded border border-indigo-500/25 shrink-0">
                         GOAL
                       </span>
-                      <span className="text-xs font-bold text-slate-200 truncate group-hover:text-indigo-300 transition-colors">
+                      <span className="text-xs font-bold text-slate-100 truncate group-hover:text-indigo-500 transition-colors">
                         {major.name}
                       </span>
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
                       {isSelected && (
-                        <span className="text-indigo-400 flex items-center">
-                          <Check size={12} />
+                        <span className="ld-indigo flex items-center">
+                          <Check size={13} strokeWidth={2.5} />
                         </span>
                       )}
-                      <span className="text-[10px] text-slate-500 font-medium shrink-0">
+                      <span className="text-[10px] text-slate-400 font-medium shrink-0">
                         {rootTiers.length} {rootTiers.length === 1 ? 'Tier' : 'Tiers'}
                       </span>
                     </div>

@@ -153,7 +153,7 @@ export function getEffectiveDungeonTagIds(
 
   const ownTags = sub.tags || [];
   const inherited = getInheritedTagIds(sub.parentId, dungeons, majorDungeons);
-  return Array.from(new Set([...inherited, ...ownTags]));
+  return Array.from(new Set([...ownTags, ...inherited]));
 }
 
 /**

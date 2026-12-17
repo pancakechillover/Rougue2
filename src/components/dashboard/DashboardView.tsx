@@ -1,7 +1,10 @@
-import React, { useMemo } from 'react';
+import React, { lazy, Suspense, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { createPortal } from 'react-dom';
-import { TeamModule } from '../guild/TeamModule';
+
+const TeamModule = lazy(() =>
+  import('../guild/TeamModule').then((m) => ({ default: m.TeamModule }))
+);
 import { 
   Sword, 
   ChevronRight, 
@@ -676,7 +679,9 @@ useMemo(() => {
         </div>
       </div>
       
-      <TeamModule state={state} setState={setState} onRequirePassportAuth={onRequirePassportAuth} />
+      <Suspense fallback={null}>
+        <TeamModule state={state} setState={setState} onRequirePassportAuth={onRequirePassportAuth} />
+      </Suspense>
 
       {showSageConsult && createPortal(
          <SageConsultModal 

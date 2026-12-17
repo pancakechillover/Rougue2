@@ -4,7 +4,7 @@ import { cn } from '../../lib/utils';
 
 interface PageHeaderProps {
   title: string;
-  description: string;
+  description?: string;
   icon: LucideIcon;
   className?: string;
   children?: React.ReactNode;
@@ -27,7 +27,9 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
             <Icon className="text-indigo-500 w-5 h-5 sm:w-7 sm:h-7 shrink-0" />
             <span className="truncate pr-3.5 leading-none">{title}</span>
           </h2>
-          <p className="text-slate-400 text-sm mt-1 font-medium">{description}</p>
+          {description && (
+            <p className="text-slate-400 text-sm mt-1 font-medium">{description}</p>
+          )}
           {children}
         </div>
         {action && (

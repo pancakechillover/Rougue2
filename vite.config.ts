@@ -19,7 +19,7 @@ export default defineConfig(({mode}) => {
         },
         registerType: 'autoUpdate',
         devOptions: {
-          enabled: true,
+          enabled: false,
           type: 'module',
         },
         includeAssets: ['favicon.ico', 'favicon.svg', 'favicon-96x96.png', 'apple-touch-icon.png', 'web-app-manifest-192x192.png', 'web-app-manifest-512x512.png'],
@@ -66,6 +66,32 @@ export default defineConfig(({mode}) => {
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
+      },
+    },
+    optimizeDeps: {
+      include: ['react', 'react-dom', 'lucide-react', 'recharts', 'date-fns', 'motion/react'],
+    },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('lucide-react')) return 'vendor-icons';
+            if (id.includes('recharts') || id.includes('d3-')) return 'vendor-charts';
+            if (id.includes('xlsx')) return 'vendor-xlsx';
+            if (
+              id.includes('/react/') ||
+              id.includes('/react-dom/') ||
+              id.includes('/scheduler/') ||
+              id.includes('/motion/') ||
+              id.includes('/framer-motion/')
+            ) {
+              return 'vendor-core';
+            }
+            if (id.includes('date-fns')) return 'vendor-date';
+            return undefined;
+          },
+        },
       },
     },
     server: {

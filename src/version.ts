@@ -1,6 +1,6 @@
-export const APP_VERSION = 'v1.1.3';
-export const LAST_UPDATE_DATE = '2026-12-16';
-export const LAST_UPDATE_TIME = '13:40:00';
+export const APP_VERSION = 'v1.1.42';
+export const LAST_UPDATE_DATE = '2026-12-17';
+export const LAST_UPDATE_TIME = '23:59:59';
 
 export interface ReleaseLog {
   version: string;
@@ -11,6 +11,394 @@ export interface ReleaseLog {
 }
 
 export const RELEASE_HISTORY: ReleaseLog[] = [
+  {
+    version: 'v1.1.42',
+    date: '2026-12-17',
+    time: '23:59:59',
+    title: 'Version 1.1.42 - Resilient Lazy Module Loading & Silent Preview SW Cleanup',
+    items: [
+      { category: 'Stability', description: 'Removed forced client navigation during preview Service Worker cleanup and added automatic retry for lazy Ledger sub-panels so switching to Analytics never fails on transient chunk fetches.' }
+    ]
+  },
+  {
+    version: 'v1.1.41',
+    date: '2026-12-17',
+    time: '23:59:55',
+    title: 'Version 1.1.41 - Unified Expedition Task Names, Top-Bar Analytics Selector & Analytics Polish',
+    items: [
+      { category: 'Ledger Timeline', description: 'Unified Expedition-bound sessions across Calendar, List, 24h Ribbons, Hover cards, Timer logging, and Analytics so the bound Expedition name directly serves as the task title without duplicate secondary badges.' },
+      { category: 'Ledger Analytics', description: 'Moved the Analytics range dropdown beside the view switcher, compacted the KPI strip, elevated Category Breakdown & Daily Hours above the fold, removed filler subtitles, added category spotlighting and zero-shift hover readouts to 24h Time Ribbons, and simplified Outputs Log.' },
+      { category: 'Preview Cache', description: 'Prevented stale Workbox Service Worker precaches from pinning AI Studio preview reloads to prior builds.' }
+    ]
+  },
+  {
+    version: 'v1.1.40',
+    date: '2026-12-17',
+    time: '23:59:30',
+    title: 'Version 1.1.40 - Theme-Colored Time Needle & Day/3 Days/Week Dropdown',
+    items: [
+      { category: 'Ledger Calendar', description: 'Updated the current-time indicator needle to use the active theme accent color (indigo-500) instead of hardcoded rose, and converted the 1D/3D/Week range toggle into a compact Day / 3 Days / Week dropdown menu.' }
+    ]
+  },
+  {
+    version: 'v1.1.39',
+    date: '2026-12-17',
+    time: '23:59:00',
+    title: 'Version 1.1.39 - Bundled Preview Serving (Rate-Limit Fix), Columnar List & Icon-Only Controls',
+    items: [
+      { category: 'Performance', description: 'Added Rollup vendor manualChunks in vite.config.ts (consolidating 90+ split lucide-react icon chunks into one vendor-icons bundle) and updated server.ts to serve pre-built dist/ whenever DISABLE_HMR=true, eliminating preview Rate exceeded bursts.' },
+      { category: 'Ledger UI', description: 'Converted Ledger header actions and view switcher to icon-only controls, removed the subtitle filler text, replaced the Analytics 7-button range strip with a left-aligned dropdown, and upgraded List View into a columnar single-line timeline (Task, Category, Note Goal/Think, Output) with direct inline editing.' }
+    ]
+  },
+  {
+    version: 'v1.1.38',
+    date: '2026-12-17',
+    time: '23:55:00',
+    title: 'Version 1.1.38 - Minimalist Single-Line Ledger List & Clean Logged Bar',
+    items: [
+      { category: 'Ledger Calendar', description: 'Removed the redundant floating tooltip above the Logged summary bar, keeping only clean synchronized highlighting between the progress bar and the category legend chips below.' },
+      { category: 'Ledger List', description: 'Redesigned List view as a continuous single-line vertical timeline with start timestamps only (removed redundant end times), consolidated competing pill badges (Pause, Dungeon, Split, Output, Category, Tag) into clean inline metadata, compacted the day KPI strip, and removed unrequested Quick Log row bloat.' }
+    ]
+  },
+  {
+    version: 'v1.1.37',
+    date: '2026-12-17',
+    time: '23:40:00',
+    title: 'Version 1.1.37 - Zero-Jitter Logged Bar Hover & Filter Interaction',
+    items: [
+      { category: 'Ledger Calendar', description: 'Locked the Logged summary bar row width so hovering or filtering segments never shifts the flex-1 bar width; moved hover readouts into a pointer-events-none floating portal tooltip with synchronized legend chip highlighting.' }
+    ]
+  },
+  {
+    version: 'v1.1.36',
+    date: '2026-12-17',
+    time: '23:30:00',
+    title: 'Version 1.1.36 - Ledger Phase 2: Drag-Move Calendar, List Quick-Log & 24h Focus/Drift Rhythm',
+    items: [
+      { category: 'Ledger Calendar', description: 'Added drag-to-move (same-day and cross-day with 5-minute snap), interactive Logged summary bar & category filter dimming, night-owl settlement axis toggle, rich floating hover preview card, 1-click hover resume button, -15m/+15m duration nudges & Expedition binding in the edit popover, and Left/Right/T/Esc keyboard shortcuts.' },
+      { category: 'Ledger List', description: 'Added category & Untagged quick filter bar, unified calendar palette colors across the 24h ribbon and rows, start–end time spans, interval range quick-add (e.g. 14:20-15:10), and 1-click favorite Routine chips.' },
+      { category: 'Ledger Analytics', description: 'Added This Week / Last Week range presets synced with the selected date, a lightweight 24h Focus vs Drift circadian rhythm chart with Peak Focus & Peak Drift callouts, and unified rounded-xl cards.' }
+    ]
+  },
+  {
+    version: 'v1.1.35',
+    date: '2026-12-17',
+    time: '23:14:00',
+    title: 'Version 1.1.35 - Code-Split Lazy Loading & Preview Rate-Limit Optimization',
+    items: [
+      { category: 'Performance', description: 'Converted all 10 page views and 11 heavy modals/PiP components in App.tsx plus Ledger Analytics/Import/Tag modals to React.lazy + Suspense, and extracted renderAvatar out of TeamModule so initial dev-mode ESM request bursts drop by ~80%.' },
+      { category: 'Dev Preview', description: 'Disabled VitePWA dev Service Worker when DISABLE_HMR=true (preview environment) while keeping production PWA builds unchanged.' }
+    ]
+  },
+  {
+    version: 'v1.1.34',
+    date: '2026-12-17',
+    time: '23:03:00',
+    title: 'Version 1.1.34 - Use Exact Official Lucide Timeline Icon for Ledger',
+    items: [
+      { category: 'Ledger Icon', description: 'Added TimelineIcon via createLucideIcon with the exact official Lucide v1.9.0 timeline SVG paths and wired it into the Ledger sidebar nav item and PageHeader.' }
+    ]
+  },
+  {
+    version: 'v1.1.33',
+    date: '2026-12-17',
+    time: '22:25:00',
+    title: 'Version 1.1.33 - Toggl-Style Multi-Day & Week Calendar View in Ledger',
+    items: [
+      { category: 'Ledger Calendar', description: 'Added a Toggl-inspired multi-day/week Calendar Timeline view (1D / 3D / Week) with Logged category summary bar, zoomable 24h grid, live current-time line, midnight-crossing slicing, and visual collision column packing.' },
+      { category: 'Direct Editing', description: 'Added click-to-edit block popovers, top/bottom edge drag-to-resize handles, and click/drag empty time slots to create new blocks directly on the calendar grid.' },
+      { category: 'Ledger Navigation & Cohesion', description: 'Unified the Ledger top bar (date range picker + Today + 1D/3D/Week + Calendar/List/Analytics switcher) and aligned Analytics colors and card radii with the Calendar view.' }
+    ]
+  },
+  {
+    version: 'v1.1.32',
+    date: '2026-12-17',
+    time: '21:34:00',
+    title: 'Version 1.1.32 - Update Ledger Navigation & Header Icon to Timeline (ChartGantt)',
+    items: [
+      { category: 'Ledger Icon', description: 'Replaced the Ledger sidebar and PageHeader icon with Lucide ChartGantt (timeline bars).' }
+    ]
+  },
+  {
+    version: 'v1.1.31',
+    date: '2026-12-17',
+    time: '21:16:00',
+    title: 'Version 1.1.31 - Restore Original Motion Character-Bounce Wave in TimerStatusWave',
+    items: [
+      { category: 'Timer Animation', description: 'Switched TimerStatusWave back to the original motion/react motion.span sequential character bounce (0.6s easeInOut, -8px hop, per-character stagger & repeatDelay) isolated inside React.memo, removing the CSS prefers-reduced-motion block so the Exploring.../Resting... wave animates reliably across Pomodoro, Stopwatch, and PiP without resetting on clock ticks.' }
+    ]
+  },
+  {
+    version: 'v1.1.30',
+    date: '2026-12-17',
+    time: '20:38:00',
+    title: 'Version 1.1.30 - Restore Smooth Timer Character Wave Animation & Clean Tag Control',
+    items: [
+      { category: 'Timer Animation', description: 'Extracted a React.memo TimerStatusWave component driven by pure CSS keyframes (@keyframes timer-char-hop) across Pomodoro, Stopwatch, and PiP CompactTimer so the sequential character-bouncing animation on Exploring.../Resting... runs smoothly at 60fps without resetting on clock ticks.' },
+      { category: 'Timer Settings UI', description: 'Removed the redundant leading color dot inside the Category & Tag selector button in Timer Settings.' }
+    ]
+  },
+  {
+    version: 'v1.1.29',
+    date: '2026-12-17',
+    time: '20:28:00',
+    title: 'Version 1.1.29 - Unified Activity/Expedition Field, Auto-Bind Tag & Top Bar Goal Sync',
+    items: [
+      { category: 'Timer Settings Activity', description: 'Merged Activity and Expedition into a single unified Activity field (text input on the left, Expedition picker button on the right that morphs into an X clear button while typing); free-text entries act as the task name with free Category/Tag selection.' },
+      { category: 'Expedition Tag Binding', description: 'When an Expedition is bound, picking a Tag in either Timer Settings or the top HeaderTimerBar automatically binds and overwrites that Tag directly on the Expedition (prioritizing the Expedition own bound tag over inherited ancestor tags).' },
+      { category: 'Top Header Bar Input', description: 'Dual-mode HeaderTimerBar input: edits the Activity task name when no Expedition is bound, and live-syncs to Session Notes Goal (note_goal) whenever an Expedition is bound, with an inline X clear button while typing.' }
+    ]
+  },
+  {
+    version: 'v1.1.28',
+    date: '2026-12-17',
+    time: '20:17:00',
+    title: 'Version 1.1.28 - Align Timer Settings & Session Notes Spacing and Toggles',
+    items: [
+      { category: 'Timer Settings UI', description: 'Removed the redundant mode label next to Timer Settings, unified Rest and Loop toggle track/thumb dimensions and typography (with pure white switch thumbs across light themes), centered duration preset chips, and tightened field heights across Timer Settings and Session Notes so every field displays completely without vertical clipping.' }
+    ]
+  },
+  {
+    version: 'v1.1.27',
+    date: '2026-12-17',
+    time: '20:09:00',
+    title: 'Version 1.1.27 - Polish Timer Settings Controls & Corners',
+    items: [
+      { category: 'Timer Settings UI', description: 'Removed the redundant Open-Ended Stopwatch info card, stripped duplicate inner leading icons from Expedition and Category & Tag trigger buttons, and refined Timer Settings & Session Notes control corners to crisp rounded-lg so borders and progress bars sit flush.' }
+    ]
+  },
+  {
+    version: 'v1.1.26',
+    date: '2026-12-17',
+    time: '19:58:00',
+    title: 'Version 1.1.26 - Explore 3-Column Layout & Unified Timer Settings',
+    items: [
+      { category: 'Explore Layout', description: 'Separated Timer Settings and Session Notes into two dedicated full-height columns beside the main Timer stage (3-column viewport-fitted desktop grid with automatic 2-column wrap on narrower split screens) and removed Quick Switch from Stopwatch mode.' },
+      { category: 'Timer Settings', description: 'Added Activity Name, Active Expedition, and Category & Tag selectors directly into Timer Settings (live-synced with the top HeaderTimerBar across both Stopwatch and Pomodoro modes, with manual Tag overrides respected in Pomodoro Ledger logs) alongside Pomodoro duration and loop controls.' }
+    ]
+  },
+  {
+    version: 'v1.1.25',
+    date: '2026-12-17',
+    time: '18:00:00',
+    title: 'Version 1.1.25 - Strict Focus = End - Start & Unified Pause/Resume State Machine',
+    items: [
+      { category: 'Session Integrity', description: 'Enforced Focus time = End time - Start time across live Pomodoro, Stopwatch, manual/bulk creation, Routine cell logging, and Edit Session (auto-syncing start/end/focus fields and removing erroneous rest-time subtraction).' },
+      { category: 'Timer Pause & Resume', description: 'Unified Pomodoro and Stopwatch pause/resume/complete transitions into pure state-machine planners with synchronous guards: >= 1m pauses now split cleanly into non-overlapping Focus + Pause + Focus segments with zero double-counting, Rest pauses never pollute Focus state, and Pomodoro-to-Stopwatch switching preserves only uncommitted elapsed time.' }
+    ]
+  },
+  {
+    version: 'v1.1.24',
+    date: '2026-12-17',
+    time: '17:36:00',
+    title: 'Version 1.1.24 - Disable Distraction Recording During Rest',
+    items: [
+      { category: 'Timer', description: 'Disabled the Internal, External, and Unavoidable distraction buttons during Pomodoro Rest (both in Explore and PiP CompactTimer) while keeping the bottom bar layout fixed so there is no height shift.' }
+    ]
+  },
+  {
+    version: 'v1.1.23',
+    date: '2026-12-17',
+    time: '16:28:00',
+    title: 'Version 1.1.23 - Record All Stopwatch Sessions into Recent Sessions',
+    items: [
+      { category: 'Stopwatch History', description: 'Recorded all committed Stopwatch runs (>= 30s) into Recent Sessions regardless of whether an Expedition is bound, carrying over activity name, Session Notes (Goal/Think/Output), Distractions, Tag, and Workstation location while keeping Coins/XP rewards exclusive to Expedition-bound runs.' },
+      { category: 'Recent Sessions UI', description: 'Added live Running/Paused Stopwatch rows in Recent Sessions alongside Pomodoro, displayed Stopwatch activity titles and clean Stopwatch duration labels (omitting + 0 min rest), rendered a clean dash for unrewarded misc runs, and included Stopwatch activity names in search, sorting, and CSV export.' }
+    ]
+  },
+  {
+    version: 'v1.1.22',
+    date: '2026-12-16',
+    time: '23:25:00',
+    title: 'Version 1.1.22 - Zero-Scroll Explore First Screen & Strict 7:3 Desktop Split',
+    items: [
+      { category: 'Explore Layout', description: 'Switched the desktop Explore grid to a proportional 7:3 split (minmax(0,7fr)_minmax(0,3fr)) and calibrated first-screen vertical padding and viewport height so both the main timer card (including Distractions) and the right sidebar (including Goal/Think/Output) fit 100% above the fold without scrolling.' },
+      { category: 'Responsive Ring & Sidebar', description: 'Refactored both Pomodoro and Stopwatch rings to height-driven aspect-square scaling so they stay full-sized on standard screens and scale smoothly on shorter laptops, and compacted TimerSettings, Quick Switch, and SessionNotesCard spacing for flush bottom alignment.' }
+    ]
+  },
+  {
+    version: 'v1.1.21',
+    date: '2026-12-16',
+    time: '22:50:00',
+    title: 'Version 1.1.21 - Fixed Distractions Bar & Structured Session Notes Sidebar',
+    items: [
+      { category: 'Timer Stage', description: 'Locked the bottom bar of both Pomodoro and Stopwatch permanently to the 3 Distractions buttons (Internal, External, Unavoidable), eliminating height-jump flashes when pausing or resuming.' },
+      { category: 'Session Notes', description: 'Added a Session Notes card to the Explore right sidebar below Quick Switch and Timer Settings with Goal, Think, and Output fields during normal sessions, switching cleanly to a single Pause Reason input when paused in either Stopwatch or Pomodoro.' },
+      { category: 'Ledger Sync', description: 'Persisted Goal, Think, Output, and unified Pause Reason fields automatically into Lyubishev Ledger entries upon session/pause commit.' }
+    ]
+  },
+  {
+    version: 'v1.1.20',
+    date: '2026-12-16',
+    time: '22:18:00',
+    title: 'Version 1.1.20 - Restore Stopwatch/Pomodoro Toggle in Explore Timer Toolbar',
+    items: [
+      { category: 'Explore', description: 'Restored the Stopwatch/Pomodoro mode switch in the center of the Explore timer card top toolbar on desktop as well as narrow viewports.' }
+    ]
+  },
+  {
+    version: 'v1.1.19',
+    date: '2026-12-16',
+    time: '21:58:00',
+    title: 'Version 1.1.19 - Original Timer Ring Proportions, Bouncing Icon+Text & Unified Stopwatch Controls',
+    items: [
+      { category: 'Timer Ring & Animation', description: 'Restored the original compact ring proportions (max 256/288/304px) and bolder 12px stroke thickness across both Pomodoro and Stopwatch, and restored the exact sequential bouncing animation covering both the Sword/Coffee icon and the Exploring.../Resting... text.' },
+      { category: 'Stopwatch Parity', description: 'Aligned Stopwatch status label to use Sword + Exploring... / Ready to Delve (removing Tracking/Track wording) and matched all 3 bottom controls and colors to Pomodoro (Reset, Play/Pause, Finish), moving Quick Switch pinning cleanly into the Quick Switch card header.' }
+    ]
+  },
+  {
+    version: 'v1.1.18',
+    date: '2026-12-16',
+    time: '19:20:00',
+    title: 'Version 1.1.18 - Bounded Cascader Grid & Pinned Quick Timer Layout',
+    items: [
+      { category: 'Cascader Overflow Fix', description: 'Locked explicit grid row bounds (grid-rows-[minmax(0,1fr)] + overflow-hidden + min-h-0) in CategoryTagCascaderPanel so Category and Tag columns scroll independently without ever spilling past the panel border or overlapping buttons below, and shortened the narrow create button to + New tag.' },
+      { category: 'Quick Timer Layout', description: 'Pinned the Quick Timer header and Detailed Timer / Done footer around a clean scrollable body and coordinated inline Expedition and Category & Tag pickers so expanding Expedition collapses Category & Tag into a compact summary row.' }
+    ]
+  },
+  {
+    version: 'v1.1.17',
+    date: '2026-12-16',
+    time: '19:10:00',
+    title: 'Version 1.1.17 - Two-Column Cascading Category & Tag Picker in Narrow Quick Timer',
+    items: [
+      { category: 'Quick Timer', description: 'Extracted reusable CategoryTagCascaderPanel and replaced the stacked Category/Tag chip lists inside the narrow-screen Quick Timer with the same left-right two-column cascading selector (Category on left, scoped Tags and inline + New tag creation on right).' }
+    ]
+  },
+  {
+    version: 'v1.1.16',
+    date: '2026-12-16',
+    time: '19:00:00',
+    title: 'Version 1.1.16 - Narrow Header Cleanup, Inline Quick Timer Expedition Picker & Clear Fix',
+    items: [
+      { category: 'Narrow Header', description: 'Removed the redundant Stopwatch/Pomodoro switch from the narrow (< lg) header bar since mode switching already lives inside Quick Timer and mobile Explore.' },
+      { category: 'Quick Timer Picker', description: 'Replaced the nested floating Expedition popup inside Quick Timer with an inline expandable ExpeditionTreePicker, eliminating double-popover overlap and fixing the mousedown dismiss bug that prevented selecting Misc / No Expedition or other tiers inside Quick Timer.' }
+    ]
+  },
+  {
+    version: 'v1.1.15',
+    date: '2026-12-16',
+    time: '18:45:00',
+    title: 'Version 1.1.15 - Minimalist Explore Stage, Zero Header Duplication & Bouncing Status Text',
+    items: [
+      { category: 'Visual Cleanup', description: 'Removed the ambient glow halo behind the timer ring and all pulsing breathing dots across Stopwatch, Pomodoro, and Quick Switch, and restored the signature staggered letter-bouncing animation on Exploring..., Resting..., and Tracking...' },
+      { category: 'De-duplication', description: 'Removed components on Explore that duplicated the global top header bar—including the Stopwatch Activity/Expedition/Tag context strip, Pomodoro Expedition strip, Explore toolbar Location dropdown, and desktop-redundant Mode switcher (kept on mobile only)—leaving a clean, focused timer stage.' },
+      { category: 'Sidebar', description: 'Removed the retired Current Build card from the Explore right sidebar so Quick Switch (Stopwatch) and Timer Settings (Pomodoro) stand cleanly on their own.' }
+    ]
+  },
+  {
+    version: 'v1.1.14',
+    date: '2026-12-16',
+    time: '18:30:00',
+    title: 'Version 1.1.14 - Calm Neutral Paused State & Explore Stage Refinement',
+    items: [
+      { category: 'Paused State', description: 'Removed all yellow/amber paused styling across HeaderTimerBar, StopwatchPanel, and Pomodoro Timer in favor of calm neutral slate tones, dimmed theme-primary rings, and theme-primary Pause buttons.' },
+      { category: 'Timer Stage', description: 'Unified Stopwatch and Pomodoro into identical 4-band vertical geometry with matching h-10 top context bars (inline Break Reason swap when paused, bound Expedition progress in Pomodoro), refined 6px rounded SVG rings with subtle running ambient halo, balanced circular controls, and an airy Distractions strip.' },
+      { category: 'Explore Layout', description: 'Refined Explore outer cards to rounded-3xl with crisp ghost toolbar icon buttons, tightened the right sidebar column, polished TimerSettings and Quick Switch rows, and reorganized Current Build into a balanced 2x2 metric grid.' }
+    ]
+  },
+  {
+    version: 'v1.1.13',
+    date: '2026-12-16',
+    time: '18:05:00',
+    title: 'Version 1.1.13 - Explore Timer Stage Unification, Dual-Mode Fullscreen & Shared Pickers',
+    items: [
+      { category: 'Stopwatch Stage', description: 'Upgraded StopwatchPanel to an isomorphic circular ring stage matching Pomodoro with a 60s sweep arc, amber paused state and inline break-reason input, circular primary controls, unified single-row Activity/Expedition/Category-Tag context bar, and bottom Distractions bar.' },
+      { category: 'Explore Toolbar & Fullscreen', description: 'Moved the Stopwatch/Pomodoro segmented toggle into the Explore card top toolbar with uniform button heights and upgraded Fullscreen mode to natively render both Stopwatch and Pomodoro timers with active header context.' },
+      { category: 'Shared Pickers & Sidebar', description: 'Extracted reusable CategoryTagCascaderPopover shared by HeaderTimerBar and StopwatchPanel, enriched Quick Switch items with live tracking status and Tag/Expedition metadata without # prefixes, made Current Build Stopwatch-aware, and distinguished paused Pomodoro state with an amber ring and label.' }
+    ]
+  },
+  {
+    version: 'v1.1.12',
+    date: '2026-12-16',
+    time: '17:30:00',
+    title: 'Version 1.1.12 - Fix Timer Render Loop Crash & Theme-Colored Input Caret',
+    items: [
+      { category: 'Bug Fix', description: 'Fixed Maximum update depth exceeded crash when opening Explore while a countdown timer is running by stabilizing handleComplete via ref in Timer.tsx and short-circuiting redundant Zustand timer store updates.' },
+      { category: 'Header Polish', description: 'Styled the active HeaderTimerBar description text cursor (caret) to use each theme primary color (deep indigo-blue in Daylight, warm orange in Warm, magenta in Candy, and bright primary accents in dark themes).' }
+    ]
+  },
+  {
+    version: 'v1.1.11',
+    date: '2026-12-16',
+    time: '17:20:00',
+    title: 'Version 1.1.11 - Seamless Pomodoro/Stopwatch Switching & Zero-Drift Pause/Resume',
+    items: [
+      { category: 'Seamless Mode Switch', description: 'Switching between Stopwatch (count-up) and Pomodoro (countdown) now seamlessly converts the active or paused session—carrying over exact elapsed time, activity name, Expedition, and Category/Tag without running two timers concurrently.' },
+      { category: 'Pause & Resume Precision', description: 'Added global background ticking for Countdown across all tabs, millisecond-exact remainingMs/accumulatedMs snapshotting on pause/resume, deferred Stopwatch segment commits across brief (< 1m) pauses, and unified paused clock display in HeaderTimerBar so elapsed time freezes accurately instead of resetting to 0:00:00.' }
+    ]
+  },
+  {
+    version: 'v1.1.10',
+    date: '2026-12-16',
+    time: '17:05:00',
+    title: 'Version 1.1.10 - Restore Original Light-Theme Palette & Theme-Aware Accents',
+    items: [
+      { category: 'Theme Palette', description: 'Removed the global v1.1.3 light-theme CSS overrides on .text-*-400/.text-amber-500 that darkened Daily overview cards, icons, and Warm/Candy accents across the app, restoring the original crisp Daylight/Warm/Candy palette.' },
+      { category: 'Accent Tokens', description: 'Fixed .ld-indigo so it uses var(--color-indigo-400) in Forest and Ocean themes instead of hardcoded purple, brightened muddy .ld-* and .tb-* light-theme shades, and fixed an invalid group-hover:ld-indigo class in ExpeditionTreePicker.' }
+    ]
+  },
+  {
+    version: 'v1.1.9',
+    date: '2026-12-16',
+    time: '16:55:00',
+    title: 'Version 1.1.9 - Two-Column Cascading Category & Tag Picker',
+    items: [
+      { category: 'Header Pills', description: 'Fixed descender clipping on HeaderTimerBar Tag and Expedition labels by replacing tight leading-none with leading-[1.35], and removed the # prefix from tag labels.' },
+      { category: 'Cascading Picker', description: 'Converted HeaderTimerBar Category & Tag popover into a two-column cascading selector (Category column on the left, scoped Tags and inline + New tag creation on the right), with matching cascading Tag chips in the compact mobile popover.' }
+    ]
+  },
+  {
+    version: 'v1.1.8',
+    date: '2026-12-16',
+    time: '16:40:00',
+    title: 'Version 1.1.8 - Unified Header Control Height & Responsive Simplification',
+    items: [
+      { category: 'Visual Alignment', description: 'Standardized all left-side header controls (Workstation chip, Activity input, Expedition & Tag pills, Clock, circular Play/Pause/Stop/Reset buttons, and a compact horizontal sliding Mode toggle) to a uniform 24px (h-6) height matching the right-side stats row.' },
+      { category: 'Responsive Header', description: 'Added progressive narrow-viewport simplification across breakpoints: compact Quick Timer bar below lg, icon-only Tag pill and Workstation chip at lg, and progressive hiding of secondary right-side metadata (XP numeric text below 2xl, Talent Scrolls and Streak unit below xl, XP bar below lg) without crowding.' }
+    ]
+  },
+  {
+    version: 'v1.1.7',
+    date: '2026-12-16',
+    time: '16:25:00',
+    title: 'Version 1.1.7 - Top Header Spacing, Equal Controls & Concise Demo Data',
+    items: [
+      { category: 'Header Layout', description: 'Shifted the left header cluster (Workstation chip and HeaderTimerBar) further left with tighter left padding and widened fixed Expedition and Tag slots so names remain crisp and readable.' },
+      { category: 'Timer Controls', description: 'Removed the redundant Coins status indicator from HeaderTimerBar and standardized Play, Pause, Resume, Stop, and Reset buttons to identical 32px circular dimensions.' },
+      { category: 'Demo Data', description: 'Simplified preview demo Expeditions, Tiers, Tags (linked to Ledger categories), and Workstation locations to concise 1-2 word English labels and refreshed the preview seed key.' }
+    ]
+  },
+  {
+    version: 'v1.1.6',
+    date: '2026-12-16',
+    time: '15:55:00',
+    title: 'Version 1.1.6 - Selected Row Contrast & Toggl-Style Tag Picker',
+    items: [
+      { category: 'Contrast', description: 'Replaced washed-out pale indigo-200/300 selected row, Tier pill, and duration text in ExpeditionTreePicker with high-contrast text-slate-100, solid bg-indigo-600 Tier badges, and theme-aware .ld-indigo accents legible across all 6 dark and light themes.' },
+      { category: 'Tag Picker', description: 'Redesigned HeaderTimerBar Category & Tag popover after Toggl Track with top search input, None chip, high-contrast vertical checkbox rows with vivid colored tag glyphs, and inline + Create tag creation.' }
+    ]
+  },
+  {
+    version: 'v1.1.5',
+    date: '2026-12-16',
+    time: '15:25:00',
+    title: 'Version 1.1.5 - Zero-Jitter Top Header & Shared Agenda Expedition Picker',
+    items: [
+      { category: 'Header Stability', description: 'Locked fixed slot widths for Expedition, Tag, Coins, Clock, and Action controls (plus stable min-width on WorkstationStatusChip and tabular numerals on header stats) so switching modes, starting/pausing, or binding tags never shifts neighboring controls.' },
+      { category: 'Expedition Picker', description: 'Unified HeaderTimerBar Expedition selection (desktop and mobile) onto the shared Agenda ExpeditionSelect / ExpeditionTreePicker with hierarchy, search, progress stats, and a Misc / No Expedition clear option.' }
+    ]
+  },
+  {
+    version: 'v1.1.4',
+    date: '2026-12-16',
+    time: '14:15:00',
+    title: 'Version 1.1.4 - Toggl-Style Top Header Bar & Left-Anchored Workstation',
+    items: [
+      { category: 'Header Timer Bar', description: 'Redesigned HeaderTimerBar after Toggl Track: borderless activity input, dashed + Expedition / # Tag ghost pills (with bottom hairline progress when bound), gold Coin status icon, borderless monospace clock, circular Play/Pause/Stop controls, and a vertical sliding pill toggle to switch directly between Stopwatch and Pomodoro Countdown.' },
+      { category: 'Header Layout', description: 'Moved WorkstationStatusChip to the far left beside HeaderTimerBar with a hairline divider so it stays anchored without floating mid-bar, migrated its menu to PopoverPortal, and improved light-theme label contrast.' }
+    ]
+  },
   {
     version: 'v1.1.3',
     date: '2026-12-16',

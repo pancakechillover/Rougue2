@@ -8,6 +8,7 @@ import { resolveNoteTargetSession } from '../../lib/sessionJournalSync';
 import { useDistractionButton } from '../../hooks/useLongPress';
 import { playSound } from '../../lib/sound';
 import { DurationText } from '../common/DurationText';
+import { TimerStatusWave } from './TimerStatusWave';
 
 interface CompactTimerProps {
   endTime: number | null;
@@ -226,9 +227,9 @@ export const CompactTimer: React.FC<CompactTimerProps> = ({
     );
   }, [setStudyNote, onSaveNote, history, currentDungeon?.name]);
 
-  const internalDistraction = useDistractionButton('internal', 'click');
-  const externalDistraction = useDistractionButton('external', 'pop');
-  const unavoidableDistraction = useDistractionButton('unavoidable', 'error');
+  const internalDistraction = useDistractionButton('internal', 'click', isResting);
+  const externalDistraction = useDistractionButton('external', 'pop', isResting);
+  const unavoidableDistraction = useDistractionButton('unavoidable', 'error', isResting);
 
   React.useEffect(() => {
     setDisplayTime(timeLeft);
@@ -681,50 +682,22 @@ export const CompactTimer: React.FC<CompactTimerProps> = ({
               "pip-status font-bold uppercase tracking-widest flex items-center gap-1",
               isResting ? "text-emerald-500" : "text-indigo-400"
             )}>
-            {(() => {
-              const statusText = (isResting ? (isActive ? 'Resting...' : 'Ready to Rest') : (isActive ? 'Exploring...' : 'Ready to Delve'));
-              const charArray = statusText.split('');
-              const totalItems = charArray.length + 1; // +1 for the icon
-              const animationDuration = 0.6;
-              const repeatDelay = (totalItems - 1) * animationDuration;
-
-              return (
-                <>
-                  <motion.span
-                    animate={isActive ? { y: [0, -8, 0] } : { y: 0 }}
-                    transition={{
-                      duration: animationDuration,
-                      repeat: isActive ? Infinity : 0,
-                      ease: "easeInOut",
-                      delay: 0,
-                      repeatDelay: repeatDelay
-                    }}
-                    className="inline-block mr-1 pip-status-icon"
-                  >
-                    {isResting ? <Coffee size={14} /> : <Sword size={14} />}
-                  </motion.span>
-                  <span className="pip-status-long flex">
-                    {charArray.map((char, i) => (
-                      <motion.span
-                        key={i}
-                        animate={isActive ? { y: [0, -8, 0] } : { y: 0 }}
-                        transition={{
-                          duration: animationDuration,
-                          repeat: isActive ? Infinity : 0,
-                          ease: "easeInOut",
-                          delay: (i + 1) * animationDuration,
-                          repeatDelay: repeatDelay
-                        }}
-                        className="inline-block flex-shrink-0 whitespace-pre"
-                      >
-                        {char}
-                      </motion.span>
-                    ))}
-                  </span>
-                  <span className="pip-status-short">{statusText.replace('...', '')}</span>
-                </>
-              );
-            })()}
+            <TimerStatusWave
+              text={
+                isResting
+                  ? isActive
+                    ? 'Resting...'
+                    : 'Ready to Rest'
+                  : isActive
+                  ? 'Exploring...'
+                  : 'Ready to Delve'
+              }
+              icon={isResting ? 'coffee' : 'sword'}
+              isActive={isActive}
+              iconClassName="pip-status-icon"
+              longClassName="pip-status-long flex"
+              shortText={(isResting ? (isActive ? 'Resting...' : 'Ready to Rest') : (isActive ? 'Exploring...' : 'Ready to Delve')).replace('...', '')}
+            />
           </div>
         </div>
 

@@ -8,6 +8,7 @@ interface UseLongPressOptions {
   onContinuousPress?: () => void;
   delay?: number;
   interval?: number;
+  disabled?: boolean;
 }
 
 export function useLongPress({
@@ -16,6 +17,7 @@ export function useLongPress({
   onContinuousPress,
   delay = 800,
   interval = 300,
+  disabled = false,
 }: UseLongPressOptions) {
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const intervalRef = useRef<NodeJS.Timeout | null>(null);
@@ -33,6 +35,7 @@ export function useLongPress({
   }, []);
 
   const handlePointerDown = useCallback((e: React.PointerEvent) => {
+    if (disabled) return;
     if (e.button !== 0) return;
 
     isLongPressRef.current = false;
@@ -48,7 +51,7 @@ export function useLongPress({
         }, interval);
       }
     }, delay);
-  }, [onLongPress, onContinuousPress, delay, interval, clear]);
+  }, [disabled, onLongPress, onContinuousPress, delay, interval, clear]);
 
   const handlePointerUp = useCallback(() => {
     clear();
@@ -59,6 +62,10 @@ export function useLongPress({
   }, [clear]);
 
   const handleClick = useCallback((e: React.MouseEvent) => {
+    if (disabled) {
+      e.preventDefault();
+      return;
+    }
     if (isLongPressRef.current) {
       e.preventDefault();
       e.stopPropagation();
@@ -66,7 +73,7 @@ export function useLongPress({
       return;
     }
     onShortPress();
-  }, [onShortPress]);
+  }, [disabled, onShortPress]);
 
   const handleContextMenu = useCallback((e: React.MouseEvent) => {
     if (isLongPressRef.current) {
@@ -86,7 +93,8 @@ export function useLongPress({
 
 export function useDistractionButton(
   type: 'internal' | 'external' | 'unavoidable',
-  soundType: 'click' | 'pop' | 'error' = 'click'
+  soundType: 'click' | 'pop' | 'error' = 'click',
+  disabled = false
 ) {
   const { _setDistractions } = useTimerStore();
 
@@ -105,5 +113,6 @@ export function useDistractionButton(
     },
     delay: 800,
     interval: 300,
+    disabled,
   });
 }

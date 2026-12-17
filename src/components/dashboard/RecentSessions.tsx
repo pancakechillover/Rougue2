@@ -44,6 +44,9 @@ export interface LiveSessionInfo {
   focusDuration: number;
   restDuration: number;
   dungeonId: string | null;
+  mode?: 'countdown' | 'stopwatch';
+  activityName?: string;
+  isPaused?: boolean;
 }
 
 interface RecentSessionsProps {
@@ -229,10 +232,12 @@ export const RecentSessions: React.FC<RecentSessionsProps> = ({
         const dA =
           dungeons.find(d => d.id === a.dungeonId)?.name ||
           majorDungeons.find(m => m.id === a.dungeonId)?.name ||
+          a.activityName ||
           'Free Study';
         const dB =
           dungeons.find(d => d.id === b.dungeonId)?.name ||
           majorDungeons.find(m => m.id === b.dungeonId)?.name ||
+          b.activityName ||
           'Free Study';
         valA = dA.toLowerCase();
         valB = dB.toLowerCase();
@@ -366,7 +371,7 @@ useMemo(() => {
         startIso ? format(parseISO(startIso), 'yyyy-MM-dd HH:mm') : '',
         endIso ? format(parseISO(endIso), 'yyyy-MM-dd HH:mm') : '',
         majorDungeon?.name || directMajor?.name || '',
-        dungeon?.name || directMajor?.name || 'Free Study',
+        dungeon?.name || directMajor?.name || session.activityName || 'Free Study',
         session.location || '',
         session.focusDuration || session.duration || 0,
         session.restDuration || 0,
@@ -783,8 +788,11 @@ useMemo(() => {
                 {liveSession && (
                   <tr className="bg-indigo-500/[0.06]">
                     <td className="px-3 sm:px-6 py-4 whitespace-nowrap text-center">
-                      <div className="text-[10px] sm:text-xs font-bold text-indigo-300">
-                        {format(new Date(liveSession.startTime), 'MM/dd HH:mm')} → LIVE
+                      <div className={cn(
+                        'text-[10px] sm:text-xs font-bold',
+                        liveSession.isPaused ? 'text-slate-400' : 'ld-indigo'
+                      )}>
+                        {format(new Date(liveSession.startTime), 'MM/dd HH:mm')} → {liveSession.isPaused ? 'PAUSED' : 'LIVE'}
                       </div>
                     </td>
                     <td className="px-3 sm:px-6 py-4">
@@ -795,16 +803,33 @@ useMemo(() => {
                           </span>
                         )}
                         <span className="text-xs sm:text-sm font-bold text-slate-100 truncate">
-                          {liveSessionDungeon?.dungeon?.name || liveSessionDungeon?.directMajor?.name || 'Free Study'}
+                          {liveSessionDungeon?.dungeon?.name ||
+                            liveSessionDungeon?.directMajor?.name ||
+                            liveSession.activityName ||
+                            'Free Study'}
                         </span>
+                        {(liveSessionDungeon?.dungeon || liveSessionDungeon?.directMajor) &&
+                          liveSession.activityName &&
+                          liveSession.activityName.toLowerCase() !==
+                            (liveSessionDungeon.dungeon?.name || liveSessionDungeon.directMajor?.name || '').toLowerCase() && (
+                            <span className="text-[10px] text-slate-400 truncate mt-0.5">
+                              {liveSession.activityName}
+                            </span>
+                          )}
                       </div>
                     </td>
                     <td className="px-3 sm:px-6 py-4 whitespace-nowrap text-center">
-                      <div className="text-[10px] sm:text-xs font-bold text-slate-300">
-                        <span className="text-indigo-400">{liveSession.focusDuration} min</span>
-                        <span className="text-slate-500"> + </span>
-                        <span className="text-emerald-400">{liveSession.restDuration} min</span>
-                      </div>
+                      {liveSession.mode === 'stopwatch' ? (
+                        <span className="text-[10px] sm:text-xs font-bold text-indigo-400">
+                          Stopwatch
+                        </span>
+                      ) : (
+                        <div className="text-[10px] sm:text-xs font-bold text-slate-300">
+                          <span className="text-indigo-400">{liveSession.focusDuration} min</span>
+                          <span className="text-slate-500"> + </span>
+                          <span className="text-emerald-400">{liveSession.restDuration} min</span>
+                        </div>
+                      )}
                     </td>
                     <td className="px-3 sm:px-6 py-4 text-center">
                       <span className="text-[10px] sm:text-xs text-slate-500 italic">Pending</span>
@@ -813,9 +838,12 @@ useMemo(() => {
                       <span className="text-[10px] text-slate-600">—</span>
                     </td>
                     <td className="px-3 sm:px-6 py-3 whitespace-nowrap text-center">
-                      <span className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-widest text-indigo-300/80">
+                      <span className={cn(
+                        'inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-widest',
+                        liveSession.isPaused ? 'text-slate-400' : 'ld-indigo'
+                      )}>
                         <Clock size={11} />
-                        Running
+                        {liveSession.isPaused ? 'Paused' : 'Running'}
                       </span>
                     </td>
                   </tr>
@@ -911,8 +939,16 @@ useMemo(() => {
                                  </span>
                                )}
                                <span className="text-xs sm:text-sm font-bold text-slate-100 truncate">
-                                 {dungeon?.name || directMajor?.name || 'Free Study'}
+                                 {dungeon?.name || directMajor?.name || session.activityName || 'Free Study'}
                                </span>
+                               {(dungeon || directMajor) &&
+                                 session.activityName &&
+                                 session.activityName.toLowerCase() !==
+                                   (dungeon?.name || directMajor?.name || '').toLowerCase() && (
+                                   <span className="text-[10px] text-slate-400 truncate max-w-[220px] mt-0.5">
+                                     {session.activityName}
+                                   </span>
+                                 )}
                                {session.note && (
                                  <span className="text-[10px] text-slate-400 italic truncate max-w-[200px] mt-0.5 pr-1.5" title={session.note}>
                                    {session.note}
@@ -923,11 +959,22 @@ useMemo(() => {
                         </td>
                         <td className="px-3 sm:px-6 py-4 whitespace-nowrap text-center">
                           <div className="flex flex-col items-center">
-                             <div className="text-[10px] sm:text-xs font-bold text-slate-300">
-                               <span className="text-indigo-400">{session.focusDuration || session.duration || 0} min</span>
-                               <span className="text-slate-500"> + </span>
-                               <span className="text-emerald-400">{session.restDuration || 0} min</span>
-                             </div>
+                             {session.source === 'stopwatch' && (session.restDuration || 0) === 0 ? (
+                               <div className="flex flex-col items-center gap-0.5">
+                                 <span className="text-[10px] sm:text-xs font-bold text-indigo-400">
+                                   {session.focusDuration || session.duration || 0} min
+                                 </span>
+                                 <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                                   Stopwatch
+                                 </span>
+                               </div>
+                             ) : (
+                               <div className="text-[10px] sm:text-xs font-bold text-slate-300">
+                                 <span className="text-indigo-400">{session.focusDuration || session.duration || 0} min</span>
+                                 <span className="text-slate-500"> + </span>
+                                 <span className="text-emerald-400">{session.restDuration || 0} min</span>
+                               </div>
+                             )}
                               {session.distractions && (session.distractions.internal > 0 || session.distractions.external > 0 || session.distractions.unavoidable > 0) && (
                                 <div className="mt-1 flex items-center justify-center gap-1 opacity-80" title={`Total Distractions: ${(session.distractions.internal || 0) + (session.distractions.external || 0) + (session.distractions.unavoidable || 0)}`}>
                                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 flex items-center gap-0.5 font-bold font-mono">
@@ -964,10 +1011,14 @@ useMemo(() => {
                           )}
                         </td>
                         <td className="px-3 sm:px-6 py-4 whitespace-nowrap text-center text-[9px] sm:text-[10px]">
-                          <div className="flex flex-col items-center">
-                            <span className="font-black text-emerald-400">+{session.xpEarned}X</span>
-                            <span className="font-black text-amber-400">+{session.coinsEarned}G</span>
-                          </div>
+                          {(session.xpEarned || 0) === 0 && (session.coinsEarned || 0) === 0 ? (
+                            <span className="text-[10px] text-slate-600">—</span>
+                          ) : (
+                            <div className="flex flex-col items-center">
+                              <span className="font-black text-emerald-400">+{session.xpEarned}X</span>
+                              <span className="font-black text-amber-400">+{session.coinsEarned}G</span>
+                            </div>
+                          )}
                         </td>
                         <td className="px-3 sm:px-6 py-3 whitespace-nowrap text-center">
                           <div className="flex items-center justify-center gap-1 sm:gap-1.5">
