@@ -37,6 +37,8 @@ interface TimerSettingsProps {
   _setRestDuration: (val: number) => void;
   enableRest: boolean;
   setEnableRest: (val: boolean) => void;
+  flexibleRest: boolean;
+  setFlexibleRest: (val: boolean) => void;
   isLooping: boolean;
   setIsLooping: (val: boolean) => void;
   loopTarget: number;
@@ -69,6 +71,8 @@ export const TimerSettings: React.FC<TimerSettingsProps> = ({
   _setRestDuration: __setRestDuration,
   enableRest,
   setEnableRest,
+  flexibleRest,
+  setFlexibleRest,
   isLooping,
   setIsLooping,
   loopTarget,
@@ -408,9 +412,8 @@ export const TimerSettings: React.FC<TimerSettingsProps> = ({
           </div>
         </div>
 
-        {/* Pomodoro Timing Controls */}
-        {isCountdown && (
-          <div className="pt-2.5 border-t border-slate-800/80 flex flex-col gap-2.5 shrink-0">
+        {/* Timing Controls (Countdown & Stopwatch) */}
+        <div className="pt-2.5 border-t border-slate-800/80 flex flex-col gap-2.5 shrink-0">
             {/* Rest / Loop Toggles & Preset Save/Delete */}
             <div className="flex items-center justify-between gap-2 h-7">
               <div className="flex items-center gap-4 min-w-0">
@@ -436,13 +439,16 @@ export const TimerSettings: React.FC<TimerSettingsProps> = ({
                   />
                   <span>Rest</span>
                 </label>
-                <TimerLoopSettings
-                  isLooping={isLooping}
-                  setIsLooping={setIsLooping}
-                  setLoopCount={setLoopCount}
-                />
+                {isCountdown && (
+                  <TimerLoopSettings
+                    isLooping={isLooping}
+                    setIsLooping={setIsLooping}
+                    setLoopCount={setLoopCount}
+                  />
+                )}
               </div>
 
+              {isCountdown && (
               <div className="flex items-center shrink-0">
                 {!isCurrentMatchPreset && (
                   <button
@@ -470,10 +476,47 @@ export const TimerSettings: React.FC<TimerSettingsProps> = ({
                   </button>
                 )}
               </div>
+              )}
             </div>
 
+            {/* Flexible Rest (Pomodoro only): rest counts up after its countdown until next Focus */}
+            {isCountdown && enableRest && (
+              <label
+                className="flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl bg-slate-950/35 border border-slate-800/70 cursor-pointer select-none"
+                title="Rest keeps counting up after its countdown ends until you start the next Focus"
+              >
+                <span className="flex flex-col gap-0.5 min-w-0">
+                  <span className="text-[11px] font-semibold text-slate-200 leading-none">
+                    Flexible Rest
+                  </span>
+                  <span className="text-[10px] text-slate-500 leading-tight">
+                    Counts up after rest ends until next Focus
+                  </span>
+                </span>
+                <span
+                  className={cn(
+                    'w-8 h-[18px] rounded-full transition-colors relative shrink-0',
+                    flexibleRest ? 'bg-emerald-500' : 'bg-slate-700'
+                  )}
+                >
+                  <span
+                    className={cn(
+                      'absolute top-[3px] left-[3px] w-3 h-3 rounded-full bg-[#ffffff] shadow-xs transition-transform',
+                      flexibleRest ? 'translate-x-[14px]' : 'translate-x-0'
+                    )}
+                  />
+                </span>
+                <input
+                  type="checkbox"
+                  className="hidden"
+                  checked={flexibleRest}
+                  onChange={(e) => setFlexibleRest(e.target.checked)}
+                />
+              </label>
+            )}
+
             {/* Loop Count Target (when Loop is enabled) */}
-            {isLooping && (
+            {isCountdown && isLooping && (
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-bold text-slate-500 uppercase tracking-[0.14em] select-none">
                   Loop Cycles
@@ -500,6 +543,8 @@ export const TimerSettings: React.FC<TimerSettingsProps> = ({
               </div>
             )}
 
+            {isCountdown && (
+              <>
             {/* Duration Presets (Centered) */}
             <div className="flex flex-wrap items-center justify-center gap-2">
               {presets.map((p, idx) => {
@@ -516,17 +561,17 @@ export const TimerSettings: React.FC<TimerSettingsProps> = ({
                         : 'bg-slate-950/45 text-slate-400 border-slate-800/80 hover:border-slate-700 hover:text-slate-100'
                     )}
                   >
-                    {enableRest ? `${p.focus}m + ${p.rest}m` : `${p.focus}m`}
+                    {isCountdown && enableRest ? `${p.focus}m + ${p.rest}m` : `${p.focus}m`}
                   </button>
                 );
               })}
             </div>
 
-            {/* Focus / Rest Custom Spinners */}
+            {/* Focus / Rest Custom Spinners (Rest duration is Pomodoro-only; Stopwatch Rest is count-up) */}
             <div
               className={cn(
                 'grid gap-2.5',
-                enableRest ? 'grid-cols-2' : 'grid-cols-1'
+                isCountdown && enableRest ? 'grid-cols-2' : 'grid-cols-1'
               )}
             >
               <div className="flex flex-col gap-1">
@@ -542,7 +587,7 @@ export const TimerSettings: React.FC<TimerSettingsProps> = ({
                   className="w-full h-8 py-0 leading-normal rounded-lg text-center bg-slate-950/50 border-slate-800/90 text-slate-100 font-mono text-xs font-bold focus:border-indigo-500/60"
                 />
               </div>
-              {enableRest && (
+              {isCountdown && enableRest && (
                 <div className="flex flex-col gap-1">
                   <span className="text-[10px] font-bold text-slate-500 uppercase tracking-[0.14em] whitespace-nowrap leading-normal">
                     Rest (min)
@@ -558,8 +603,9 @@ export const TimerSettings: React.FC<TimerSettingsProps> = ({
                 </div>
               )}
             </div>
-          </div>
-        )}
+              </>
+            )}
+        </div>
       </div>
 
       {/* Category / Tag Cascader Popover */}
@@ -585,7 +631,7 @@ export const TimerSettings: React.FC<TimerSettingsProps> = ({
                 Delete Preset?
               </p>
               <p className="text-sm font-bold text-slate-100 tabular-nums">
-                {deleteConfirm.focus} min {enableRest ? `+ ${deleteConfirm.rest} min` : ''}
+                {deleteConfirm.focus} min {isCountdown && enableRest ? `+ ${deleteConfirm.rest} min` : ''}
               </p>
             </div>
             <div className="flex gap-2.5">

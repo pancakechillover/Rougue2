@@ -1,6 +1,6 @@
-export const APP_VERSION = 'v1.1.42';
-export const LAST_UPDATE_DATE = '2026-12-17';
-export const LAST_UPDATE_TIME = '23:59:59';
+export const APP_VERSION = 'v1.2.0';
+export const LAST_UPDATE_DATE = '2026-12-18';
+export const LAST_UPDATE_TIME = '13:26:38';
 
 export interface ReleaseLog {
   version: string;
@@ -11,6 +11,116 @@ export interface ReleaseLog {
 }
 
 export const RELEASE_HISTORY: ReleaseLog[] = [
+  {
+    version: 'v1.2.0',
+    date: '2026-12-18',
+    time: '13:26:38',
+    title: 'Version 1.2.0 - Stopwatch, Flexible Rest & Speed Release',
+    items: [
+      { category: 'Stopwatch', description: 'Stopwatch PiP now shares the Pomodoro layout with Start / Pause / Resume and Finish in place of Skip, Timer Settings keeps only the Rest toggle, and Rest runs as an open-ended count-up until the next task starts.' },
+      { category: 'Pomodoro', description: 'Flexible Rest lets the Pomodoro rest countdown keep counting up as overtime after 00:00 until you start the next Focus.' },
+      { category: 'Fullscreen & PiP', description: 'Stopwatch and flexible rest work across fullscreen, Picture-in-Picture and the header timer bar with clear Resting / Overtime states and Start Task / Start Focus actions.' },
+      { category: 'Performance', description: 'Every route and panel is preloaded in parallel without spinner flashes, scrollbars auto-hide while idle, and Ctrl+S / Cmd+S saves from anywhere.' },
+      { category: 'Fix', description: 'Restored Vercel rewrite routing for push notification and sync API subpaths.' }
+    ]
+  },
+  {
+    version: 'v1.1.52',
+    date: '2026-12-18',
+    time: '13:24:46',
+    title: 'Version 1.1.52 - Cleaner Stopwatch Timer Settings',
+    items: [
+      { category: 'Stopwatch', description: 'Stopwatch Timer Settings now only keeps the Rest toggle: removed Focus (min), duration presets and the helper note. Stopwatch tasks run open-ended until you Finish, then hand off to count-up Rest until you start the next task.' }
+    ]
+  },
+  {
+    version: 'v1.1.51',
+    date: '2026-12-18',
+    time: '13:10:56',
+    title: 'Version 1.1.51 - Open-Ended Stopwatch Rest',
+    items: [
+      { category: 'Stopwatch', description: 'Stopwatch Rest is now an open-ended count-up with no time limit. After a finished task session (manual Finish or Focus target), rest counts up until you start the next task.' },
+      { category: 'Timer Settings', description: 'Stopwatch Timer Settings no longer show the Rest (min) field or rest durations in presets; only the Rest toggle and Focus duration remain, with a note that stopwatch rest counts up without a limit.' },
+      { category: 'Fullscreen & PiP', description: 'Fullscreen stopwatch view and Picture-in-Picture now show the rest count-up with Resting status, Start Task and Finish Rest controls; the header timer bar shows Resting with a start-next-task action.' }
+    ]
+  },
+  {
+    version: 'v1.1.50',
+    date: '2026-12-18',
+    time: '13:02:21',
+    title: 'Version 1.1.50 - Flexible Rest Time for Pomodoro',
+    items: [
+      { category: 'Pomodoro', description: 'Added a Flexible Rest option in Timer Settings. With Rest enabled, the rest countdown keeps counting up as overtime after reaching 00:00 until you start the next Focus.' },
+      { category: 'Fullscreen & PiP', description: 'Fullscreen and Picture-in-Picture show the overtime rest timer with a Resting + status and a Start Focus action, while the header timer bar marks the rest as Overtime.' }
+    ]
+  },
+  {
+    version: 'v1.1.49',
+    date: '2026-12-18',
+    time: '12:54:42',
+    title: 'Version 1.1.49 - Unified Stopwatch PiP & Stopwatch Rest Cycle',
+    items: [
+      { category: 'PiP', description: 'Stopwatch Picture-in-Picture now uses the same layout and responsive modes as Pomodoro PiP, showing live elapsed time with Start / Pause / Resume and a Finish control in place of Skip.' },
+      { category: 'Stopwatch', description: 'Timer Settings now exposes the Rest toggle, presets and Focus / Rest durations for Stopwatch too. With Rest enabled, each finished or Focus-length task session hands off to a rest countdown, then automatically starts the next Count-up task.' },
+      { category: 'Header', description: 'The header timer bar now displays the rest countdown and pause / resume control while a Stopwatch rest is running.' }
+    ]
+  },
+  {
+    version: 'v1.1.48',
+    date: '2026-12-18',
+    time: '12:06:11',
+    title: 'Version 1.1.48 - Stopwatch Support in Picture-in-Picture & Fullscreen',
+    items: [
+      { category: 'PiP', description: 'Picture-in-Picture now mirrors the active stopwatch with live elapsed time, Start / Pause / Resume, Finish & Save, reset, distraction counters, expedition progress and the idle-away prompt instead of showing the Countdown timer.' },
+      { category: 'Fullscreen', description: 'Starting a Stopwatch session now follows the same auto-PiP / auto-fullscreen preference as Pomodoro, and the fullscreen focus view stays wired to stopwatch controls.' }
+    ]
+  },
+  {
+    version: 'v1.1.47',
+    date: '2026-12-18',
+    time: '11:22:00',
+    title: 'Version 1.1.47 - Ctrl+S Global Save Shortcut',
+    items: [
+      { category: 'UX', description: 'Ctrl+S / Cmd+S now triggers the active Save action everywhere: it clicks the visible save/confirm button in the topmost dialog or page, and still saves the Journal reflection directly.' }
+    ]
+  },
+  {
+    version: 'v1.1.46',
+    date: '2026-12-18',
+    time: '11:21:00',
+    title: 'Version 1.1.46 - Restore Push Notification API Routing',
+    items: [
+      { category: 'Fix', description: 'Restored Vercel rewrites for /api/push/* and /api/sync/* subpaths so push subscription, VAPID key, scheduling and cancellation reach the serverless functions instead of falling through to index.html.' }
+    ]
+  },
+  {
+    version: 'v1.1.45',
+    date: '2026-12-18',
+    time: '11:17:23',
+    title: 'Version 1.1.45 - Auto-Hiding Scrollbars',
+    items: [
+      { category: 'UI', description: 'Custom scrollbars now stay invisible when idle and only appear while a container is being scrolled, fading away shortly after scrolling stops.' }
+    ]
+  },
+  {
+    version: 'v1.1.44',
+    date: '2026-12-18',
+    time: '11:02:07',
+    title: 'Version 1.1.44 - Spinner-Free Parallel Page Preloading',
+    items: [
+      { category: 'Performance', description: 'Preloaded every route chunk and Ledger sub-panel in parallel right after boot, removed the Suspense loading spinners so page switches never flash a spinner, prefetch on click as well as hover/touch, and trimmed the splash to 120ms.' }
+    ]
+  },
+  {
+    version: 'v1.1.43',
+    date: '2026-12-18',
+    time: '00:58:00',
+    title: 'Version 1.1.43 - Theme Scrollbars, 3-Column Fit & Instant Launch/Page Switching',
+    items: [
+      { category: 'Ledger Calendar', description: 'Replaced native white scrollbars with slim theme-colored custom scrollbars across the 24h grid, popovers and Ledger modals, and made Day / 3 Days / Week columns share the available width so the 3-day view no longer needs nested horizontal scrolling.' },
+      { category: 'Performance', description: 'Cut the splash screen from 2.5s to 0.28s, removed wildcard lucide-react imports (vendor-icons 854KB -> 105KB), lazy-loaded the Sage AI SDK only when used, broke the accidental recharts dependency from the entry bundle, and added idle + hover prefetching for every route and Ledger sub-panel so pages open instantly.' }
+    ]
+  },
   {
     version: 'v1.1.42',
     date: '2026-12-17',

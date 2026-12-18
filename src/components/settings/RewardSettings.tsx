@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { RewardCard, Rarity } from '../../types';
-import { Plus, Trash2, Edit2, Package, RefreshCw, Info } from 'lucide-react';
-import * as LucideIcons from 'lucide-react';
+import { Plus, Trash2, Edit2, Package, RefreshCw, Info, Gift } from 'lucide-react';
+import { LUCIDE_ICON_MAP } from '../icons/lucideIconMap';
 import { cn } from '../../lib/utils';
 import { SpinnerInput } from '../common/SpinnerInput';
 import { ConfirmModal } from '../modals/ConfirmModal';
@@ -180,7 +180,7 @@ export const RewardSettings = ({ pool, onUpdate, onReset, appState, onModeChange
                       <div className="flex items-center gap-2.5 justify-center">
                         <div className="w-7 h-7 rounded-lg bg-indigo-500/10 text-indigo-400 flex items-center justify-center shrink-0 border border-indigo-500/20">
                           {(() => {
-                            const IconComp = (card.icon && (LucideIcons as any)[card.icon]) ? (LucideIcons as any)[card.icon] : LucideIcons.Gift;
+                            const IconComp = (card.icon && LUCIDE_ICON_MAP[card.icon]) || Gift;
                             return <IconComp size={14} />;
                           })()}
                         </div>
@@ -372,7 +372,7 @@ export const RewardSettings = ({ pool, onUpdate, onReset, appState, onModeChange
                               {[
                                 'Gift', 'Package', 'Coins', 'Zap', 'Trophy', 'Medal', 'Award', 'Star', 'Heart', 'Apple', 'Citrus', 'Pizza', 'Cookie', 'IceCream', 'Cake', 'Coffee', 'Beer', 'Wine', 'Flower', 'Flower2', 'Sprout', 'Leaf', 'Trees', 'Car', 'Bike', 'Plane', 'Rocket', 'Gamepad2', 'Headphones', 'Camera', 'Music', 'Book', 'CheckCircle2'
                               ].map(iconName => {
-                                const IconComponent = (LucideIcons as any)[iconName] || LucideIcons.Gift;
+                                const IconComponent = LUCIDE_ICON_MAP[iconName] || Gift;
                                 const isSelected = (editing.icon || 'Gift') === iconName;
                                 return (
                                   <button

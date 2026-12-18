@@ -658,8 +658,12 @@ export const LedgerCalendarView: React.FC<LedgerCalendarViewProps> = ({
     return null;
   }, [createDraft, slotDrag]);
 
-  const minColumnWidthClass =
-    rangeMode === '7d' ? 'min-w-[118px]' : rangeMode === '3d' ? 'min-w-[175px]' : 'min-w-[260px]';
+  const calendarMinWidthClass =
+    rangeMode === '7d'
+      ? 'min-w-[860px]'
+      : rangeMode === '3d'
+      ? 'min-w-[540px]'
+      : 'min-w-[260px]';
 
   const isDraggingAny = Boolean(resizeDraft?.moved || moveDraft?.moved || slotDrag);
 
@@ -783,8 +787,8 @@ export const LedgerCalendarView: React.FC<LedgerCalendarViewProps> = ({
 
       {/* Main Toggl-style Calendar Grid Card */}
       <section className="rounded-xl bg-slate-900 border border-slate-800 overflow-hidden select-none shadow-sm">
-        <div className="overflow-x-auto">
-          <div className={cn('w-full', rangeMode === '7d' && 'min-w-[880px]')}>
+        <div className="overflow-x-auto overflow-y-hidden custom-scrollbar">
+          <div className={cn('w-full', calendarMinWidthClass)}>
             {/* Sticky Day Columns Header + Zoom & Night-Owl Controls */}
             <div className="flex border-b border-slate-800 bg-slate-950/50">
               {/* Left Control Gutter: Zoom + Night-Owl Toggle */}
@@ -837,8 +841,7 @@ export const LedgerCalendarView: React.FC<LedgerCalendarViewProps> = ({
                     type="button"
                     onClick={() => onSelectDayForList(col.dayStr)}
                     className={cn(
-                      'flex-1 px-2.5 py-2.5 flex items-center justify-center gap-2 hover:bg-slate-800/35 transition-colors cursor-pointer text-left',
-                      minColumnWidthClass,
+                      'flex-1 min-w-0 px-2.5 py-2.5 flex items-center justify-center gap-2 hover:bg-slate-800/35 transition-colors cursor-pointer text-left',
                       idx > 0 && 'border-l border-slate-800/70',
                       col.isToday && 'bg-indigo-500/[0.06]'
                     )}
@@ -876,7 +879,7 @@ export const LedgerCalendarView: React.FC<LedgerCalendarViewProps> = ({
             <div
               ref={scrollContainerRef}
               onScroll={() => hoverCard && setHoverCard(null)}
-              className="max-h-[calc(100vh-310px)] min-h-[460px] overflow-y-auto relative"
+              className="max-h-[calc(100vh-310px)] min-h-[460px] overflow-y-auto overflow-x-hidden relative custom-scrollbar"
             >
               <div className="flex relative" style={{ height: `${gridHeight}px` }}>
                 {/* Left Hour Labels Gutter */}
@@ -939,8 +942,7 @@ export const LedgerCalendarView: React.FC<LedgerCalendarViewProps> = ({
                           });
                         }}
                         className={cn(
-                          'flex-1 relative cursor-crosshair',
-                          minColumnWidthClass,
+                          'flex-1 min-w-0 relative cursor-crosshair',
                           colIdx > 0 && 'border-l border-slate-800/70',
                           col.isToday && 'bg-indigo-500/[0.028]'
                         )}
@@ -1516,7 +1518,7 @@ export const LedgerCalendarView: React.FC<LedgerCalendarViewProps> = ({
               <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 Tag
               </span>
-              <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto">
+              <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto custom-scrollbar">
                 {tags
                   .filter(
                     (t) =>
@@ -1584,7 +1586,7 @@ export const LedgerCalendarView: React.FC<LedgerCalendarViewProps> = ({
                   )}
                 </div>
                 {showExpPicker && (
-                  <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto pt-0.5">
+                  <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto pt-0.5 custom-scrollbar">
                     {activeExpeditions.map((exp) => {
                       const isSel = activeEditEntry.dungeonId === exp.id;
                       return (
@@ -1817,7 +1819,7 @@ export const LedgerCalendarView: React.FC<LedgerCalendarViewProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto pt-1 border-t border-slate-800">
+            <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto pt-1 border-t border-slate-800 custom-scrollbar">
               {tags
                 .filter((t) => !createCatId || !t.categoryId || t.categoryId === createCatId)
                 .map((t) => {

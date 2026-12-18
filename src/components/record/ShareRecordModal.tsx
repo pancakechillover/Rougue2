@@ -7,7 +7,7 @@ import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import { AppIcon } from '../icons/AppIcon';
 import { cn } from '../../lib/utils';
-import { ShareConfig } from './Stats';
+import type { ShareConfig } from './Stats';
 import { MOOD_OPTIONS } from '../../constants';
 import { DatePicker } from '../common/DatePicker';
 import { ImageDB } from '../../lib/idb';

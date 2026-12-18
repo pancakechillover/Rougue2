@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
@@ -43,6 +43,7 @@ import { Dungeon, MajorDungeon, DungeonReward, AppState, ActiveWorkstationSessio
 import { SplashScreen } from './components/common/SplashScreen';
 import { UpdateChecker } from './components/common/UpdateChecker';
 import { useHistoryRoute } from './hooks/useHistoryRoute';
+import { createPreloadedComponent } from './lib/preloaded';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { useTimerStore, type TimerMode } from './hooks/useTimerStore';
 import {
@@ -62,27 +63,45 @@ import type { WorkstationTimeoutInfo } from './components/modals/WorkstationTime
 
 // Lazy-loaded route views & heavy modals to prevent Vite dev-mode burst HTTP
 // requests from triggering preview rate limits and to speed up initial boot.
-const DashboardView = lazy(() => import('./components/dashboard/DashboardView').then(m => ({ default: m.DashboardView })));
-const ExploreView = lazy(() => import('./components/expedition/ExploreView').then(m => ({ default: m.ExploreView })));
-const LedgerView = lazy(() => import('./components/ledger/LedgerView').then(m => ({ default: m.LedgerView })));
-const DungeonsView = lazy(() => import('./components/dungeons/DungeonsView').then(m => ({ default: m.DungeonsView })));
-const ShopView = lazy(() => import('./components/shop/ShopView').then(m => ({ default: m.ShopView })));
-const JournalView = lazy(() => import('./components/journal/JournalView').then(m => ({ default: m.JournalView })));
-const StatsView = lazy(() => import('./components/record/StatsView').then(m => ({ default: m.StatsView })));
-const SettingsView = lazy(() => import('./components/settings/SettingsView').then(m => ({ default: m.SettingsView })));
-const StartOfDayView = lazy(() => import('./components/dashboard/StartOfDayView').then(m => ({ default: m.StartOfDayView })));
-const DailySummaryView = lazy(() => import('./components/record/DailySummaryView').then(m => ({ default: m.DailySummaryView })));
-const ProfileModal = lazy(() => import('./components/settings/ProfileModal').then(m => ({ default: m.ProfileModal })));
-const StreakRecordModal = lazy(() => import('./components/record/StreakRecordModal').then(m => ({ default: m.StreakRecordModal })));
-const GuideBookModal = lazy(() => import('./components/modals/GuideModals').then(m => ({ default: m.GuideBookModal })));
-const LevelUpModal = lazy(() => import('./components/modals/LevelUpModal').then(m => ({ default: m.LevelUpModal })));
-const RewardCompletionModal = lazy(() => import('./components/modals/RewardCompletionModal').then(m => ({ default: m.RewardCompletionModal })));
-const GachaResultModal = lazy(() => import('./components/shop/GachaResultModal').then(m => ({ default: m.GachaResultModal })));
-const CloudSyncModal = lazy(() => import('./components/settings/CloudSyncModal').then(m => ({ default: m.CloudSyncModal })));
-const ScholarPassportModal = lazy(() => import('./components/settings/ScholarPassportModal').then(m => ({ default: m.ScholarPassportModal })));
-const WorkstationTimeoutModal = lazy(() => import('./components/modals/WorkstationTimeoutModal').then(m => ({ default: m.WorkstationTimeoutModal })));
-const CompactTimer = lazy(() => import('./components/dashboard/CompactTimer').then(m => ({ default: m.CompactTimer })));
-const PipDutyRail = lazy(() => import('./components/workstation/PipDutyRail').then(m => ({ default: m.PipDutyRail })));
+const viewComponents = {
+  dashboard: createPreloadedComponent<any>(() => import('./components/dashboard/DashboardView').then(m => ({ default: m.DashboardView }))),
+  explore: createPreloadedComponent<any>(() => import('./components/expedition/ExploreView').then(m => ({ default: m.ExploreView }))),
+  ledger: createPreloadedComponent<any>(() => import('./components/ledger/LedgerView').then(m => ({ default: m.LedgerView }))),
+  dungeons: createPreloadedComponent<any>(() => import('./components/dungeons/DungeonsView').then(m => ({ default: m.DungeonsView }))),
+  shop: createPreloadedComponent<any>(() => import('./components/shop/ShopView').then(m => ({ default: m.ShopView }))),
+  journal: createPreloadedComponent<any>(() => import('./components/journal/JournalView').then(m => ({ default: m.JournalView }))),
+  stats: createPreloadedComponent<any>(() => import('./components/record/StatsView').then(m => ({ default: m.StatsView }))),
+  settings: createPreloadedComponent<any>(() => import('./components/settings/SettingsView').then(m => ({ default: m.SettingsView }))),
+  'start-of-day': createPreloadedComponent<any>(() => import('./components/dashboard/StartOfDayView').then(m => ({ default: m.StartOfDayView }))),
+  'end-of-day': createPreloadedComponent<any>(() => import('./components/record/DailySummaryView').then(m => ({ default: m.DailySummaryView }))),
+};
+
+const prefetchView = (id: string) => {
+  const comp = (viewComponents as Record<string, { preload: () => void } | undefined>)[id];
+  if (comp) comp.preload();
+};
+
+const DashboardView = viewComponents.dashboard;
+const ExploreView = viewComponents.explore;
+const LedgerView = viewComponents.ledger;
+const DungeonsView = viewComponents.dungeons;
+const ShopView = viewComponents.shop;
+const JournalView = viewComponents.journal;
+const StatsView = viewComponents.stats;
+const SettingsView = viewComponents.settings;
+const StartOfDayView = viewComponents['start-of-day'];
+const DailySummaryView = viewComponents['end-of-day'];
+const ProfileModal = createPreloadedComponent<any>(() => import('./components/settings/ProfileModal').then(m => ({ default: m.ProfileModal })));
+const StreakRecordModal = createPreloadedComponent<any>(() => import('./components/record/StreakRecordModal').then(m => ({ default: m.StreakRecordModal })));
+const GuideBookModal = createPreloadedComponent<any>(() => import('./components/modals/GuideModals').then(m => ({ default: m.GuideBookModal })));
+const LevelUpModal = createPreloadedComponent<any>(() => import('./components/modals/LevelUpModal').then(m => ({ default: m.LevelUpModal })));
+const RewardCompletionModal = createPreloadedComponent<any>(() => import('./components/modals/RewardCompletionModal').then(m => ({ default: m.RewardCompletionModal })));
+const GachaResultModal = createPreloadedComponent<any>(() => import('./components/shop/GachaResultModal').then(m => ({ default: m.GachaResultModal })));
+const CloudSyncModal = createPreloadedComponent<any>(() => import('./components/settings/CloudSyncModal').then(m => ({ default: m.CloudSyncModal })));
+const ScholarPassportModal = createPreloadedComponent<any>(() => import('./components/settings/ScholarPassportModal').then(m => ({ default: m.ScholarPassportModal })));
+const WorkstationTimeoutModal = createPreloadedComponent<any>(() => import('./components/modals/WorkstationTimeoutModal').then(m => ({ default: m.WorkstationTimeoutModal })));
+const CompactTimer = createPreloadedComponent<any>(() => import('./components/dashboard/CompactTimer').then(m => ({ default: m.CompactTimer })));
+const PipDutyRail = createPreloadedComponent<any>(() => import('./components/workstation/PipDutyRail').then(m => ({ default: m.PipDutyRail })));
 import {
   evaluateForgottenWorkstationCheckout,
   getEffectiveDungeonLocation,
@@ -140,6 +159,19 @@ const START_OF_DAY_SYNC_WAIT_MS = 5000;
 
 function App() {
   const [appReady, setAppReady] = useState(false);
+
+  useEffect(() => {
+    const order = ['ledger', 'explore', 'dungeons', 'shop', 'journal', 'stats', 'settings', 'start-of-day', 'end-of-day'];
+    for (const id of order) prefetchView(id);
+    const modalTimer = window.setTimeout(() => {
+      [
+        ProfileModal, StreakRecordModal, GuideBookModal, LevelUpModal,
+        RewardCompletionModal, GachaResultModal, CloudSyncModal,
+        ScholarPassportModal, WorkstationTimeoutModal, CompactTimer, PipDutyRail,
+      ].forEach((modal) => modal.preload());
+    }, 1500);
+    return () => window.clearTimeout(modalTimer);
+  }, []);
   // Flips once the start-of-day gate has waited long enough for the silent
   // startup check. A refused or hanging request must not hold the page back.
   const [startOfDaySyncWaitElapsed, setStartOfDaySyncWaitElapsed] = useState(false);
@@ -202,6 +234,15 @@ function App() {
   const [focusDuration, setFocusDuration] = useState(() => parseInt(localStorage.getItem('timer_focusDuration') || '25', 10));
   const [restDuration, setRestDuration] = useState(() => parseInt(localStorage.getItem('timer_restDuration') || '5', 10));
   const [enableRest, setEnableRest] = useState(() => localStorage.getItem('timer_enableRest') === 'true');
+  const [flexibleRest, setFlexibleRest] = useState(() => localStorage.getItem('timer_flexibleRest') === 'true');
+  const [isRestOvertime, setIsRestOvertime] = useState(
+    () => localStorage.getItem('timer_isRestOvertime') === 'true' && localStorage.getItem('timer_isResting') === 'true'
+  );
+  const [restOvertimeStartMs, setRestOvertimeStartMs] = useState<number | null>(() => {
+    const saved = localStorage.getItem('timer_restOvertimeStart');
+    const parsed = saved ? parseInt(saved, 10) : NaN;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  });
   const [isLooping, setIsLooping] = useState(() => localStorage.getItem('timer_isLooping') === 'true');
   const [isResting, setIsResting] = useState(() => localStorage.getItem('timer_isResting') === 'true');
   const [duration, setDuration] = useState(() => {
@@ -219,6 +260,11 @@ function App() {
   countdownActiveRef.current = isTimerActive;
   const countdownEndTimeRef = useRef(timerEndTime);
   countdownEndTimeRef.current = timerEndTime;
+  // Guards the Stopwatch -> Rest -> next task transition against double-firing.
+  const stopwatchRestTransitionLockRef = useRef(false);
+  // Guards the Flexible Rest overtime -> next Focus transition against double-firing.
+  const flexibleRestActionLockRef = useRef(false);
+  const prevRestOvertimeRef = useRef(isRestOvertime);
 
   const [pipVictorySummary, setPipVictorySummary] = useState<{ xp: number, coins: number, ts: number } | null>(null);
 
@@ -245,15 +291,23 @@ function App() {
     localStorage.setItem('timer_loopTarget', loopTarget.toString());
     localStorage.setItem('timer_loopCount', loopCount.toString());
     localStorage.setItem('timer_isResting', isResting.toString());
+    localStorage.setItem('timer_flexibleRest', flexibleRest.toString());
     localStorage.setItem('timer_duration', duration.toString());
     localStorage.setItem('timer_isActive', isTimerActive.toString());
+    const overtimePersisted = isRestOvertime && isResting;
+    localStorage.setItem('timer_isRestOvertime', overtimePersisted.toString());
+    if (overtimePersisted && restOvertimeStartMs !== null) {
+      localStorage.setItem('timer_restOvertimeStart', restOvertimeStartMs.toString());
+    } else {
+      localStorage.removeItem('timer_restOvertimeStart');
+    }
     if (timerEndTime) {
       localStorage.setItem('timer_endTime', timerEndTime.toString());
     } else {
       localStorage.removeItem('timer_endTime');
     }
     localStorage.setItem('timer_presets', JSON.stringify(timerPresets));
-  }, [focusDuration, restDuration, enableRest, isLooping, loopTarget, loopCount, isResting, duration, isTimerActive, timerEndTime, timerPresets]);
+  }, [focusDuration, restDuration, enableRest, flexibleRest, isLooping, loopTarget, loopCount, isResting, isRestOvertime, restOvertimeStartMs, duration, isTimerActive, timerEndTime, timerPresets]);
 
   const addTimerPreset = (focus: number, rest: number) => {
     if (!timerPresets.find(p => p.focus === focus && p.rest === rest)) {
@@ -269,6 +323,9 @@ function App() {
     setFocusDuration(focus);
     setRestDuration(rest);
     setIsResting(false);
+    flexibleRestActionLockRef.current = false;
+    setIsRestOvertime(false);
+    setRestOvertimeStartMs(null);
     setDuration(focus);
     useTimerStore.getState().setTimeLeft(focus * 60);
     useTimerStore.getState().setRemainingMs(null);
@@ -336,7 +393,12 @@ function App() {
     const safeRest = Math.max(1, rest);
     setFocusDuration(safeFocus);
     setRestDuration(safeRest);
-    if (!isTimerActive) {
+    if (useTimerStore.getState().timerMode === 'stopwatch') {
+      return;
+    }
+    if (isRestOvertime) {
+      setDuration(safeRest);
+    } else if (!isTimerActive) {
       useTimerStore.getState().setRemainingMs(null);
       useTimerStore.getState().setRunStartTime(null);
       useTimerStore.getState().setPausedAt(null);
@@ -440,6 +502,27 @@ function App() {
         store.setTimeLeft(remainingSec);
       }
       if (now >= timerEndTime) {
+        // Stopwatch rest is completed by its own effect so timerMode stays 'stopwatch'
+        // and the next Count-up task starts in place.
+        if (isResting && store.timerMode === 'stopwatch') {
+          return;
+        }
+        // Flexible Rest: countdown ends -> switch to overtime count-up until the next Focus starts.
+        if (isResting && store.timerMode === 'countdown' && flexibleRest && countdownActiveRef.current) {
+          countdownActiveRef.current = false;
+          countdownEndTimeRef.current = null;
+          flexibleRestActionLockRef.current = false;
+          store.setTimeLeft(0);
+          store.setRemainingMs(null);
+          store.setRunStartTime(null);
+          store.setPausedAt(null);
+          store.setPauseReason('');
+          setIsTimerActive(false);
+          setTimerEndTime(null);
+          setIsRestOvertime(true);
+          setRestOvertimeStartMs(timerEndTime);
+          return;
+        }
         if (store.timerMode !== 'countdown') {
           store.setTimerMode('countdown');
         }
@@ -455,7 +538,26 @@ function App() {
     syncCountdownTick();
     const interval = window.setInterval(syncCountdownTick, 250);
     return () => window.clearInterval(interval);
-  }, [isTimerActive, timerEndTime, activeTab, isFullscreenExplore, isResting, setActiveTab]);
+  }, [isTimerActive, timerEndTime, activeTab, isFullscreenExplore, isResting, flexibleRest, enableRest, setActiveTab]);
+
+  // Flexible Rest overtime ticker: counts up from 0 after the rest countdown finishes.
+  useEffect(() => {
+    if (!isRestOvertime) return;
+    if (restOvertimeStartMs === null) {
+      setRestOvertimeStartMs(Date.now());
+      return;
+    }
+    const syncOvertime = () => {
+      const elapsedSec = Math.max(0, Math.floor((Date.now() - restOvertimeStartMs) / 1000));
+      const store = useTimerStore.getState();
+      if (store.timeLeft !== elapsedSec) {
+        store.setTimeLeft(elapsedSec);
+      }
+    };
+    syncOvertime();
+    const interval = window.setInterval(syncOvertime, 250);
+    return () => window.clearInterval(interval);
+  }, [isRestOvertime, restOvertimeStartMs]);
 
   const [isArchiveView, setIsArchiveView] = useState(false);
   
@@ -533,6 +635,15 @@ function App() {
   const [hasUnsyncedChanges, setHasUnsyncedChanges] = useState(() => {
     return localStorage.getItem('scholars_dungeon_unsynced') === 'true';
   });
+
+  useEffect(() => {
+    if (isRestOvertime && !prevRestOvertimeRef.current) {
+      if (useTimerStore.getState().timerMode === 'countdown') {
+        playSound('success', state.soundVolume, state.soundEnabled);
+      }
+    }
+    prevRestOvertimeRef.current = isRestOvertime;
+  }, [isRestOvertime, state.soundVolume, state.soundEnabled]);
 
   // Resolved once per render: an unset preference must behave like the default
   // auto-sync mode instead of falling through every branch of the sync loops.
@@ -1656,6 +1767,21 @@ function App() {
   }, [shouldShowStartOfDayOnStartup, openStartOfDayPage]);
 
   const isStopwatchRunning = useTimerStore((s) => s.stopwatch.isRunning);
+  const pipTimerMode = useTimerStore((s) => s.timerMode);
+  const pipStopwatchExpeditionId = useTimerStore((s) => s.stopwatch.expeditionId);
+  const pipStopwatchDungeon = useMemo(() => {
+    if (!pipStopwatchExpeditionId) return null;
+    return dungeons.find((d) => d.id === pipStopwatchExpeditionId) || null;
+  }, [pipStopwatchExpeditionId, dungeons]);
+  const pipStopwatchExpedition = useMemo(() => {
+    if (!pipStopwatchExpeditionId) return null;
+    const dungeon = dungeons.find((d) => d.id === pipStopwatchExpeditionId) || null;
+    if (dungeon) {
+      return { name: dungeon.name, progress: getDungeonProgress(dungeon, dungeons) };
+    }
+    const major = majorDungeons.find((m) => m.id === pipStopwatchExpeditionId);
+    return major ? { name: major.name, progress: null } : null;
+  }, [pipStopwatchExpeditionId, dungeons, majorDungeons]);
   const ledgerCategories = useMemo(
     () => getActiveLedgerCategories(state),
     [state.ledgerCategories]
@@ -1813,6 +1939,13 @@ function App() {
   const handleStartStopwatch = useCallback(() => {
     const store = useTimerStore.getState();
     const nowMs = Date.now();
+    if (isResting || isRestOvertime) {
+      stopwatchRestTransitionLockRef.current = false;
+      flexibleRestActionLockRef.current = false;
+      setIsResting(false);
+      setIsRestOvertime(false);
+      setRestOvertimeStartMs(null);
+    }
     // Ensure Countdown is never left running concurrently
     if (countdownActiveRef.current || store.pausedAt !== null) {
       countdownActiveRef.current = false;
@@ -1838,7 +1971,7 @@ function App() {
       accumulatedMs: 0,
       uncommittedMs: 0,
     });
-  }, [focusDuration]);
+  }, [focusDuration, isResting, isRestOvertime]);
 
   const handlePauseStopwatch = useCallback(() => {
     const store = useTimerStore.getState();
@@ -1895,7 +2028,24 @@ function App() {
     }
     store.clearSessionNotes();
     store.setPauseReason('');
-  }, [commitStopwatchSpan, logLedgerPauseSegment]);
+
+    if (enableRest) {
+      // Stopwatch Rest is open-ended count-up (no time limit); it runs until the next task starts.
+      stopwatchRestTransitionLockRef.current = false;
+      flexibleRestActionLockRef.current = false;
+      countdownActiveRef.current = false;
+      countdownEndTimeRef.current = null;
+      setIsTimerActive(false);
+      setTimerEndTime(null);
+      setIsResting(true);
+      setIsRestOvertime(true);
+      setRestOvertimeStartMs(nowMs);
+      store.setTimeLeft(0);
+      store.setRemainingMs(null);
+      store.setRunStartTime(null);
+      store.setPausedAt(null);
+    }
+  }, [commitStopwatchSpan, logLedgerPauseSegment, enableRest]);
 
   const handleSwitchStopwatch = useCallback(
     (next: {
@@ -2073,9 +2223,53 @@ function App() {
     [state, dungeons, majorDungeons, completeSession, logCountdownSessionToLedger]
   );
 
+  const clearRestOvertime = useCallback(() => {
+    flexibleRestActionLockRef.current = false;
+    setIsRestOvertime(false);
+    setRestOvertimeStartMs(null);
+  }, []);
+
+  const startNextFocusFromOvertime = useCallback((): boolean => {
+    const store = useTimerStore.getState();
+    if (!isResting || !isRestOvertime || store.timerMode !== 'countdown') return false;
+    if (flexibleRestActionLockRef.current) return false;
+    flexibleRestActionLockRef.current = true;
+    const nowMs = Date.now();
+    const prevCompleted = store.lastCompletedSession;
+    if (prevCompleted) {
+      store.setLastCompletedSession({ ...prevCompleted, timestamp: nowMs });
+    }
+    store.setStudyNote('');
+    store.setPauseReason('');
+    store.setPausedAt(null);
+    store.setRemainingMs(null);
+    store.setRunStartTime(nowMs);
+
+    let nextLoopCount = loopCount + 1;
+    if (isLooping && loopTarget > 0 && nextLoopCount >= loopTarget) {
+      nextLoopCount = 0;
+    }
+    setLoopCount(nextLoopCount);
+
+    setDuration(focusDuration);
+    store.setTimeLeft(focusDuration * 60);
+    setIsResting(false);
+    setIsRestOvertime(false);
+    setRestOvertimeStartMs(null);
+    const endMs = nowMs + focusDuration * 60_000;
+    setIsTimerActive(true);
+    setTimerEndTime(endMs);
+    countdownActiveRef.current = true;
+    countdownEndTimeRef.current = endMs;
+    return true;
+  }, [isResting, isRestOvertime, loopCount, isLooping, loopTarget, focusDuration]);
+
   const toggleTimerPip = useCallback((): boolean => {
     const store = useTimerStore.getState();
     const nowMs = Date.now();
+    if (isRestOvertime) {
+      return startNextFocusFromOvertime();
+    }
     if (countdownActiveRef.current) {
       const plan = planCountdownPause({
         isActive: true,
@@ -2135,6 +2329,8 @@ function App() {
     }
   }, [
     isResting,
+    isRestOvertime,
+    startNextFocusFromOvertime,
     duration,
     isLooping,
     loopTarget,
@@ -2147,6 +2343,9 @@ function App() {
     (targetMode: TimerMode) => {
       const store = useTimerStore.getState();
       if (store.timerMode === targetMode) return;
+      flexibleRestActionLockRef.current = false;
+      setIsRestOvertime(false);
+      setRestOvertimeStartMs(null);
       const nowMs = Date.now();
       const sw = store.stopwatch;
 
@@ -2306,9 +2505,14 @@ function App() {
   );
 
   const resetTimerPip = useCallback(() => {
+    countdownActiveRef.current = false;
+    countdownEndTimeRef.current = null;
+    flexibleRestActionLockRef.current = false;
     setIsTimerActive(false);
     setTimerEndTime(null);
     setIsResting(false);
+    setIsRestOvertime(false);
+    setRestOvertimeStartMs(null);
     setDuration(focusDuration);
     useTimerStore.getState().setTimeLeft(focusDuration * 60);
     useTimerStore.getState().setRemainingMs(null);
@@ -2319,9 +2523,13 @@ function App() {
   }, [focusDuration]);
 
   const skipSessionPip = useCallback(() => {
+    if (isRestOvertime) {
+      startNextFocusFromOvertime();
+      return;
+    }
     setIsTimerActive(true);
     setTimerEndTime(Date.now() - 1000);
-  }, []);
+  }, [isRestOvertime, startNextFocusFromOvertime]);
 
   /**
    * The timer's note box writes straight through to the session, and
@@ -2332,6 +2540,65 @@ function App() {
   const handleSaveNotePip = useCallback((sessionId: string, _timestamp: number, _duration: number, _dungeonName: string, noteText: string) => {
     updateSession(sessionId, { note: noteText.trim() });
   }, [updateSession]);
+
+  const handleResetStopwatch = useCallback(() => {
+    stopwatchRestTransitionLockRef.current = false;
+    flexibleRestActionLockRef.current = false;
+    countdownActiveRef.current = false;
+    countdownEndTimeRef.current = null;
+    setIsResting(false);
+    setIsRestOvertime(false);
+    setRestOvertimeStartMs(null);
+    setIsTimerActive(false);
+    setTimerEndTime(null);
+    const store = useTimerStore.getState();
+    store.patchStopwatch({
+      isRunning: false,
+      isPaused: false,
+      segmentStartMs: null,
+      pauseStartMs: null,
+      pauseEvent: '',
+      accumulatedSec: 0,
+      accumulatedMs: 0,
+      uncommittedMs: 0,
+    });
+    store.setPauseReason('');
+    store._setDistractions({ internal: 0, external: 0, unavoidable: 0 });
+  }, []);
+
+  const handleStopwatchRestEnd = useCallback(() => {
+    const store = useTimerStore.getState();
+    if (store.timerMode !== 'stopwatch') return;
+    if (stopwatchRestTransitionLockRef.current) return;
+    stopwatchRestTransitionLockRef.current = true;
+    flexibleRestActionLockRef.current = false;
+    const nowMs = Date.now();
+    countdownActiveRef.current = false;
+    countdownEndTimeRef.current = null;
+    setIsTimerActive(false);
+    setTimerEndTime(null);
+    setIsResting(false);
+    setIsRestOvertime(false);
+    setRestOvertimeStartMs(null);
+    setDuration(focusDuration);
+    store.setTimeLeft(focusDuration * 60);
+    store.setRemainingMs(null);
+    store.setRunStartTime(null);
+    store.setPausedAt(null);
+    store.setStudyNote('');
+    store.setPauseReason('');
+    store.setTimerMode('stopwatch');
+    store.patchStopwatch({
+      isRunning: true,
+      isPaused: false,
+      segmentStartMs: nowMs,
+      pauseStartMs: null,
+      pauseEvent: '',
+      accumulatedSec: 0,
+      accumulatedMs: 0,
+      uncommittedMs: 0,
+    });
+  }, [focusDuration]);
 
   const handleCreateTag = useCallback(
     (name: string, color: TagColor, categoryId?: string | null): Tag | null => {
@@ -2378,19 +2645,47 @@ function App() {
           syncToCloud={syncToCloud}
         >
         <CompactTimer
+          timerMode={pipTimerMode}
           endTime={timerEndTime}
           isActive={isTimerActive}
           isResting={isResting}
-          currentDungeon={currentDungeon || null}
+          isRestOvertime={isRestOvertime}
+          currentDungeon={pipTimerMode === 'stopwatch' ? pipStopwatchDungeon : (currentDungeon || null)}
           _duration={duration}
-          toggleTimer={toggleTimerPip}
-          resetTimer={resetTimerPip}
-          skipSession={skipSessionPip}
+          toggleTimer={() => {
+            if (pipTimerMode === 'stopwatch') {
+              if (isResting) {
+                handleStopwatchRestEnd();
+                return;
+              }
+              const sw = useTimerStore.getState().stopwatch;
+              if (!sw.isRunning) handleStartStopwatch();
+              else if (sw.isPaused) handleResumeStopwatch();
+              else handlePauseStopwatch();
+              return;
+            }
+            toggleTimerPip();
+          }}
+          resetTimer={() => {
+            if (pipTimerMode === 'stopwatch') {
+              handleResetStopwatch();
+              return;
+            }
+            resetTimerPip();
+          }}
+          skipSession={() => {
+            if (pipTimerMode === 'stopwatch') {
+              if (isResting) handleStopwatchRestEnd();
+              else handleStopStopwatch();
+              return;
+            }
+            skipSessionPip();
+          }}
           timerSkipVictoryMode={state.timerSkipVictoryMode}
           _requireFocusConfirmation={state.requireFocusConfirmation}
           lastCompletionRewards={state.lastCompletionRewards}
           pipVictorySummary={pipVictorySummary}
-          dungeonProgress={currentDungeonProgress}
+          dungeonProgress={pipTimerMode === 'stopwatch' ? (pipStopwatchExpedition?.progress || null) : currentDungeonProgress}
           history={state.history}
           onSaveNote={handleSaveNotePip}
           onRewardSelect={(reward, sessionId) => {
@@ -2467,7 +2762,8 @@ function App() {
             <NavItem 
               key={item.id}
               active={activeTab === item.id} 
-              onClick={() => setActiveTab(item.id as any)} 
+              onClick={() => { prefetchView(item.id); setActiveTab(item.id as any); }} 
+              onPrefetch={() => prefetchView(item.id)}
               icon={<item.icon size={22} />} 
               label={item.label} 
               collapsed={isSidebarCollapsed}
@@ -2579,6 +2875,7 @@ function App() {
               majorDungeons={majorDungeons}
               isCountdownActive={isTimerActive}
               isCountdownResting={isResting}
+              isCountdownOvertime={isRestOvertime && pipTimerMode === 'countdown'}
               focusDuration={focusDuration}
               timePerRoom={getSessionUnitMinutes()}
               currentDungeon={currentDungeon || null}
@@ -2586,6 +2883,7 @@ function App() {
               onPauseStopwatch={handlePauseStopwatch}
               onResumeStopwatch={handleResumeStopwatch}
               onStopStopwatch={handleStopStopwatch}
+              onStopwatchRestEnd={handleStopwatchRestEnd}
               onToggleCountdown={toggleTimerPip}
               onResetCountdown={resetTimerPip}
               onSwitchTimerMode={handleSwitchTimerMode}
@@ -2755,13 +3053,7 @@ function App() {
           : isFullPageTab ? "h-[100dvh] pb-0 md:pb-0"
           : "pb-[calc(7.5rem+env(safe-area-inset-bottom))] md:pb-8")}>
           <ErrorBoundary key={activeTab} label="This page" onReset={() => setActiveTab('dashboard')}>
-          <Suspense
-            fallback={
-              <div className="flex-1 flex items-center justify-center min-h-[260px]">
-                <div className="w-6 h-6 rounded-full border-2 border-indigo-500/30 border-t-indigo-500 animate-spin" />
-              </div>
-            }
-          >
+          <Suspense fallback={<div className="flex-1 min-h-[260px]" aria-hidden="true" />}>
           <AnimatePresence mode="popLayout" initial={false}>
             {activeTab === 'dashboard' && (
               <DashboardView 
@@ -2861,6 +3153,12 @@ function App() {
                  setRestDuration={setRestDuration}
                  enableRest={enableRest}
                  setEnableRest={setEnableRest}
+                 flexibleRest={flexibleRest}
+                 setFlexibleRest={setFlexibleRest}
+                 isRestOvertime={isRestOvertime}
+                 restOvertimeStartMs={restOvertimeStartMs}
+                 onClearRestOvertime={clearRestOvertime}
+                 onResetStopwatchRest={handleResetStopwatch}
                  isLooping={isLooping}
                  setIsLooping={setIsLooping}
                  loopTarget={loopTarget}
@@ -2905,6 +3203,7 @@ function App() {
                  onPauseStopwatch={handlePauseStopwatch}
                  onResumeStopwatch={handleResumeStopwatch}
                  onStopStopwatch={handleStopStopwatch}
+                 onStopwatchRestEnd={handleStopwatchRestEnd}
                  onSwitchStopwatch={handleSwitchStopwatch}
                  onSwitchTimerMode={handleSwitchTimerMode}
                  onResolveStopwatchIdle={handleResolveStopwatchIdle}
@@ -3226,7 +3525,8 @@ function App() {
               <MobileNavItem 
                 key={item.id}
                 active={activeTab === item.id} 
-                onClick={() => setActiveTab(item.id as any)} 
+                onClick={() => { prefetchView(item.id); setActiveTab(item.id as any); }} 
+                onPrefetch={() => prefetchView(item.id)}
                 icon={<item.icon size={20} />} 
                 label={item.label}
                 showDot={
@@ -3409,10 +3709,12 @@ function App() {
   );
 }
 
-function NavItem({ active, onClick, icon, label, collapsed, showDot }: { active: boolean; onClick: () => void; icon: React.ReactNode; label: string; collapsed?: boolean; showDot?: boolean; key?: string }) {
+function NavItem({ active, onClick, onPrefetch, icon, label, collapsed, showDot }: { active: boolean; onClick: () => void; onPrefetch?: () => void; icon: React.ReactNode; label: string; collapsed?: boolean; showDot?: boolean; key?: string }) {
   return (
     <button
       onClick={onClick}
+      onMouseEnter={onPrefetch}
+      onTouchStart={onPrefetch}
       title={collapsed ? label : undefined}
       className={cn(
         "flex items-center transition-all group relative rounded-xl",
@@ -3443,10 +3745,12 @@ function NavItem({ active, onClick, icon, label, collapsed, showDot }: { active:
   );
 }
 
-function MobileNavItem({ active, onClick, icon, label, showDot }: { active: boolean; onClick: () => void; icon: React.ReactNode; label: string; showDot?: boolean; key?: string }) {
+function MobileNavItem({ active, onClick, onPrefetch, icon, label, showDot }: { active: boolean; onClick: () => void; onPrefetch?: () => void; icon: React.ReactNode; label: string; showDot?: boolean; key?: string }) {
   return (
     <button
       onClick={onClick}
+      onMouseEnter={onPrefetch}
+      onTouchStart={onPrefetch}
       className={cn(
         "flex flex-col items-center justify-center flex-1 max-w-[56px] min-w-0 sm:min-w-[40px] px-0.5 sm:px-1 h-12 rounded-2xl transition-all relative group",
         active ? "text-indigo-400 bg-indigo-500/10" : "text-slate-500 hover:text-slate-300"

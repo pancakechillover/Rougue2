@@ -1,3 +1,9 @@
 {
-  "rewrites": [{ "source": "/:path*", "destination": "/index.html" }]
+  "rewrites": [
+    { "source": "/api/push/:path*", "destination": "/api/push" },
+    { "source": "/api/push/", "destination": "/api/push" },
+    { "source": "/api/sync/:path*", "destination": "/api/sync" },
+    { "source": "/api/sync/", "destination": "/api/sync" },
+    { "source": "/:path*", "destination": "/index.html" }
+  ]
 }

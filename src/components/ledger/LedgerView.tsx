@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { format, addDays, subDays, parseISO } from 'date-fns';
 import {
@@ -61,27 +61,15 @@ import {
 } from '../../lib/ledgerCalendar';
 import { LedgerCalendarView } from './LedgerCalendarView';
 import type { AnalyticsRangeKey } from './LedgerAnalyticsPanel';
+import { createPreloadedComponent } from '../../lib/preloaded';
 
-function lazyWithRetry<T extends React.ComponentType<any>>(
-  loader: () => Promise<{ default: T }>
-) {
-  return lazy(async () => {
-    try {
-      return await loader();
-    } catch {
-      await new Promise((r) => setTimeout(r, 350));
-      return await loader();
-    }
-  });
-}
-
-const CategoryTagManagerModal = lazyWithRetry(() =>
+const CategoryTagManagerModal = createPreloadedComponent<any>(() =>
   import('./CategoryTagManagerModal').then((m) => ({ default: m.CategoryTagManagerModal }))
 );
-const LedgerImportModal = lazyWithRetry(() =>
+const LedgerImportModal = createPreloadedComponent<any>(() =>
   import('./LedgerImportModal').then((m) => ({ default: m.LedgerImportModal }))
 );
-const LedgerAnalyticsPanel = lazyWithRetry(() =>
+const LedgerAnalyticsPanel = createPreloadedComponent<any>(() =>
   import('./LedgerAnalyticsPanel').then((m) => ({ default: m.LedgerAnalyticsPanel }))
 );
 
@@ -115,6 +103,12 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   majorDungeons,
   onResumeEntry,
 }) => {
+
+  useEffect(() => {
+    LedgerAnalyticsPanel.preload();
+    LedgerImportModal.preload();
+    CategoryTagManagerModal.preload();
+  }, []);
   const todayStr = useMemo(
     () => getSettlementDay(new Date(), state.timeSettings),
     [state.timeSettings]
@@ -748,13 +742,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
           onJumpToday={() => setSelectedDate(todayStr)}
         />
       ) : subView === 'analytics' ? (
-        <Suspense
-          fallback={
-            <div className="rounded-xl bg-slate-900 border border-slate-800 p-10 flex items-center justify-center">
-              <div className="w-6 h-6 rounded-full border-2 border-indigo-500/30 border-t-indigo-500 animate-spin" />
-            </div>
-          }
-        >
+        <Suspense fallback={<div className="rounded-xl bg-slate-900 border border-slate-800 min-h-[260px]" aria-hidden="true" />}>
           <LedgerAnalyticsPanel
             entries={resolvedAnalyticsEntries}
             categories={categories}
@@ -1484,7 +1472,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
               <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 Linked Tags (Auto-selects Category)
               </div>
-              <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto">
+              <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto custom-scrollbar">
                 {tags
                   .filter(
                     (t) =>
@@ -1578,7 +1566,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                 );
               })}
             </div>
-            <div className="pt-2 border-t border-slate-800 flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
+            <div className="pt-2 border-t border-slate-800 flex flex-wrap gap-1.5 max-h-32 overflow-y-auto custom-scrollbar">
               {tags
                 .filter((t) => !newCatId || !t.categoryId || t.categoryId === newCatId)
                 .map((t) => {
@@ -1691,7 +1679,7 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
                   <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                     Second Part Tag
                   </div>
-                  <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                  <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto custom-scrollbar">
                     {tags.map((t) => {
                       const st = TAG_COLOR_STYLES[t.color];
                       const isSel = splitSecondTagId === t.id;

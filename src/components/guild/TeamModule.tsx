@@ -578,7 +578,15 @@ export const TeamModule: React.FC<TeamModuleProps> = ({ state, setState, onRequi
       </div>
 
       {loading && lobbyTeams.length === 0 ? (
-        <div className="flex justify-center p-8"><RefreshCw className="animate-spin text-indigo-500" /></div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4" aria-hidden="true">
+          {[0, 1].map((i) => (
+            <div key={i} className="bg-slate-950 p-4 rounded-2xl border border-slate-800 animate-pulse">
+              <div className="h-5 w-1/3 bg-slate-800 rounded mb-3" />
+              <div className="h-3 w-4/5 bg-slate-800/80 rounded mb-2" />
+              <div className="h-3 w-2/5 bg-slate-800/60 rounded" />
+            </div>
+          ))}
+        </div>
       ) : lobbyTeams.length === 0 ? (
         <div className="text-center p-8 border border-dashed border-slate-700/50 rounded-2xl text-slate-500">
           No public guilds available. Be the first to create one!
@@ -642,9 +650,12 @@ export const TeamModule: React.FC<TeamModuleProps> = ({ state, setState, onRequi
 
   const renderTeamDashboard = () => {
     if (!team) return (
-      <div className="flex flex-col h-[500px] items-center justify-center text-slate-500">
-         <RefreshCw className="animate-spin mb-4" size={24} />
-         <p className="text-sm font-bold animate-pulse">Summoning Guild Data...</p>
+      <div className="flex items-center justify-center h-[500px]" aria-hidden="true">
+        <div className="w-full max-w-md space-y-3 animate-pulse">
+          <div className="h-5 w-40 bg-slate-800 rounded mx-auto" />
+          <div className="h-24 bg-slate-800/70 rounded-2xl" />
+          <div className="h-24 bg-slate-800/50 rounded-2xl" />
+        </div>
       </div>
     );
     

@@ -863,7 +863,7 @@ export const LedgerAnalyticsPanel: React.FC<LedgerAnalyticsPanelProps> = ({
 
       {/* Weekly Comparison Table */}
       {weeklySummary.length > 0 && (
-        <section className="rounded-xl bg-slate-900 border border-slate-800 p-4 sm:p-5 space-y-2.5 overflow-x-auto">
+        <section className="rounded-xl bg-slate-900 border border-slate-800 p-4 sm:p-5 space-y-2.5 overflow-x-auto custom-scrollbar">
           <h3 className="text-xs font-black text-slate-200 uppercase tracking-wider">
             Weekly Summary
           </h3>

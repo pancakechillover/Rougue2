@@ -132,6 +132,8 @@ export function PresetControl<T>({ type, currentData, onLoad, className, _defaul
                   />
                   <button
                     onClick={savePreset}
+                    data-save-shortcut
+                    aria-label="Save Preset"
                     disabled={!newName.trim()}
                     className="p-1.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-500 disabled:opacity-30 disabled:cursor-not-allowed transition-all shadow-lg shadow-indigo-600/20"
                   >

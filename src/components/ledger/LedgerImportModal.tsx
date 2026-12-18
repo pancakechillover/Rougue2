@@ -223,7 +223,7 @@ export const LedgerImportModal: React.FC<LedgerImportModalProps> = ({
         </div>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+        <div className="flex-1 overflow-y-auto p-5 space-y-4 custom-scrollbar">
           {errorMsg && (
             <div className="flex items-center gap-2 p-3 rounded-xl bg-slate-950/60 border border-rose-500/45 text-xs font-semibold ld-rose">
               <AlertTriangle size={15} className="shrink-0" />
@@ -367,7 +367,7 @@ export const LedgerImportModal: React.FC<LedgerImportModalProps> = ({
                 <span>Preview (first 40 of {activeImportedEntries.length})</span>
                 <span>Auto-chained durations</span>
               </div>
-              <div className="max-h-56 overflow-y-auto divide-y divide-slate-800/70 text-xs">
+              <div className="max-h-56 overflow-y-auto divide-y divide-slate-800/70 text-xs custom-scrollbar">
                 {activeImportedEntries.slice(0, 40).map((e) => {
                   const cObj = catObjById(e.categoryId);
                   const st = cObj ? TAG_COLOR_STYLES[cObj.color] : null;

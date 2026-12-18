@@ -1,17 +1,33 @@
 {
-  "version": "v1.1.40",
-  "date": "2026-12-17",
+  "version": "v1.2.0",
+  "date": "2026-12-18",
   "latestRelease": {
-    "version": "v1.1.40",
-    "date": "2026-12-17",
-    "time": "23:59:30",
-    "title": "Version 1.1.40 - Theme-Colored Time Needle & Day/3 Days/Week Dropdown",
+    "version": "v1.2.0",
+    "date": "2026-12-18",
+    "time": "13:26:38",
+    "title": "Version 1.2.0 - Stopwatch, Flexible Rest & Speed Release",
     "items": [
       {
-        "category": "Ledger Calendar",
-        "description": "Updated the current-time indicator needle to use the active theme accent color (indigo-500) instead of hardcoded rose, and converted the 1D/3D/Week range toggle into a compact Day / 3 Days / Week dropdown menu."
+        "category": "Stopwatch",
+        "description": "Stopwatch PiP now shares the Pomodoro layout with Start / Pause / Resume and Finish in place of Skip, Timer Settings keeps only the Rest toggle, and Rest runs as an open-ended count-up until the next task starts."
+      },
+      {
+        "category": "Pomodoro",
+        "description": "Flexible Rest lets the Pomodoro rest countdown keep counting up as overtime after 00:00 until you start the next Focus."
+      },
+      {
+        "category": "Fullscreen & PiP",
+        "description": "Stopwatch and flexible rest work across fullscreen, Picture-in-Picture and the header timer bar with clear Resting / Overtime states and Start Task / Start Focus actions."
+      },
+      {
+        "category": "Performance",
+        "description": "Every route and panel is preloaded in parallel without spinner flashes, scrollbars auto-hide while idle, and Ctrl+S / Cmd+S saves from anywhere."
+      },
+      {
+        "category": "Fix",
+        "description": "Restored Vercel rewrite routing for push notification and sync API subpaths."
       }
     ]
   },
-  "timestamp": 1797524171345
+  "timestamp": 1797571623526
 }

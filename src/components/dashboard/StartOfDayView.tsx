@@ -1003,6 +1003,7 @@ export const StartOfDayView: React.FC<StartOfDayViewProps> = ({
              )}
              <button
                onClick={handleSave}
+               data-save-shortcut
                disabled={!isTimeValid}
                className={cn(
                  "w-full py-4 rounded-xl font-bold uppercase tracking-widest text-sm transition-all shadow-lg flex items-center justify-center gap-2 flex-shrink-0",

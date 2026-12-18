@@ -18,6 +18,10 @@ import { TimerStatusWave } from '../dashboard/TimerStatusWave';
 
 interface StopwatchPanelProps {
   isFullscreen?: boolean;
+  isResting?: boolean;
+  restStartMs?: number | null;
+  onEndRest?: () => void;
+  onResetRest?: () => void;
   onStart: () => void;
   onPause: () => void;
   onResume: () => void;
@@ -59,6 +63,10 @@ function formatCompactPause(totalSec: number): string {
 
 export const StopwatchPanel: React.FC<StopwatchPanelProps> = ({
   isFullscreen = false,
+  isResting = false,
+  restStartMs = null,
+  onEndRest,
+  onResetRest,
   onStart,
   onPause,
   onResume,
@@ -76,11 +84,11 @@ export const StopwatchPanel: React.FC<StopwatchPanelProps> = ({
   const unavoidableDistraction = useDistractionButton('unavoidable', 'error');
 
   useEffect(() => {
-    if (!stopwatch.isRunning) return;
+    if (!stopwatch.isRunning && !isResting) return;
     setNowMs(Date.now());
     const id = window.setInterval(() => setNowMs(Date.now()), 250);
     return () => window.clearInterval(id);
-  }, [stopwatch.isRunning, stopwatch.isPaused, stopwatch.segmentStartMs, stopwatch.pauseStartMs]);
+  }, [stopwatch.isRunning, stopwatch.isPaused, stopwatch.segmentStartMs, stopwatch.pauseStartMs, isResting, restStartMs]);
 
   useEffect(() => {
     const onVisChange = () => {
@@ -100,10 +108,8 @@ export const StopwatchPanel: React.FC<StopwatchPanelProps> = ({
     return () => document.removeEventListener('visibilitychange', onVisChange);
   }, [stopwatch.isRunning, stopwatch.isPaused]);
 
-  const activeElapsedMs = useMemo(
-    () => getStopwatchElapsedMs(stopwatch, nowMs),
-    [stopwatch, nowMs]
-  );
+  const restElapsedMs = isResting && restStartMs ? Math.max(0, nowMs - restStartMs) : 0;
+  const activeElapsedMs = isResting ? restElapsedMs : getStopwatchElapsedMs(stopwatch, nowMs);
   const activeElapsedSec = Math.floor(activeElapsedMs / 1000);
 
   const pauseElapsedSec = useMemo(
@@ -111,8 +117,8 @@ export const StopwatchPanel: React.FC<StopwatchPanelProps> = ({
     [stopwatch, nowMs]
   );
 
-  // Smooth 60-second sweep progress around the circular ring while running/paused
-  const sweepFraction = stopwatch.isRunning
+  // Smooth 60-second sweep progress around the circular ring while running/paused/resting
+  const sweepFraction = stopwatch.isRunning || isResting
     ? Math.max(0.018, (activeElapsedMs % 60_000) / 60_000)
     : 0;
   const strokeDashoffset = RING_CIRCUMFERENCE * (1 - sweepFraction);
@@ -120,6 +126,10 @@ export const StopwatchPanel: React.FC<StopwatchPanelProps> = ({
   const { text: clockText, hasHours } = formatStopwatchReadout(activeElapsedSec);
 
   const handlePrimaryToggle = () => {
+    if (isResting) {
+      onEndRest?.();
+      return;
+    }
     if (!stopwatch.isRunning) {
       onStart();
     } else if (stopwatch.isPaused) {
@@ -130,6 +140,11 @@ export const StopwatchPanel: React.FC<StopwatchPanelProps> = ({
   };
 
   const handleReset = () => {
+    if (isResting) {
+      onResetRest?.();
+      setIdleAlert(null);
+      return;
+    }
     patchStopwatch({
       isRunning: false,
       isPaused: false,
@@ -218,7 +233,7 @@ export const StopwatchPanel: React.FC<StopwatchPanelProps> = ({
               fill="transparent"
               className="text-slate-800"
             />
-            {stopwatch.isRunning && (
+            {(stopwatch.isRunning || isResting) && (
               <motion.circle
                 cx="160"
                 cy="160"
@@ -231,7 +246,7 @@ export const StopwatchPanel: React.FC<StopwatchPanelProps> = ({
                 initial={{ strokeDashoffset }}
                 animate={{ strokeDashoffset }}
                 transition={{ duration: 0.25, ease: 'easeOut' }}
-                className={stopwatch.isPaused ? 'text-indigo-500/40' : 'text-indigo-500'}
+                className={isResting ? 'text-emerald-500' : stopwatch.isPaused ? 'text-indigo-500/40' : 'text-indigo-500'}
               />
             )}
           </svg>
@@ -241,7 +256,7 @@ export const StopwatchPanel: React.FC<StopwatchPanelProps> = ({
             <div
               className={cn(
                 'font-black font-mono tracking-tight tabular-nums leading-none flex items-center justify-center transition-colors',
-                stopwatch.isPaused ? 'text-slate-300' : 'text-white',
+                stopwatch.isPaused && !isResting ? 'text-slate-300' : 'text-white',
                 hasHours
                   ? isFullscreen
                     ? 'text-5xl sm:text-6xl md:text-7xl'
@@ -257,19 +272,21 @@ export const StopwatchPanel: React.FC<StopwatchPanelProps> = ({
             <div
               className={cn(
                 'font-bold uppercase tracking-widest text-xs sm:text-sm mt-2 sm:mt-3 flex items-center gap-1 tabular-nums transition-colors',
-                isActivelyRunning ? 'ld-indigo' : 'text-slate-400'
+                isResting ? 'text-emerald-500' : isActivelyRunning ? 'ld-indigo' : 'text-slate-400'
               )}
             >
               <TimerStatusWave
                 text={
-                  stopwatch.isPaused
+                  isResting
+                    ? 'Resting...'
+                    : stopwatch.isPaused
                     ? `Paused · ${formatCompactPause(pauseElapsedSec)}`
                     : isActivelyRunning
                     ? 'Exploring...'
                     : 'Ready to Delve'
                 }
-                icon={stopwatch.isPaused ? 'pause' : 'sword'}
-                isActive={isActivelyRunning}
+                icon={isResting ? 'coffee' : stopwatch.isPaused ? 'pause' : 'sword'}
+                isActive={isResting || isActivelyRunning}
               />
             </div>
           </div>
@@ -301,19 +318,25 @@ export const StopwatchPanel: React.FC<StopwatchPanelProps> = ({
           className={cn(
             'rounded-full flex items-center justify-center transition-all cursor-pointer active:scale-95',
             isFullscreen ? 'w-20 h-20 sm:w-22 sm:h-22' : 'w-[68px] h-[68px] sm:w-[72px] sm:h-[72px]',
-            isActivelyRunning
+            isResting
+              ? 'bg-emerald-600 text-white hover:bg-emerald-500 shadow-lg shadow-emerald-500/20'
+              : isActivelyRunning
               ? 'bg-slate-900/90 text-indigo-500 border-2 border-indigo-500 hover:bg-indigo-500/10 shadow-lg'
               : 'bg-indigo-600 text-white hover:bg-indigo-500 shadow-lg shadow-indigo-500/20'
           )}
           title={
-            !stopwatch.isRunning
+            isResting
+              ? 'Start Task'
+              : !stopwatch.isRunning
               ? 'Start'
               : stopwatch.isPaused
               ? 'Resume'
               : 'Pause'
           }
           aria-label={
-            !stopwatch.isRunning
+            isResting
+              ? 'Start Task'
+              : !stopwatch.isRunning
               ? 'Start'
               : stopwatch.isPaused
               ? 'Resume'
@@ -330,11 +353,11 @@ export const StopwatchPanel: React.FC<StopwatchPanelProps> = ({
         {/* Right Satellite: Finish & Save */}
         <button
           type="button"
-          onClick={onStop}
-          disabled={!stopwatch.isRunning}
+          onClick={isResting ? onEndRest : onStop}
+          disabled={!isResting && !stopwatch.isRunning}
           className="w-12 h-12 rounded-full bg-slate-900/80 text-slate-400 hover:text-slate-100 hover:border-slate-700 border border-slate-800 flex items-center justify-center transition-all cursor-pointer active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:text-slate-400 disabled:hover:border-slate-800"
-          title={stopwatch.isRunning ? 'Finish & Save' : 'Finish (Start timer first)'}
-          aria-label="Finish Session"
+          title={isResting ? 'Finish Rest' : stopwatch.isRunning ? 'Finish & Save' : 'Finish (Start timer first)'}
+          aria-label={isResting ? 'Finish Rest' : 'Finish Session'}
         >
           <Square size={16} fill="currentColor" />
         </button>

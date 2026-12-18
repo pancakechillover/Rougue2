@@ -56,6 +56,12 @@ interface ExploreViewProps {
   setRestDuration: (dur: number) => void;
   enableRest: boolean;
   setEnableRest: (enable: boolean) => void;
+  flexibleRest: boolean;
+  setFlexibleRest: (flexible: boolean) => void;
+  isRestOvertime: boolean;
+  restOvertimeStartMs?: number | null;
+  onClearRestOvertime?: () => void;
+  onResetStopwatchRest?: () => void;
   isLooping: boolean;
   setIsLooping: (loop: boolean) => void;
   loopTarget: number;
@@ -97,6 +103,7 @@ interface ExploreViewProps {
   onPauseStopwatch?: () => void;
   onResumeStopwatch?: () => void;
   onStopStopwatch?: () => void;
+  onStopwatchRestEnd?: () => void;
   onSwitchStopwatch?: (next: {
     event: string;
     categoryId: string | null;
@@ -133,6 +140,12 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   setRestDuration,
   enableRest,
   setEnableRest,
+  flexibleRest,
+  setFlexibleRest,
+  isRestOvertime,
+  restOvertimeStartMs,
+  onClearRestOvertime,
+  onResetStopwatchRest,
   isLooping,
   setIsLooping,
   loopTarget,
@@ -174,6 +187,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   onPauseStopwatch,
   onResumeStopwatch,
   onStopStopwatch,
+  onStopwatchRestEnd,
   onSwitchStopwatch: _onSwitchStopwatch,
   onSwitchTimerMode,
   onResolveStopwatchIdle,
@@ -375,8 +389,37 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
     return state.dailyFocusMinutes >= dailyGoal;
   }, [state]);
 
+  const triggerStartAutoAction = () => {
+    if (isFullscreenExplore) return;
+    const isTouchOrMobile = ('ontouchstart' in window) || (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(max-width: 768px)').matches) || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+
+    if (isTouchOrMobile) {
+      const autoFullscreen = state.timerMobileAutoFullscreen !== false; // Default is true
+      if (autoFullscreen && !isFullscreenExplore) {
+        setIsFullscreenExplore(true);
+        if (document.documentElement.requestFullscreen) {
+          document.documentElement.requestFullscreen().catch(() => {});
+        }
+      }
+    } else {
+      const desktopAction = state.timerDesktopAutoAction || 'pip'; // Default is 'pip'
+      if (desktopAction === 'pip') {
+        if (!pipWindow && canPip) {
+          togglePip();
+        }
+      } else if (desktopAction === 'fullscreen') {
+        if (!isFullscreenExplore) {
+          setIsFullscreenExplore(true);
+          if (document.documentElement.requestFullscreen) {
+            document.documentElement.requestFullscreen().catch(() => {});
+          }
+        }
+      }
+    }
+  };
+
   const renderTimerContent = () => {
-    if (isMentalLimitReached && !isTimerActive) {
+    if (isMentalLimitReached && !isTimerActive && !isRestOvertime) {
       return (
         <div className="flex flex-col items-center justify-center p-8 bg-slate-900/50 rounded-3xl border border-slate-800/50 backdrop-blur-sm text-center max-w-sm mx-auto shadow-2xl">
           <div className="w-16 h-16 rounded-full bg-emerald-500/10 flex items-center justify-center mb-4">
@@ -411,33 +454,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
       );
     }
 
-    const handleTimerStart = () => {
-      const isTouchOrMobile = ('ontouchstart' in window) || (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(max-width: 768px)').matches) || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
-      
-      if (isTouchOrMobile) {
-        const autoFullscreen = state.timerMobileAutoFullscreen !== false; // Default is true
-        if (autoFullscreen && !isFullscreenExplore) {
-          setIsFullscreenExplore(true);
-          if (document.documentElement.requestFullscreen) {
-            document.documentElement.requestFullscreen().catch(() => {});
-          }
-        }
-      } else {
-        const desktopAction = state.timerDesktopAutoAction || 'pip'; // Default is 'pip'
-        if (desktopAction === 'pip') {
-          if (!pipWindow && canPip) {
-            togglePip();
-          }
-        } else if (desktopAction === 'fullscreen') {
-          if (!isFullscreenExplore) {
-            setIsFullscreenExplore(true);
-            if (document.documentElement.requestFullscreen) {
-              document.documentElement.requestFullscreen().catch(() => {});
-            }
-          }
-        }
-      }
-    };
+    const handleTimerStart = triggerStartAutoAction;
 
     return (
       <Timer 
@@ -536,6 +553,9 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
         focusDuration={focusDuration}
         restDuration={restDuration}
         enableRest={enableRest}
+        flexibleRest={flexibleRest}
+        isRestOvertime={timerMode === 'countdown' && isRestOvertime}
+        onClearRestOvertime={onClearRestOvertime}
         isLooping={isLooping}
         loopTarget={loopTarget}
         loopCount={loopCount}
@@ -548,6 +568,8 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
         isActive={isTimerActive}
         setEndTime={setEndTime}
         endTime={endTime}
+        isStopwatchRest={timerMode === 'stopwatch' && isResting}
+        onStopwatchRestEnd={onStopwatchRestEnd}
       />
     );
   };
@@ -555,7 +577,14 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   const renderStopwatchContent = (fullscreen = false) => (
     <StopwatchPanel
       isFullscreen={fullscreen}
-      onStart={() => onStartStopwatch?.()}
+      isResting={isResting}
+      restStartMs={restOvertimeStartMs}
+      onEndRest={onStopwatchRestEnd}
+      onResetRest={onResetStopwatchRest}
+      onStart={() => {
+        onStartStopwatch?.();
+        triggerStartAutoAction();
+      }}
       onPause={() => onPauseStopwatch?.()}
       onResume={() => onResumeStopwatch?.()}
       onStop={() => onStopStopwatch?.()}
@@ -866,6 +895,8 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                 _setRestDuration={setRestDuration}
                 enableRest={enableRest}
                 setEnableRest={setEnableRest}
+                flexibleRest={flexibleRest}
+                setFlexibleRest={setFlexibleRest}
                 isLooping={isLooping}
                 setIsLooping={setIsLooping}
                 loopTarget={loopTarget}

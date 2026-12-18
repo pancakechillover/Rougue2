@@ -26,6 +26,7 @@ import { ReflectionHeaderControls } from '../common/ReflectionHeaderControls';
 import { useEditorTypography, getTitleFontSize } from '../../hooks/useEditorTypography';
 
 import { playSound } from '../../lib/sound';
+import { registerSaveShortcut } from '../../lib/saveShortcut';
 
 export interface JournalViewProps {
   state: AppState;
@@ -204,16 +205,7 @@ export const JournalView: React.FC<JournalViewProps> = ({
   }, [saveDailyLog, selectedDateStr, rating, reflection, mood, title, state.soundVolume, state.soundEnabled]);
 
   // Keyboard shortcut Ctrl+S / Cmd+S to save
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        handleSave();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleSave]);
+  useEffect(() => registerSaveShortcut(handleSave), [handleSave]);
 
   // Date indicators for DatePicker
   const dateIndicators = useMemo(() => {

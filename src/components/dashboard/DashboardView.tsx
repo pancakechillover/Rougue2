@@ -1,10 +1,11 @@
-import React, { lazy, Suspense, useMemo } from 'react';
+import React, { Suspense, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { createPortal } from 'react-dom';
 
-const TeamModule = lazy(() =>
+const TeamModule = createPreloadedComponent<any>(() =>
   import('../guild/TeamModule').then((m) => ({ default: m.TeamModule }))
 );
+TeamModule.preload();
 import { 
   Sword, 
   ChevronRight, 
@@ -41,7 +42,7 @@ import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import { AppState, Dungeon, MajorDungeon } from '../../types';
 import { playSound } from '../../lib/sound';
-import { getSageAdvice } from '../../services/sageService';
+import { createPreloadedComponent } from '../../lib/preloaded';
 import { cn, getSessionEffectiveMinutes, getSettlementDay, isSettlementToday, getSessionSettlementDate, getDayStartHour, getSessionUnitMinutes, getDungeonTargetMinutes, getDungeonCompletedMinutes, getSessionEndTime, isDungeonRoutinePaused } from '../../lib/utils';
 import { DurationText } from '../common/DurationText';
 import { ExpeditionPlanPreview } from '../expedition/ExpeditionPlanPreview';
@@ -819,6 +820,7 @@ const SageConsultModal: React.FC<SageConsultModalProps> = ({ state, setState, on
     abortControllerRef.current = abortController;
 
     try {
+      const { getSageAdvice } = await import('../../services/sageService');
       const getAdvicePromise = getSageAdvice({ 
         state, 
         prompt, 

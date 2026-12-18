@@ -65,6 +65,14 @@ interface TimerProps {
   onToggleCountdown?: () => boolean;
   /** Called when a paused interval (>= 1m) ends on resume or skip so Ledger logs it cleanly. */
   onPauseSegmentClosed?: (pauseStartMs: number, pauseEndMs: number, label?: string) => void;
+  /** True while Stopwatch mode is showing the rest countdown between task sessions. */
+  isStopwatchRest?: boolean;
+  onStopwatchRestEnd?: () => void;
+  /** When enabled, a finished Rest countdown keeps counting up until the next Focus starts. */
+  flexibleRest?: boolean;
+  /** True while Rest is counting up past its countdown in Flexible Rest mode. */
+  isRestOvertime?: boolean;
+  onClearRestOvertime?: () => void;
 }
 
 export interface TimerRef {
@@ -115,7 +123,12 @@ export const Timer = React.memo<TimerProps>(({
   endTime,
   onTimerStart,
   onToggleCountdown,
-  onPauseSegmentClosed
+  onPauseSegmentClosed,
+  isStopwatchRest = false,
+  onStopwatchRestEnd,
+  flexibleRest = false,
+  isRestOvertime = false,
+  onClearRestOvertime,
 }) => {
   const { timeLeft, setTimeLeft, pausedAt, distractions, _setDistractions, activeRewardSession, setActiveRewardSession, showFocusPrompt: storeFocusPrompt, setShowFocusPrompt: setStoreFocusPrompt, studyNote, setStudyNote, setLastCompletedSession } = useTimerStore();
   const isPaused = !isActive && !isResting && pausedAt !== null;
@@ -296,11 +309,23 @@ export const Timer = React.memo<TimerProps>(({
     if (isResting) {
       useTimerStore.getState().setPausedAt(null);
       useTimerStore.getState().setRemainingMs(null);
+      const restEndMs = Date.now();
+      const prevCompleted = useTimerStore.getState().lastCompletedSession;
+      if (isStopwatchRest) {
+        // Stopwatch rest is owned by App: it starts the next Count-up task.
+        setIsResting(false);
+        setStudyNote('');
+        setDuration(focusDuration);
+        setTimeLeft(focusDuration * 60);
+        if (onRestComplete) {
+          onRestComplete(prevCompleted?.id, restEndMs);
+        }
+        onStopwatchRestEnd?.();
+        return;
+      }
       // Rest is deliberately excluded from the session's recorded span:
       // endTime stays at startTime + focusDuration. `restEndMs` is kept for
       // the last-completed-session UI only.
-      const restEndMs = Date.now();
-      const prevCompleted = useTimerStore.getState().lastCompletedSession;
       if (prevCompleted) {
         setLastCompletedSession({ ...prevCompleted, timestamp: restEndMs });
       }
@@ -481,7 +506,7 @@ export const Timer = React.memo<TimerProps>(({
         }
       }
     }
-  }, [duration, isActive, endTime, isResting, focusDuration, restDuration, enableRest, isLooping, loopCount, loopTarget, onComplete, onPauseSegmentClosed, onRestComplete, rewardPool, setShowCoinRain, setIsActive, setEndTime, setIsResting, setDuration, setTimeLeft, pushEnabled, timerSkipVictoryMode, handleRewardSelection, onDeferReward, requireFocusConfirmation, setLoopCount, setShowFocusPrompt]);
+  }, [duration, isActive, endTime, isResting, isStopwatchRest, focusDuration, restDuration, enableRest, isLooping, loopCount, loopTarget, onComplete, onPauseSegmentClosed, onRestComplete, onStopwatchRestEnd, rewardPool, setShowCoinRain, setIsActive, setEndTime, setIsResting, setDuration, setTimeLeft, pushEnabled, timerSkipVictoryMode, handleRewardSelection, onDeferReward, requireFocusConfirmation, setLoopCount, setShowFocusPrompt]);
 
   const handleCompleteRef = useRef(handleComplete);
   useEffect(() => {
@@ -508,6 +533,14 @@ export const Timer = React.memo<TimerProps>(({
           worker.terminate();
           worker = null;
         }
+        if (isStopwatchRest) {
+          // App's stopwatch-rest effect starts the next task session.
+          return;
+        }
+        if (isResting && flexibleRest) {
+          // App's global ticker turns the finished Rest countdown into Flexible Rest overtime.
+          return;
+        }
         setIsActive(false);
         setEndTime(null);
         
@@ -531,7 +564,7 @@ export const Timer = React.memo<TimerProps>(({
         worker.terminate();
       }
     };
-  }, [isActive, endTime, setIsActive, setEndTime, setTimeLeft]);
+  }, [isActive, endTime, isStopwatchRest, isResting, flexibleRest, setIsActive, setEndTime, setTimeLeft]);
 
   const skipDidTriggerRef = useRef(false);
 
@@ -553,6 +586,11 @@ export const Timer = React.memo<TimerProps>(({
       if (progress >= 100) {
         skipDidTriggerRef.current = true;
         cancelSkipCharge();
+        if (isResting && isRestOvertime) {
+          const started = onToggleCountdown?.();
+          if (started) onTimerStart?.();
+          return;
+        }
         if (!isActive && !isResting && isLoopingRef.current && loopTarget > 0 && loopCount >= loopTarget) {
            setLoopCount(0);
         }
@@ -564,7 +602,7 @@ export const Timer = React.memo<TimerProps>(({
     };
     
     skipTimerRef.current = requestAnimationFrame(updateProgress);
-  }, [cancelSkipCharge, setLoopCount, isActive, isResting, loopTarget, loopCount, handleComplete]);
+  }, [cancelSkipCharge, setLoopCount, isActive, isResting, isRestOvertime, loopTarget, loopCount, handleComplete, onToggleCountdown, onTimerStart]);
 
   const handlePointerUp = useCallback((e: React.PointerEvent) => {
     e.preventDefault();
@@ -572,17 +610,22 @@ export const Timer = React.memo<TimerProps>(({
     
     // Process short click before cancelling entirely
     if (!skipDidTriggerRef.current && skipStartTimeRef.current !== 0 && elapsed > 0 && elapsed < 500) {
-      if (!isActive && !isResting && isLoopingRef.current && loopTarget > 0 && loopCount >= loopTarget) {
-         setLoopCount(0);
+      if (isResting && isRestOvertime) {
+        const started = onToggleCountdown?.();
+        if (started) onTimerStart?.();
+      } else {
+        if (!isActive && !isResting && isLoopingRef.current && loopTarget > 0 && loopCount >= loopTarget) {
+           setLoopCount(0);
+        }
+        
+        handleComplete(false, isResting ? 'natural' : 'full_skip');
       }
-      
-      handleComplete(false, isResting ? 'natural' : 'full_skip');
     }
     
     skipDidTriggerRef.current = false;
     skipStartTimeRef.current = 0;
     cancelSkipCharge();
-  }, [cancelSkipCharge, setLoopCount, isActive, isResting, loopTarget, loopCount, handleComplete]);
+  }, [cancelSkipCharge, setLoopCount, isActive, isResting, isRestOvertime, loopTarget, loopCount, handleComplete, onToggleCountdown, onTimerStart]);
 
   const handlePointerMove = useCallback((e: React.PointerEvent) => {
     if (skipTimerRef.current) {
@@ -662,6 +705,7 @@ export const Timer = React.memo<TimerProps>(({
   };
 
   const resetTimer = () => {
+    onClearRestOvertime?.();
     setIsActive(false);
     setEndTime(null);
     setIsResting(false);
@@ -683,6 +727,9 @@ export const Timer = React.memo<TimerProps>(({
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
+  const isFlexibleOvertime = isResting && isRestOvertime;
+  const ringTotalSec = Math.max(1, (isRestOvertime ? restDuration : (duration || 25)) * 60);
+  const ringRatio = Math.max(0, Math.min(1, timeLeft / ringTotalSec));
 
   return (
     <div className={cn(
@@ -716,12 +763,12 @@ export const Timer = React.memo<TimerProps>(({
               strokeLinecap="round"
               fill="transparent"
               strokeDasharray={2 * Math.PI * 148}
-              initial={{ strokeDashoffset: -(2 * Math.PI * 148) * (1 - timeLeft / ((duration || 25) * 60)) }}
-              animate={{ strokeDashoffset: -(2 * Math.PI * 148) * (1 - timeLeft / ((duration || 25) * 60)) }}
+              initial={{ strokeDashoffset: -(2 * Math.PI * 148) * (1 - ringRatio) }}
+              animate={{ strokeDashoffset: -(2 * Math.PI * 148) * (1 - ringRatio) }}
               transition={{ duration: 0.3, ease: "easeOut" }}
               className={
                 isResting
-                  ? isActive ? "text-emerald-500" : "text-emerald-500/45"
+                  ? isActive || isRestOvertime ? "text-emerald-500" : "text-emerald-500/45"
                   : isPaused
                   ? "text-indigo-500/40"
                   : isActive
@@ -762,7 +809,9 @@ export const Timer = React.memo<TimerProps>(({
               <TimerStatusWave
                 text={
                   isResting
-                    ? isActive
+                    ? isFlexibleOvertime
+                      ? 'Resting +'
+                      : isActive
                       ? 'Resting...'
                       : 'Ready to Rest'
                     : isPaused
@@ -772,7 +821,7 @@ export const Timer = React.memo<TimerProps>(({
                     : 'Ready to Delve'
                 }
                 icon={isResting ? 'coffee' : isPaused ? 'pause' : 'sword'}
-                isActive={isActive}
+                isActive={isActive || isFlexibleOvertime}
               />
             </div>
           </div>
@@ -802,8 +851,8 @@ export const Timer = React.memo<TimerProps>(({
               ? "bg-emerald-600 text-white hover:bg-emerald-500 shadow-lg shadow-emerald-500/20"
               : "bg-indigo-600 text-white hover:bg-indigo-500 shadow-lg shadow-indigo-500/20"
           )}
-          title={isActive ? 'Pause' : isPaused ? 'Resume' : 'Start'}
-          aria-label={isActive ? 'Pause' : isPaused ? 'Resume' : 'Start'}
+          title={isFlexibleOvertime ? 'Start Focus' : isActive ? 'Pause' : isPaused ? 'Resume' : 'Start'}
+          aria-label={isFlexibleOvertime ? 'Start Focus' : isActive ? 'Pause' : isPaused ? 'Resume' : 'Start'}
         >
           {isActive ? (
             <Pause size={isFullscreen ? 32 : 28} fill="currentColor" />
@@ -819,8 +868,8 @@ export const Timer = React.memo<TimerProps>(({
           onPointerCancel={handlePointerUp}
           onPointerMove={handlePointerMove}
           className="w-12 h-12 rounded-full bg-slate-900/80 text-slate-400 hover:text-slate-100 hover:border-slate-700 border border-slate-800 flex items-center justify-center transition-all select-none relative overflow-hidden group skip-btn-area cursor-pointer active:scale-95"
-          title="Click to Skip, Hold 3s for Partial Skip"
-          aria-label="Skip Session"
+          title={isFlexibleOvertime ? 'Start Focus' : 'Click to Skip, Hold 3s for Partial Skip'}
+          aria-label={isFlexibleOvertime ? 'Start Focus' : 'Skip Session'}
           style={{ touchAction: 'none' }}
         >
           {skipProgress > 0 && (
@@ -839,7 +888,11 @@ export const Timer = React.memo<TimerProps>(({
               </svg>
             </div>
           )}
-          <SkipForward size={18} className={cn("relative z-10 transition-transform", skipProgress > 0 && "scale-110 text-indigo-400")} />
+          {isFlexibleOvertime ? (
+            <Play size={18} fill="currentColor" className="relative z-10" />
+          ) : (
+            <SkipForward size={18} className={cn("relative z-10 transition-transform", skipProgress > 0 && "scale-110 text-indigo-400")} />
+          )}
         </button>
       </div>
 

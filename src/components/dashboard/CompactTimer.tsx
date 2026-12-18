@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Sword, Coffee, Play, Pause, RotateCcw, SkipForward, Trophy, Zap, Coins, Brain, Wind, Package, PenLine } from 'lucide-react';
+import { Sword, Coffee, Play, Pause, RotateCcw, SkipForward, Square, Trophy, Zap, Coins, Brain, Wind, Package, PenLine } from 'lucide-react';
 import { cn, getSessionEndTime, type DungeonProgress } from '../../lib/utils';
 import { Dungeon, RewardCard, StudySession } from '../../types';
 import { useTimerStore } from '../../hooks/useTimerStore';
@@ -9,11 +9,14 @@ import { useDistractionButton } from '../../hooks/useLongPress';
 import { playSound } from '../../lib/sound';
 import { DurationText } from '../common/DurationText';
 import { TimerStatusWave } from './TimerStatusWave';
+import { getStopwatchElapsedMs } from '../../lib/timerMath';
 
 interface CompactTimerProps {
+  timerMode?: 'countdown' | 'stopwatch';
   endTime: number | null;
   isActive: boolean;
   isResting: boolean;
+  isRestOvertime?: boolean;
   currentDungeon: Dungeon | null;
   _duration: number;
   toggleTimer: () => void;
@@ -46,6 +49,7 @@ const PIP_STYLE = `
   .pip-bar { height: 0.375rem; }
   .pip-countdown-container { flex-direction: column; padding: 0; }
   .pip-time { font-size: 4.25rem; line-height: 1; }
+  .pip-time.has-hours { font-size: 2.6rem; }
   .pip-status { font-size: 0.75rem; margin-top: 0.5rem; }
   .pip-status svg { width: 14px; height: 14px; }
   .pip-status-short { display: none; }
@@ -69,6 +73,7 @@ const PIP_STYLE = `
     .pip-bar { height: 0.25rem; }
     .pip-countdown-container { flex-direction: row; justify-content: space-between; padding-left: 0.25rem; padding-right: 0.25rem; }
     .pip-time { font-size: 2.75rem; line-height: 1; }
+    .pip-time.has-hours { font-size: 1.9rem; }
     .pip-status { font-size: 8px; margin-top: 0.125rem; }
     .pip-status svg { width: 10px; height: 10px; }
     .pip-status-short { display: block; }
@@ -92,6 +97,7 @@ const PIP_STYLE = `
     .pip-bar { height: 3.5px; }
     .pip-countdown-container { flex-direction: row; justify-content: space-between; align-items: center; padding: 0; margin-top: auto; margin-bottom: auto; gap: 0.5rem; }
     .pip-time { font-size: 2.85rem; line-height: 1; letter-spacing: -0.04em; }
+    .pip-time.has-hours { font-size: 2rem; }
     .pip-status { display: none; }
     .pip-controls-condensed { display: none; }
     .pip-controls-minimal { display: flex; align-items: center; justify-content: center; }
@@ -113,6 +119,7 @@ const PIP_STYLE = `
     .pip-dungeon-mb { margin-bottom: 0.1rem; }
     .pip-bar { height: 3px; }
     .pip-time { font-size: 2.35rem; line-height: 1; }
+    .pip-time.has-hours { font-size: 1.75rem; }
     .pip-play-btn-minimal { width: 1.75rem !important; height: 1.75rem !important; }
     .pip-play-btn-minimal svg { width: 12px !important; height: 12px !important; }
     .pip-distractions-minimal { padding: 0.2rem; gap: 0.2rem; border-radius: 0.5rem; }
@@ -176,9 +183,11 @@ const getRarityConfig = (rarity?: string) => {
 };
 
 export const CompactTimer: React.FC<CompactTimerProps> = ({
+  timerMode = 'countdown',
   endTime,
   isActive,
   isResting,
+  isRestOvertime = false,
   currentDungeon,
   _duration: __duration,
   toggleTimer,
@@ -197,8 +206,14 @@ export const CompactTimer: React.FC<CompactTimerProps> = ({
   onStartFocus
 }) => {
   const containerRef = React.useRef<HTMLDivElement>(null);
-  const { timeLeft, distractions, _setDistractions: __setDistractions, activeRewardSession, setActiveRewardSession, showFocusPrompt, setShowFocusPrompt, studyNote, setStudyNote } = useTimerStore();
+  const { timeLeft, distractions, _setDistractions: __setDistractions, activeRewardSession, setActiveRewardSession, showFocusPrompt, setShowFocusPrompt, studyNote, setStudyNote, stopwatch } = useTimerStore();
   const [displayTime, setDisplayTime] = React.useState(timeLeft);
+  const [swNow, setSwNow] = React.useState(() => Date.now());
+  const isStopwatchTimer = timerMode === 'stopwatch';
+  const isStopwatchMode = isStopwatchTimer && !isResting;
+  const isStopwatchResting = isStopwatchTimer && isResting;
+  const stopwatchPaused = isStopwatchMode && stopwatch.isRunning && stopwatch.isPaused;
+  const visuallyActive = isStopwatchMode ? (stopwatch.isRunning && !stopwatch.isPaused) : isActive;
   const [showTransientSummary, setShowTransientSummary] = React.useState(false);
   const [isEditingStandardNote, setIsEditingStandardNote] = React.useState(false);
   const [isEditingMinimalNote, setIsEditingMinimalNote] = React.useState(false);
@@ -234,6 +249,14 @@ export const CompactTimer: React.FC<CompactTimerProps> = ({
   React.useEffect(() => {
     setDisplayTime(timeLeft);
   }, [timeLeft]); // Sync when main thread ticks or prop changes
+
+  React.useEffect(() => {
+    if (!isStopwatchMode || !stopwatch.isRunning) return;
+    setSwNow(Date.now());
+    const win = containerRef.current?.ownerDocument.defaultView || window;
+    const id = win.setInterval(() => setSwNow(Date.now()), 250);
+    return () => win.clearInterval(id);
+  }, [isStopwatchMode, stopwatch.isRunning, stopwatch.isPaused, stopwatch.segmentStartMs]);
 
   // Handle Reward Summary Transient State for auto-pick/skip modes
   React.useEffect(() => {
@@ -272,6 +295,46 @@ export const CompactTimer: React.FC<CompactTimerProps> = ({
     const secs = seconds % 60;
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
+
+  const formatStopwatchTime = (seconds: number) => {
+    const s = Math.max(0, Math.floor(seconds));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const rem = s % 60;
+    if (h > 0) {
+      return { text: `${h}:${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`, hasHours: true };
+    }
+    return { text: `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`, hasHours: false };
+  };
+
+  const stopwatchClock = formatStopwatchTime(
+    isStopwatchMode
+      ? Math.floor(getStopwatchElapsedMs(stopwatch, swNow) / 1000)
+      : isStopwatchResting
+      ? displayTime
+      : 0
+  );
+  const clockText = isStopwatchMode || isStopwatchResting ? stopwatchClock.text : formatTime(displayTime);
+  const clockHasHours = (isStopwatchMode || isStopwatchResting) && stopwatchClock.hasHours;
+  const statusLongText = isResting
+    ? isStopwatchResting
+      ? 'Resting...'
+      : isRestOvertime
+      ? 'Resting +'
+      : isActive
+      ? 'Resting...'
+      : 'Ready to Rest'
+    : isStopwatchMode
+    ? stopwatchPaused
+      ? 'Paused'
+      : visuallyActive
+      ? 'Exploring...'
+      : 'Ready to Delve'
+    : isActive
+    ? 'Exploring...'
+    : 'Ready to Delve';
+  const statusShortText = isRestOvertime && !isStopwatchResting ? 'Rest +' : statusLongText.replace('...', '');
+  const statusIcon = isResting ? 'coffee' : stopwatchPaused ? 'pause' : 'sword';
 
   const handleSelectRewardCard = (card: RewardCard) => {
     if (!activeRewardSession) return;
@@ -315,7 +378,7 @@ export const CompactTimer: React.FC<CompactTimerProps> = ({
       <style>{PIP_STYLE}</style>
       <AnimatePresence>
         {/* Victory Screen & Reward Selection Overlay */}
-        {activeRewardSession && !showFocusPrompt && (
+        {!isStopwatchTimer && activeRewardSession && !showFocusPrompt && (
           <motion.div
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
@@ -463,7 +526,7 @@ export const CompactTimer: React.FC<CompactTimerProps> = ({
         )}
 
         {/* Transient Summary Overlay (when auto-skip/deferred without choices) */}
-        {showTransientSummary && !activeRewardSession && !showFocusPrompt && (
+        {!isStopwatchTimer && showTransientSummary && !activeRewardSession && !showFocusPrompt && (
           <motion.div
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
@@ -538,7 +601,7 @@ export const CompactTimer: React.FC<CompactTimerProps> = ({
         )}
 
         {/* Rest Over Prompt Overlay */}
-        {showFocusPrompt && (
+        {!isStopwatchTimer && showFocusPrompt && (
           <motion.div
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
@@ -672,31 +735,26 @@ export const CompactTimer: React.FC<CompactTimerProps> = ({
         <div className="flex flex-col items-center">
           <div 
             onClick={toggleTimer}
-            className="pip-time font-black font-mono tracking-tighter tabular-nums text-white cursor-pointer transition-colors"
-            title={isActive ? "Click to Pause" : "Click to Start"}
+            className={cn(
+              "pip-time font-black font-mono tracking-tighter tabular-nums text-white cursor-pointer transition-colors",
+              clockHasHours && "has-hours"
+            )}
+            title={isStopwatchResting ? "Click to Start Task" : isRestOvertime ? "Click to Start Focus" : stopwatchPaused ? "Click to Resume" : visuallyActive ? "Click to Pause" : "Click to Start"}
           >
-            {formatTime(displayTime)}
+            {clockText}
           </div>
           
           <div className={cn(
               "pip-status font-bold uppercase tracking-widest flex items-center gap-1",
-              isResting ? "text-emerald-500" : "text-indigo-400"
+              isResting ? "text-emerald-500" : stopwatchPaused ? "text-slate-400" : "text-indigo-400"
             )}>
             <TimerStatusWave
-              text={
-                isResting
-                  ? isActive
-                    ? 'Resting...'
-                    : 'Ready to Rest'
-                  : isActive
-                  ? 'Exploring...'
-                  : 'Ready to Delve'
-              }
-              icon={isResting ? 'coffee' : 'sword'}
-              isActive={isActive}
+              text={statusLongText}
+              icon={statusIcon}
+              isActive={visuallyActive || isRestOvertime || isStopwatchResting}
               iconClassName="pip-status-icon"
               longClassName="pip-status-long flex"
-              shortText={(isResting ? (isActive ? 'Resting...' : 'Ready to Rest') : (isActive ? 'Exploring...' : 'Ready to Delve')).replace('...', '')}
+              shortText={statusShortText}
             />
           </div>
         </div>
@@ -707,7 +765,7 @@ export const CompactTimer: React.FC<CompactTimerProps> = ({
             onClick={toggleTimer}
             className={cn(
               "pip-play-btn-minimal w-7 h-7 rounded-lg flex items-center justify-center transition-all cursor-pointer border active:scale-95 select-none",
-              isActive 
+              visuallyActive 
                 ? (isResting 
                     ? "bg-slate-800 text-emerald-400 border-emerald-500/40 hover:bg-slate-700" 
                     : "bg-slate-800 text-indigo-400 border-indigo-500/40 hover:bg-slate-700") 
@@ -715,9 +773,9 @@ export const CompactTimer: React.FC<CompactTimerProps> = ({
                     ? "bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500" 
                     : "bg-indigo-600 hover:bg-indigo-500 text-white border-indigo-500")
             )}
-            title={isActive ? "Pause" : "Start"}
+            title={isStopwatchResting ? "Start Task" : isRestOvertime ? "Start Focus" : visuallyActive ? "Pause" : stopwatchPaused ? "Resume" : "Start"}
           >
-            {isActive ? <Pause size={13} fill="currentColor" /> : <Play size={13} fill="currentColor" className="ml-0.5" />}
+            {visuallyActive ? <Pause size={13} fill="currentColor" /> : <Play size={13} fill="currentColor" className="ml-0.5" />}
           </button>
         </div>
 
@@ -734,21 +792,23 @@ export const CompactTimer: React.FC<CompactTimerProps> = ({
             <button
               onClick={skipSession}
               className="p-1.5 w-full flex justify-center bg-slate-900 text-slate-400 hover:text-white rounded-lg border border-slate-800 transition-all cursor-pointer"
-              title="Skip"
+              title={isStopwatchResting ? 'Finish Rest' : isRestOvertime ? 'Start Focus' : isStopwatchTimer ? 'Finish & Save' : 'Skip'}
+              aria-label={isStopwatchResting ? 'Finish Rest' : isRestOvertime ? 'Start Focus' : isStopwatchTimer ? 'Finish Session' : 'Skip'}
             >
-              <SkipForward size={14} />
+              {isStopwatchResting ? <Square size={14} fill="currentColor" /> : isRestOvertime ? <Play size={14} fill="currentColor" /> : isStopwatchTimer ? <Square size={14} fill="currentColor" /> : <SkipForward size={14} />}
             </button>
           </div>
           <button
             onClick={toggleTimer}
             className={cn(
               "h-8 w-full rounded-lg flex items-center justify-center transition-all cursor-pointer",
-              isActive 
+              visuallyActive 
                 ? (isResting ? "bg-slate-900 text-emerald-500 border border-emerald-500/50" : "bg-slate-900 text-indigo-400 border border-indigo-500/50") 
                 : (isResting ? "bg-emerald-600 hover:bg-emerald-500 text-white" : "bg-indigo-600 hover:bg-indigo-500 text-white")
             )}
+            title={isStopwatchResting ? "Start Task" : isRestOvertime ? "Start Focus" : visuallyActive ? "Pause" : stopwatchPaused ? "Resume" : "Start"}
           >
-            {isActive ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}
+            {visuallyActive ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}
           </button>
         </div>
 
@@ -844,19 +904,22 @@ export const CompactTimer: React.FC<CompactTimerProps> = ({
           onClick={toggleTimer}
           className={cn(
             "w-16 h-16 rounded-full flex items-center justify-center transition-all shadow-2xl shrink-0 outline-none cursor-pointer",
-            isActive 
+            visuallyActive 
               ? (isResting ? "bg-slate-900 text-emerald-500 border-2 border-emerald-500" : "bg-slate-900 text-indigo-500 border-2 border-indigo-500") 
               : (isResting ? "bg-emerald-600 text-white hover:bg-emerald-500" : "bg-indigo-600 text-white hover:bg-indigo-500")
           )}
+          title={isStopwatchResting ? "Start Task" : isRestOvertime ? "Start Focus" : visuallyActive ? "Pause" : stopwatchPaused ? "Resume" : "Start"}
+          aria-label={isStopwatchResting ? "Start Task" : isRestOvertime ? "Start Focus" : visuallyActive ? "Pause" : stopwatchPaused ? "Resume" : "Start"}
         >
-          {isActive ? <Pause size={28} fill="currentColor" /> : <Play size={28} fill="currentColor" className="ml-1" />}
+          {visuallyActive ? <Pause size={28} fill="currentColor" /> : <Play size={28} fill="currentColor" className="ml-1" />}
         </button>
         <button
           onClick={skipSession}
           className="p-3 bg-slate-900 text-slate-400 hover:text-white rounded-full border border-slate-800 transition-all cursor-pointer"
-          title="Skip Session"
+          title={isStopwatchResting ? 'Finish Rest' : isRestOvertime ? 'Start Focus' : isStopwatchTimer ? 'Finish & Save' : 'Skip Session'}
+          aria-label={isStopwatchResting ? 'Finish Rest' : isRestOvertime ? 'Start Focus' : isStopwatchTimer ? 'Finish Session' : 'Skip Session'}
         >
-          <SkipForward size={20} />
+          {isStopwatchResting ? <Square size={20} fill="currentColor" /> : isRestOvertime ? <Play size={20} fill="currentColor" /> : isStopwatchTimer ? <Square size={20} fill="currentColor" /> : <SkipForward size={20} />}
         </button>
       </div>
 

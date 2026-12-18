@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { ShopItem } from '../../types';
 import { ShoppingBag, Coins } from 'lucide-react';
-import * as LucideIcons from 'lucide-react';
+import { LUCIDE_ICON_MAP } from '../icons/lucideIconMap';
 import { cn } from '../../lib/utils';
 import { SpinnerInput } from '../common/SpinnerInput';
 import { ConfirmModal } from '../modals/ConfirmModal';
@@ -129,7 +129,7 @@ export const ShopItemEditorModal: React.FC<ShopItemEditorModalProps> = ({
                   </label>
                   <div className="flex-1 grid grid-cols-6 gap-3 p-4 bg-slate-950/50 rounded-2xl border border-slate-800/50 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-800 min-h-[200px]">
                     {ICON_CHOICES.map(iconName => {
-                      const IconComponent = (LucideIcons as any)[iconName] || LucideIcons.ShoppingBag;
+                      const IconComponent = LUCIDE_ICON_MAP[iconName] || ShoppingBag;
                       const isSelected = (item.icon || 'ShoppingBag') === iconName;
                       return (
                         <button

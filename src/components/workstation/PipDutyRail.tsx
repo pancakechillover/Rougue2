@@ -102,6 +102,22 @@ export const PipDutyRail: React.FC<PipDutyRailProps> = ({
     };
   }, [pipWindow, threshold, railWidth]);
 
+  // Re-apply the offset whenever the timer root mounts or swaps (Countdown <-> Stopwatch),
+  // including when a preloaded timer chunk resolves after the rail itself mounted.
+  useEffect(() => {
+    if (!pipWindow) return;
+    const apply = () => {
+      const container = pipWindow.document.querySelector<HTMLElement>('.pip-container');
+      if (!container) return;
+      container.style.width = wide ? `calc(100dvw - ${railWidth}px)` : '';
+      container.style.marginLeft = wide ? `${railWidth}px` : '';
+    };
+    apply();
+    const observer = new MutationObserver(apply);
+    observer.observe(pipWindow.document.body, { childList: true });
+    return () => observer.disconnect();
+  }, [wide, pipWindow, railWidth]);
+
   if (!pipWindow) return <>{children}</>;
 
   const rail: ReactNode = (

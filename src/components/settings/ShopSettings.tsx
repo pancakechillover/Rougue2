@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ShopItem } from '../../types';
 import { Plus, Trash2, Edit2, Coins, ShoppingBag } from 'lucide-react';
-import * as LucideIcons from 'lucide-react';
+import { LUCIDE_ICON_MAP } from '../icons/lucideIconMap';
 import { cn } from '../../lib/utils';
 import { ConfirmModal } from '../modals/ConfirmModal';
 import { ShopItemEditorModal } from '../shop/ShopItemEditorModal';
@@ -46,7 +46,7 @@ export const ShopSettings = ({ items, onUpdate }: { items: ShopItem[], onUpdate:
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {items.map(item => {
-            const IconComp = (item.icon && (LucideIcons as any)[item.icon]) ? (LucideIcons as any)[item.icon] : LucideIcons.ShoppingBag;
+            const IconComp = (item.icon && LUCIDE_ICON_MAP[item.icon]) || ShoppingBag;
             return (
             <div key={item.id} className="p-4 bg-slate-900 border border-slate-800 rounded-xl flex items-center justify-between group">
               <div className="flex items-start gap-4">
