@@ -100,12 +100,6 @@ export const TimerSettings: React.FC<TimerSettingsProps> = ({
     (p) => p.focus === focusDuration && p.rest === restDuration
   );
 
-  const activeCategories = useMemo(
-    () => categories.filter((c) => !c.archived).sort((a, b) => a.order - b.order),
-    [categories]
-  );
-  const activeTags = useMemo(() => tags.filter((t) => !t.archived), [tags]);
-
   const boundDungeon = useMemo(() => {
     if (isCountdown) {
       return currentDungeon || null;
@@ -136,20 +130,18 @@ export const TimerSettings: React.FC<TimerSettingsProps> = ({
       boundId,
       dungeons,
       majorDungeons,
-      activeTags,
-      activeCategories
+      tags,
+      categories
     );
-  }, [boundId, dungeons, majorDungeons, activeTags, activeCategories]);
+  }, [boundId, dungeons, majorDungeons, tags, categories]);
 
-  const effectiveCategoryId = boundId
-    ? stopwatch.categoryId ?? boundResolved?.categoryId ?? null
-    : stopwatch.categoryId;
-  const effectiveTagId = boundId
-    ? stopwatch.tagId ?? boundResolved?.tagId
-    : stopwatch.tagId;
+  // A bound task's own effective tag is authoritative; stopwatch metadata is
+  // only the manual selection for unbound/free activities.
+  const effectiveCategoryId = boundId ? (boundResolved?.categoryId ?? null) : stopwatch.categoryId;
+  const effectiveTagId = boundId ? boundResolved?.tagId : stopwatch.tagId;
 
-  const selectedCategory = activeCategories.find((c) => c.id === effectiveCategoryId) || null;
-  const selectedTag = activeTags.find((t) => t.id === effectiveTagId) || null;
+  const selectedCategory = categories.find((c) => c.id === effectiveCategoryId) || null;
+  const selectedTag = tags.find((t) => t.id === effectiveTagId) || null;
   const catStyle = selectedCategory ? TAG_COLOR_STYLES[selectedCategory.color] : null;
   const tagStyle = selectedTag ? TAG_COLOR_STYLES[selectedTag.color] : null;
 
@@ -161,6 +153,9 @@ export const TimerSettings: React.FC<TimerSettingsProps> = ({
   const handleActivityChange = (val: string) => {
     if (boundId) {
       onSelectExpedition(null);
+      setStudyNote(val);
+      patchStopwatch({ expeditionId: null, event: val, categoryId: null, tagId: undefined });
+      return;
     }
     setStudyNote(val);
     patchStopwatch({ expeditionId: null, event: val });
@@ -170,9 +165,12 @@ export const TimerSettings: React.FC<TimerSettingsProps> = ({
     const hadContent = displayedActivityValue.length > 0 || Boolean(boundId);
     if (boundId) {
       onSelectExpedition(null);
+      setStudyNote('');
+      patchStopwatch({ expeditionId: null, event: '', categoryId: null, tagId: undefined });
+    } else {
+      setStudyNote('');
+      patchStopwatch({ expeditionId: null, event: '' });
     }
-    setStudyNote('');
-    patchStopwatch({ expeditionId: null, event: '' });
     if (!hadContent) {
       activityInputRef.current?.blur();
       setIsActivityFocused(false);
@@ -182,7 +180,11 @@ export const TimerSettings: React.FC<TimerSettingsProps> = ({
   const handleSelectExpeditionItem = (selection: ExpeditionSelection) => {
     if (!selection.id) {
       onSelectExpedition(null);
-      patchStopwatch({ expeditionId: null });
+      patchStopwatch(
+        boundId
+          ? { expeditionId: null, categoryId: null, tagId: undefined }
+          : { expeditionId: null }
+      );
       return;
     }
     const dungeonId = selection.id;
@@ -192,8 +194,8 @@ export const TimerSettings: React.FC<TimerSettingsProps> = ({
       dungeonId,
       dungeons,
       majorDungeons,
-      activeTags,
-      activeCategories
+      tags,
+      categories
     );
     patchStopwatch({
       expeditionId: dungeonId,
@@ -212,11 +214,9 @@ export const TimerSettings: React.FC<TimerSettingsProps> = ({
   }) => {
     patchStopwatch({ categoryId, tagId });
     if (boundId) {
-      if (tagId) {
-        onBindTagToExpedition?.(boundId, tagId);
-      } else if (categoryId === null) {
-        onBindTagToExpedition?.(boundId, undefined);
-      }
+      // The task's single tag represents the selection: the chosen tag, the
+      // level-1 category id when only a category is picked, or cleared for None.
+      onBindTagToExpedition?.(boundId, tagId ?? categoryId ?? undefined);
     }
   };
 

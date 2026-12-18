@@ -18,12 +18,11 @@ import { AppIcon } from './components/icons/AppIcon';
 import { TimelineIcon } from './components/icons/TimelineIcon';
 import { HeaderTimerBar } from './components/ledger/HeaderTimerBar';
 import {
-  buildPointIso,
+  applyStartOfDaySleepEntry,
   generateLedgerId,
   getActiveLedgerCategories,
   getSettlementDayStartHour,
-  insertPointEntry,
-  LEDGER_CAT_IDS,
+  getSleepCategoryId,
   resolveTagAndCategoryFromDungeon,
   sortLedgerEntries,
 } from './lib/ledgerUtils';
@@ -1787,6 +1786,47 @@ function App() {
     [state.ledgerCategories]
   );
 
+  // The active task (`currentDungeonId`) is the single source of truth for
+  // timer tag/category metadata in both timer modes. Countdown reads the task
+  // directly, while Stopwatch, Header/Timer Settings and PiP read the stopwatch
+  // draft, so mirror the task's resolved binding into the draft here. Clearing
+  // the active task also clears task-derived metadata instead of leaking the
+  // previous task's category/tag into unbound sessions.
+  useEffect(() => {
+    const store = useTimerStore.getState();
+    const activeId = state.currentDungeonId || null;
+    const sw = store.stopwatch;
+    const swExpId = sw.expeditionId || null;
+    if (!activeId) {
+      if (swExpId) {
+        store.patchStopwatch({ expeditionId: null, categoryId: null, tagId: undefined });
+      }
+      return;
+    }
+    const resolved = resolveTagAndCategoryFromDungeon(
+      activeId,
+      dungeons,
+      majorDungeons,
+      state.tags || [],
+      ledgerCategories
+    );
+    const nextCategoryId = resolved.categoryId ?? null;
+    const nextTagId = resolved.tagId;
+    if (
+      swExpId === activeId &&
+      (sw.categoryId ?? null) === nextCategoryId &&
+      sw.tagId === nextTagId
+    ) {
+      return;
+    }
+    store.patchStopwatch({
+      expeditionId: activeId,
+      ...(swExpId !== activeId ? { event: '' } : {}),
+      categoryId: nextCategoryId,
+      tagId: nextTagId,
+    });
+  }, [state.currentDungeonId, state.tags, dungeons, majorDungeons, ledgerCategories]);
+
   const appendLedgerSegment = useCallback(
     (entry: {
       startMs: number;
@@ -1867,6 +1907,19 @@ function App() {
       const expId = sw.expeditionId || null;
       const dungeon = expId ? dungeons.find((d) => d.id === expId) : null;
       const majorDungeon = !dungeon && expId ? majorDungeons.find((m) => m.id === expId) : null;
+      const boundResolved = expId
+        ? resolveTagAndCategoryFromDungeon(
+            expId,
+            dungeons,
+            majorDungeons,
+            state.tags || [],
+            ledgerCategories
+          )
+        : null;
+      const ledgerCategoryId = expId
+        ? (boundResolved?.categoryId ?? sw.categoryId ?? null)
+        : (sw.categoryId ?? null);
+      const ledgerTagId = expId ? boundResolved?.tagId : sw.tagId;
       const customEvent = sw.event.trim();
       const eventLabel = dungeon?.name || majorDungeon?.name || customEvent || 'Untitled Activity';
       const sessionNote =
@@ -1911,7 +1964,9 @@ function App() {
           {
             source: 'stopwatch',
             activityName: customEvent || undefined,
-            extraTagIds: sw.tagId ? [sw.tagId] : undefined,
+            // Bound tasks use their effective tag inside completeSession; only
+            // unbound stopwatch sessions use the manual draft tag.
+            extraTagIds: expId ? undefined : (sw.tagId ? [sw.tagId] : undefined),
             skipRewards: !expId,
           }
         );
@@ -1921,8 +1976,8 @@ function App() {
           startMs,
           endMs,
           event: eventLabel,
-          categoryId: sw.categoryId,
-          tagId: sw.tagId,
+          categoryId: ledgerCategoryId,
+          tagId: ledgerTagId,
           dungeonId: expId || undefined,
           goal: notes.goal,
           note: notes.think,
@@ -1933,7 +1988,7 @@ function App() {
         });
       }
     },
-    [dungeons, majorDungeons, state, completeSession, appendLedgerSegment]
+    [dungeons, majorDungeons, state, ledgerCategories, completeSession, appendLedgerSegment]
   );
 
   const handleStartStopwatch = useCallback(() => {
@@ -2151,12 +2206,17 @@ function App() {
       const store = useTimerStore.getState();
       const notes = store.sessionNotes;
       const customNote = store.studyNote.trim() || store.stopwatch.event.trim();
+      const isBound = Boolean(dungeonId);
+      const ledgerCategoryId = isBound
+        ? resolved.categoryId
+        : (store.stopwatch.categoryId ?? resolved.categoryId ?? null);
+      const ledgerTagId = isBound ? resolved.tagId : (store.stopwatch.tagId ?? resolved.tagId);
       appendLedgerSegment({
         startMs,
         endMs,
         event: dungeon?.name || customNote || 'Countdown Focus',
-        categoryId: store.stopwatch.categoryId ?? resolved.categoryId ?? null,
-        tagId: store.stopwatch.tagId ?? resolved.tagId,
+        categoryId: ledgerCategoryId,
+        tagId: ledgerTagId,
         dungeonId,
         goal: notes.goal,
         note: notes.think,
@@ -2203,6 +2263,7 @@ function App() {
           .filter(Boolean)
           .join(' · ') || undefined;
 
+      const manualTagId = dungeonId ? undefined : store.stopwatch.tagId;
       const sess = completeSession(
         dungeonId,
         focusMins,
@@ -2214,7 +2275,10 @@ function App() {
         startMs,
         resolvedLocation,
         sessionNote,
-        { source: 'countdown' }
+        {
+          source: 'countdown',
+          extraTagIds: manualTagId ? [manualTagId] : undefined,
+        }
       );
       if (sess) {
         logCountdownSessionToLedger(sess, { keepNotes: true });
@@ -3222,6 +3286,8 @@ function App() {
                 setState={setState}
                 dungeons={dungeons}
                 majorDungeons={majorDungeons}
+                setDungeons={setDungeons}
+                setMajorDungeons={setMajorDungeons}
                 onResumeEntry={(entry) => {
                   handleSwitchStopwatch({
                     event: entry.event,
@@ -3331,43 +3397,16 @@ function App() {
                   setState(s => {
                     let nextLedger = s.ledgerEntries || [];
                     const dayStartHr = getSettlementDayStartHour(s.timeSettings);
-                    const hasTodayWake = nextLedger.some(
-                      (e) => e.settlementDate === dateStr && e.source === 'point'
-                    );
-                    if (!isNoSleep && wakeTime && !hasTodayWake) {
-                      const wakeIso = buildPointIso(dateStr, wakeTime, undefined, dayStartHr);
-                      // Close any open sleep entry from last night or insert sleep block if sleepTime provided
-                      const openSleepIdx = nextLedger.findIndex(
-                        (e) => e.categoryId === LEDGER_CAT_IDS.sleep && !e.endedAt
-                      );
-                      if (openSleepIdx >= 0) {
-                        nextLedger = nextLedger.map((e, idx) =>
-                          idx === openSleepIdx ? { ...e, endedAt: wakeIso } : e
-                        );
-                      } else if (sleepTime && sleepDurationMin > 0) {
-                        const wakeMs = new Date(wakeIso).getTime();
-                        const sleepStartIso = new Date(wakeMs - sleepDurationMin * 60_000).toISOString();
-                        nextLedger = sortLedgerEntries([
-                          ...nextLedger,
-                          {
-                            id: generateLedgerId('slp'),
-                            settlementDate: dateStr,
-                            startedAt: sleepStartIso,
-                            endedAt: wakeIso,
-                            event: 'Sleep',
-                            categoryId: LEDGER_CAT_IDS.sleep,
-                            source: 'point',
-                          },
-                        ]);
-                      }
-                      // Drop today's first wake anchor so the day's chain begins cleanly
-                      nextLedger = insertPointEntry(nextLedger, {
-                        settlementDate: dateStr,
-                        startedAt: wakeIso,
-                        event: 'Wake up',
-                        categoryId: LEDGER_CAT_IDS.life,
-                        source: 'point',
-                      }).entries;
+                    const sleepCategoryId = getSleepCategoryId(getActiveLedgerCategories(s));
+                    if (!isNoSleep && wakeTime) {
+                      nextLedger = applyStartOfDaySleepEntry(nextLedger, {
+                        dateStr,
+                        wakeTime,
+                        sleepTime,
+                        sleepDurationMin,
+                        dayStartHour: dayStartHr,
+                        sleepCategoryId,
+                      });
                     }
                     return {
                       ...s,

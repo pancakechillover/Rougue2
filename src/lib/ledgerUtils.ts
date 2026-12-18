@@ -163,6 +163,20 @@ export function getActiveLedgerCategories(state: Pick<AppState, 'ledgerCategorie
 }
 
 /**
+ * Resolves the category that should receive sleep blocks. The built-in id is
+ * only a fallback: users can rename/restyle the Sleep category, and a custom
+ * category flagged as Sleep must win over the legacy id.
+ */
+export function getSleepCategoryId(categories?: LedgerCategory[]): string {
+  const list = Array.isArray(categories) ? categories : [];
+  return (
+    list.find((c) => c && c.isSleep && !c.archived)?.id ||
+    list.find((c) => c && c.isSleep)?.id ||
+    LEDGER_CAT_IDS.sleep
+  );
+}
+
+/**
  * Seeds the initial 7 Ledger categories and starter linked tags once without
  * clobbering any user-created tags or future edits/deletions.
  */
@@ -304,18 +318,35 @@ export function resolveTagAndCategoryFromDungeon(
   tags: Tag[],
   categories: LedgerCategory[]
 ): { tagId?: string; categoryId: string | null } {
+  const safeCategories = Array.isArray(categories) ? categories : [];
   const tagIds = getEffectiveDungeonTagIds(dungeonId, dungeons, majorDungeons);
   const firstTagId = tagIds[0];
   if (firstTagId) {
+    // Explicit references keep resolving even when a category or tag was
+    // archived, otherwise historical sessions/ledger entries silently fall
+    // back to Work.
+    const levelOneCat = safeCategories.find((c) => c.id === firstTagId);
+    if (levelOneCat) {
+      return { categoryId: levelOneCat.id };
+    }
     const tag = tags.find((t) => t.id === firstTagId);
     if (tag) {
-      const cat = tag.categoryId && categories.some((c) => c.id === tag.categoryId && !c.archived)
-        ? tag.categoryId
+      const cat = tag.categoryId
+        ? safeCategories.find((c) => c.id === tag.categoryId)?.id ?? null
         : null;
-      return { tagId: tag.id, categoryId: cat || LEDGER_CAT_IDS.work };
+      const fallbackCat =
+        safeCategories.find((c) => c.id === LEDGER_CAT_IDS.work && !c.archived) ||
+        safeCategories.find((c) => !c.archived) ||
+        safeCategories.find((c) => c.id === LEDGER_CAT_IDS.work) ||
+        safeCategories[0];
+      return { tagId: tag.id, categoryId: cat || fallbackCat?.id || null };
     }
   }
-  const workCat = categories.find((c) => c.id === LEDGER_CAT_IDS.work && !c.archived) || categories[0];
+  const workCat =
+    safeCategories.find((c) => c.id === LEDGER_CAT_IDS.work && !c.archived) ||
+    safeCategories.find((c) => !c.archived) ||
+    safeCategories.find((c) => c.id === LEDGER_CAT_IDS.work) ||
+    safeCategories[0];
   return { categoryId: workCat ? workCat.id : null };
 }
 
@@ -405,6 +436,59 @@ export function sortLedgerEntries(entries: LedgerEntry[]): LedgerEntry[] {
     if (diff !== 0) return diff;
     return a.id.localeCompare(b.id);
   });
+}
+
+/**
+ * Start of Day sleep reconciliation:
+ * - closes an open sleep block at the recorded wake time;
+ * - otherwise inserts a Sleep block from the recorded sleep duration unless
+ *   this settlement day already has a closed Sleep block.
+ * Non-sleep point entries on the same day never suppress sleep recording.
+ */
+export function applyStartOfDaySleepEntry(
+  entries: LedgerEntry[],
+  params: {
+    dateStr: string;
+    wakeTime: string;
+    sleepTime?: string;
+    sleepDurationMin: number;
+    dayStartHour: number;
+    sleepCategoryId: string;
+  }
+): LedgerEntry[] {
+  const { dateStr, wakeTime, sleepTime, sleepDurationMin, dayStartHour, sleepCategoryId } = params;
+  if (!wakeTime) return entries;
+
+  const wakeIso = buildPointIso(dateStr, wakeTime, undefined, dayStartHour);
+  const openSleepIdx = entries.findIndex(
+    (e) => e.categoryId === sleepCategoryId && !e.endedAt
+  );
+  if (openSleepIdx >= 0) {
+    return entries.map((e, idx) =>
+      idx === openSleepIdx ? { ...e, endedAt: wakeIso } : e
+    );
+  }
+
+  if (!sleepTime || sleepDurationMin <= 0) return entries;
+  const hasSleepBlockForDay = entries.some(
+    (e) => e.categoryId === sleepCategoryId && e.settlementDate === dateStr
+  );
+  if (hasSleepBlockForDay) return entries;
+
+  const wakeMs = new Date(wakeIso).getTime();
+  const sleepStartIso = new Date(wakeMs - sleepDurationMin * 60_000).toISOString();
+  return sortLedgerEntries([
+    ...entries,
+    {
+      id: generateLedgerId('slp'),
+      settlementDate: dateStr,
+      startedAt: sleepStartIso,
+      endedAt: wakeIso,
+      event: 'Sleep',
+      categoryId: sleepCategoryId,
+      source: 'point',
+    },
+  ]);
 }
 
 /**

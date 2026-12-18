@@ -1,4 +1,4 @@
-import type { TagColor, Dungeon, MajorDungeon, StudySession, TodayTodo } from '../types';
+import type { TagColor, Dungeon, MajorDungeon, StudySession, TodayTodo, Tag, LedgerCategory } from '../types';
 
 export const TAG_COLORS: TagColor[] = [
   'teal',
@@ -100,9 +100,42 @@ export const TAG_COLOR_STYLES: Record<
 export const generateTagId = () =>
   `tag_${Math.random().toString(36).substring(2, 9)}_${Date.now().toString(36).slice(-3)}`;
 
+export interface TagNode extends Tag {
+  /** True when this node is a level-1 LedgerCategory rather than a level-2 Tag. */
+  isCategory?: boolean;
+}
+
 /**
- * Returns the inherited tag IDs from ancestors (MajorDungeon and parent Dungeons)
- * for a given parentId.
+ * Unified view of both taxonomy levels as assignable tag nodes: level-1
+ * categories first, then level-2 tags. Category nodes point categoryId at
+ * themselves so existing tag -> category resolvers keep working.
+ */
+export function buildTagNodes(tags: Tag[] = [], categories: LedgerCategory[] = []): TagNode[] {
+  const safeCats = (Array.isArray(categories) ? categories : [])
+    .filter((c): c is LedgerCategory => Boolean(c && typeof c === 'object' && typeof c.id === 'string' && typeof c.name === 'string'))
+    .map((c) => ({
+      id: c.id,
+      name: c.name,
+      color: c.color,
+      archived: c.archived,
+      categoryId: c.id,
+      isCategory: true,
+    }));
+  const safeTags = (Array.isArray(tags) ? tags : [])
+    .filter((t): t is Tag => Boolean(t && typeof t === 'object' && typeof t.id === 'string' && typeof t.name === 'string'))
+    .map((t) => ({ ...t, isCategory: false }));
+  return [...safeCats, ...safeTags];
+}
+
+const firstTagRef = (refs?: string[]): string | null => {
+  if (!Array.isArray(refs)) return null;
+  const found = refs.find((id): id is string => typeof id === 'string' && id.length > 0);
+  return found || null;
+};
+
+/**
+ * Returns the inherited tag ref from the nearest ancestor that carries one.
+ * At most one ref is returned so an unconfigured leaf stays single-tagged.
  */
 export function getInheritedTagIds(
   parentId: string | undefined,
@@ -110,7 +143,6 @@ export function getInheritedTagIds(
   majorDungeons: MajorDungeon[]
 ): string[] {
   if (!parentId) return [];
-  const inherited = new Set<string>();
   const visited = new Set<string>();
 
   let currId: string | undefined = parentId;
@@ -118,23 +150,23 @@ export function getInheritedTagIds(
     visited.add(currId);
     const parentSub = dungeons.find((d) => d.id === currId);
     if (parentSub) {
-      (parentSub.tags || []).forEach((tId) => inherited.add(tId));
+      const own = firstTagRef(parentSub.tags);
+      if (own) return [own];
       currId = parentSub.parentId;
     } else {
       const parentMajor = majorDungeons.find((m) => m.id === currId);
-      if (parentMajor) {
-        (parentMajor.tags || []).forEach((tId) => inherited.add(tId));
-      }
-      break;
+      const own = parentMajor ? firstTagRef(parentMajor.tags) : null;
+      return own ? [own] : [];
     }
   }
 
-  return Array.from(inherited);
+  return [];
 }
 
 /**
- * Returns all effective tag IDs (both own tags and inherited ancestor tags)
- * for a given Dungeon ID or MajorDungeon ID.
+ * Returns the effective tag ref for a Dungeon ID or MajorDungeon ID: its own
+ * tag overrides any inherited one; without one it inherits the nearest
+ * ancestor's tag. Always at most one id.
  */
 export function getEffectiveDungeonTagIds(
   dungeonId: string | null | undefined,
@@ -145,15 +177,16 @@ export function getEffectiveDungeonTagIds(
 
   const major = majorDungeons.find((m) => m.id === dungeonId);
   if (major) {
-    return Array.from(new Set(major.tags || []));
+    const own = firstTagRef(major.tags);
+    return own ? [own] : [];
   }
 
   const sub = dungeons.find((d) => d.id === dungeonId);
   if (!sub) return [];
 
-  const ownTags = sub.tags || [];
-  const inherited = getInheritedTagIds(sub.parentId, dungeons, majorDungeons);
-  return Array.from(new Set([...ownTags, ...inherited]));
+  const own = firstTagRef(sub.tags);
+  if (own) return [own];
+  return getInheritedTagIds(sub.parentId, dungeons, majorDungeons);
 }
 
 /**
@@ -185,18 +218,18 @@ export function getSessionEffectiveTagIds(
 }
 
 /**
- * Returns the effective tag IDs for a TodayTodo item (own tags + linked dungeon tags).
+ * Returns the effective tag ref for a TodayTodo item — its own tag overrides
+ * the linked dungeon's tag; at most one id.
  */
 export function getTodoEffectiveTagIds(
   todo: TodayTodo,
   dungeons: Dungeon[],
   majorDungeons: MajorDungeon[]
 ): string[] {
-  const own = todo.tags || [];
-  const fromDungeon = todo.dungeonId
-    ? getEffectiveDungeonTagIds(todo.dungeonId, dungeons, majorDungeons)
-    : [];
-  return Array.from(new Set([...fromDungeon, ...own]));
+  const own = firstTagRef(todo.tags);
+  if (own) return [own];
+  if (!todo.dungeonId) return [];
+  return getEffectiveDungeonTagIds(todo.dungeonId, dungeons, majorDungeons);
 }
 
 /**

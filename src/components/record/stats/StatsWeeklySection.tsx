@@ -18,6 +18,7 @@ import { DatePicker } from '../../common/DatePicker';
 import { StatsOverviewCards } from './StatsOverviewCards';
 import { PopoverPortal } from '../../common/PopoverPortal';
 import { resolveChartPoint, useAnchoredPopover } from '../../../hooks/useAnchoredPopover';
+import { buildTagNodes } from '../../../lib/tags';
 import { ChartLayerFilterDropdown, DEFAULT_CHART_LAYERS } from './ChartLayerFilterDropdown';
 
 interface StatsWeeklySectionProps {
@@ -166,7 +167,7 @@ export const StatsWeeklySection: React.FC<StatsWeeklySectionProps> = ({
             onChange={handleLayersChange}
             weekMode={weeklyMode}
             onWeekModeChange={setWeeklyMode}
-            tags={state.tags || []}
+            tags={buildTagNodes(state.tags || [], state.ledgerCategories || [])}
             selectedTagIds={weeklySelectedTagIds}
             onSelectedTagIdsChange={setWeeklySelectedTagIds}
             title="Weekly View & Layers"

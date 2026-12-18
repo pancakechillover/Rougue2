@@ -24,14 +24,18 @@ import { TimelineIcon } from '../icons/TimelineIcon';
 import type {
   AppState,
   Dungeon,
+  LedgerCategory,
   LedgerEntry,
   MajorDungeon,
+  Tag,
 } from '../../types';
 import { PageHeader } from '../common/PageHeader';
 import { DatePicker } from '../common/DatePicker';
 import { PopoverPortal } from '../common/PopoverPortal';
 import { DurationText } from '../common/DurationText';
 import { TAG_COLOR_STYLES } from '../../lib/tags';
+import { computeTagUsage, createTagRegistryMigrator } from '../../lib/tagRegistry';
+import { useTimerStore } from '../../hooks/useTimerStore';
 import {
   buildPointIso,
   computeDayLedgerStats,
@@ -63,8 +67,8 @@ import { LedgerCalendarView } from './LedgerCalendarView';
 import type { AnalyticsRangeKey } from './LedgerAnalyticsPanel';
 import { createPreloadedComponent } from '../../lib/preloaded';
 
-const CategoryTagManagerModal = createPreloadedComponent<any>(() =>
-  import('./CategoryTagManagerModal').then((m) => ({ default: m.CategoryTagManagerModal }))
+const TagRegistryModal = createPreloadedComponent<any>(() =>
+  import('../common/TagRegistryModal').then((m) => ({ default: m.TagRegistryModal }))
 );
 const LedgerImportModal = createPreloadedComponent<any>(() =>
   import('./LedgerImportModal').then((m) => ({ default: m.LedgerImportModal }))
@@ -88,6 +92,8 @@ interface LedgerViewProps {
   setState: React.Dispatch<React.SetStateAction<AppState>>;
   dungeons: Dungeon[];
   majorDungeons: MajorDungeon[];
+  setDungeons?: React.Dispatch<React.SetStateAction<Dungeon[]>>;
+  setMajorDungeons?: React.Dispatch<React.SetStateAction<MajorDungeon[]>>;
   onResumeEntry?: (entry: {
     event: string;
     categoryId: string | null;
@@ -101,13 +107,15 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   setState,
   dungeons,
   majorDungeons,
+  setDungeons,
+  setMajorDungeons,
   onResumeEntry,
 }) => {
 
   useEffect(() => {
     LedgerAnalyticsPanel.preload();
     LedgerImportModal.preload();
-    CategoryTagManagerModal.preload();
+    TagRegistryModal.preload();
   }, []);
   const todayStr = useMemo(
     () => getSettlementDay(new Date(), state.timeSettings),
@@ -172,6 +180,18 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
 
   const catMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
   const tagMap = useMemo(() => new Map(tags.map((t) => [t.id, t])), [tags]);
+
+  const tagRegistryUsage = useMemo(
+    () => computeTagUsage({
+      majorDungeons,
+      dungeons,
+      todayTodos: state.todayTodos,
+      history: state.history,
+      ledgerEntries: state.ledgerEntries,
+      ledgerFavorites: state.ledgerFavorites,
+    }),
+    [majorDungeons, dungeons, state.todayTodos, state.history, state.ledgerEntries, state.ledgerFavorites]
+  );
   const dungeonNameMap = useMemo(() => {
     const map = new Map<string, string>();
     for (const d of dungeons) map.set(d.id, d.name);
@@ -267,6 +287,48 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
   const showToast = (msg: string) => {
     setToastMsg(msg);
     window.setTimeout(() => setToastMsg((cur) => (cur === msg ? null : cur)), 3200);
+  };
+
+  const handleSaveTagRegistry = (nextTags: Tag[], nextCategories: LedgerCategory[]) => {
+    const prevTags = (state.tags || []).filter(
+      (t): t is Tag => Boolean(t && typeof t === 'object' && typeof t.id === 'string' && typeof t.name === 'string')
+    );
+    const migrator = createTagRegistryMigrator({
+      prevTags,
+      prevCategories: categories,
+      nextTags,
+      nextCategories,
+    });
+
+    setMajorDungeons?.((prev) => migrator.migrateMajorDungeons(prev));
+    setDungeons?.((prev) => migrator.migrateDungeons(prev));
+    setState((prev) => ({
+      ...prev,
+      tags: nextTags,
+      ledgerCategories: nextCategories,
+      todayTodos: migrator.migrateTodayTodos(prev.todayTodos || []),
+      history: migrator.migrateHistory(prev.history || []),
+      ledgerEntries: migrator.migrateLedgerEntries(prev.ledgerEntries || []),
+      ledgerFavorites: migrator.migrateLedgerFavorites(prev.ledgerFavorites || []),
+      lastUpdated: new Date().toISOString(),
+    }));
+
+    const store = useTimerStore.getState();
+    const sw = store.stopwatch;
+    const migratedStopwatch = migrator.migrateStopwatch({
+      categoryId: sw.categoryId ?? null,
+      tagId: sw.tagId,
+    });
+    if (
+      migratedStopwatch.categoryId !== (sw.categoryId ?? null) ||
+      migratedStopwatch.tagId !== sw.tagId
+    ) {
+      store.patchStopwatch({
+        categoryId: migratedStopwatch.categoryId,
+        tagId: migratedStopwatch.tagId,
+      });
+    }
+    showToast('Saved tag registry.');
   };
 
   const updateEntries = (updater: (prev: LedgerEntry[]) => LedgerEntry[]) => {
@@ -1731,20 +1793,13 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
       {/* Lazy Modals */}
       <Suspense fallback={null}>
         {showCatManager && (
-          <CategoryTagManagerModal
+          <TagRegistryModal
             isOpen={showCatManager}
             onClose={() => setShowCatManager(false)}
             categories={categories}
             tags={state.tags || []}
-            onSave={(nextCats, nextTags) => {
-              setState((prev) => ({
-                ...prev,
-                ledgerCategories: nextCats,
-                tags: nextTags,
-                lastUpdated: new Date().toISOString(),
-              }));
-              showToast('Saved categories & linked tags.');
-            }}
+            usage={tagRegistryUsage}
+            onSave={handleSaveTagRegistry}
           />
         )}
 

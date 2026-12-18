@@ -1,33 +1,25 @@
 {
-  "version": "v1.2.0",
+  "version": "v1.3.3",
   "date": "2026-12-18",
   "latestRelease": {
-    "version": "v1.2.0",
+    "version": "v1.3.3",
     "date": "2026-12-18",
-    "time": "13:26:38",
-    "title": "Version 1.2.0 - Stopwatch, Flexible Rest & Speed Release",
+    "time": "18:44:46",
+    "title": "Version 1.3.3 - Sleep, Tag Migration and Export Fixes",
     "items": [
       {
-        "category": "Stopwatch",
-        "description": "Stopwatch PiP now shares the Pomodoro layout with Start / Pause / Resume and Finish in place of Skip, Timer Settings keeps only the Rest toggle, and Rest runs as an open-ended count-up until the next task starts."
+        "category": "Ledger",
+        "description": "Start of Day sleep reconciliation is no longer skipped because of unrelated point entries: an open Sleep entry is still closed at wake time, and a Sleep block is still created from the recorded duration unless that day already has a closed Sleep block."
       },
       {
-        "category": "Pomodoro",
-        "description": "Flexible Rest lets the Pomodoro rest countdown keep counting up as overtime after 00:00 until you start the next Focus."
+        "category": "Tag Registry",
+        "description": "Saving the Tag Registry now migrates the latest tasks, Agenda, sessions and Ledger through functional updates, so entries created while the modal was open are preserved. Archived categories and tags keep resolving for historical sessions and Ledger entries instead of falling back to Work."
       },
       {
-        "category": "Fullscreen & PiP",
-        "description": "Stopwatch and flexible rest work across fullscreen, Picture-in-Picture and the header timer bar with clear Resting / Overtime states and Start Task / Start Focus actions."
-      },
-      {
-        "category": "Performance",
-        "description": "Every route and panel is preloaded in parallel without spinner flashes, scrollbars auto-hide while idle, and Ctrl+S / Cmd+S saves from anywhere."
-      },
-      {
-        "category": "Fix",
-        "description": "Restored Vercel rewrite routing for push notification and sync API subpaths."
+        "category": "Expedition",
+        "description": "Markdown export and import now include level-1 category tags. The tag filter prunes removed or archived tags, and legacy tasks with multiple tag ids display only their first single-tag badge."
       }
     ]
   },
-  "timestamp": 1797571623526
+  "timestamp": 1797590786279
 }

@@ -12,13 +12,16 @@ import {
 } from 'lucide-react';
 import { PageHeader } from '../common/PageHeader';
 import { DungeonManager } from './DungeonManager';
-import { AppState, Dungeon, MajorDungeon, DungeonReward, Tag } from '../../types';
+import { AppState, Dungeon, MajorDungeon, DungeonReward, Tag, LedgerCategory } from '../../types';
 import { cn } from '../../lib/utils';
 import { exportExpeditionsToMarkdown, importExpeditionsFromMarkdown } from '../../lib/expeditionMarkdown';
 import { ImportExportModal } from './ImportExportModal';
-import { TagManagerModal } from '../common/TagBadge';
+import { TagRegistryModal } from '../common/TagRegistryModal';
+import { computeTagUsage, createTagRegistryMigrator } from '../../lib/tagRegistry';
+import { getActiveLedgerCategories } from '../../lib/ledgerUtils';
 import { getWorkstationLocations } from '../../lib/workstationUtils';
 import { setExpeditionViewPrefs, useExpeditionViewPrefs } from '../../hooks/useExpeditionViewPrefs';
+import { useTimerStore } from '../../hooks/useTimerStore';
 
 interface DungeonsViewProps {
   state: AppState;
@@ -106,19 +109,68 @@ export const DungeonsView: React.FC<DungeonsViewProps> = ({
     setState(prev => ({ ...prev, tags: clean }));
   }, [setState]);
 
-  const handleDeleteTag = React.useCallback((tagId: string) => {
-    setMajorDungeons(prev => prev.map(m => m.tags?.includes(tagId) ? { ...m, tags: m.tags.filter(t => t !== tagId) } : m));
-    setDungeons(prev => prev.map(d => d.tags?.includes(tagId) ? { ...d, tags: d.tags.filter(t => t !== tagId) } : d));
-    setState(prev => ({
+  const ledgerCategories = React.useMemo(
+    () => getActiveLedgerCategories({ ledgerCategories: state.ledgerCategories }),
+    [state.ledgerCategories]
+  );
+
+  const tagUsage = React.useMemo(
+    () => computeTagUsage({
+      majorDungeons,
+      dungeons,
+      todayTodos: state.todayTodos,
+      history: state.history,
+      ledgerEntries: state.ledgerEntries,
+      ledgerFavorites: state.ledgerFavorites,
+    }),
+    [majorDungeons, dungeons, state.todayTodos, state.history, state.ledgerEntries, state.ledgerFavorites]
+  );
+
+  const handleSaveTagRegistry = React.useCallback((nextTags: Tag[], nextCategories: LedgerCategory[]) => {
+    const prevTags = (state.tags || []).filter(
+      (t): t is Tag => Boolean(t && typeof t === 'object' && typeof t.id === 'string' && typeof t.name === 'string')
+    );
+    const migrator = createTagRegistryMigrator({
+      prevTags,
+      prevCategories: ledgerCategories,
+      nextTags,
+      nextCategories,
+    });
+
+    // Migrate whatever is in state at save time so entries, sessions or tasks
+    // created while the modal was open are preserved instead of overwritten
+    // by the snapshot captured when the modal opened.
+    setMajorDungeons((prev) => migrator.migrateMajorDungeons(prev));
+    setDungeons((prev) => migrator.migrateDungeons(prev));
+    setState((prev) => ({
       ...prev,
-      tags: (prev.tags || []).filter(t => Boolean(t && typeof t === 'object' && t.id && t.id !== tagId)),
-      todayTodos: (prev.todayTodos || []).map(t => t.tags?.includes(tagId) ? { ...t, tags: t.tags.filter(id => id !== tagId) } : t),
-      history: (prev.history || []).map(s => s.tags?.includes(tagId) ? { ...s, tags: s.tags.filter(id => id !== tagId) } : s)
+      tags: nextTags,
+      ledgerCategories: nextCategories,
+      todayTodos: migrator.migrateTodayTodos(prev.todayTodos || []),
+      history: migrator.migrateHistory(prev.history || []),
+      ledgerEntries: migrator.migrateLedgerEntries(prev.ledgerEntries || []),
+      ledgerFavorites: migrator.migrateLedgerFavorites(prev.ledgerFavorites || []),
     }));
-  }, [setMajorDungeons, setDungeons, setState]);
+
+    const store = useTimerStore.getState();
+    const sw = store.stopwatch;
+    const migratedStopwatch = migrator.migrateStopwatch({
+      categoryId: sw.categoryId ?? null,
+      tagId: sw.tagId,
+    });
+    if (
+      migratedStopwatch.categoryId !== (sw.categoryId ?? null) ||
+      migratedStopwatch.tagId !== sw.tagId
+    ) {
+      store.patchStopwatch({
+        categoryId: migratedStopwatch.categoryId,
+        tagId: migratedStopwatch.tagId,
+      });
+    }
+  }, [state.tags, ledgerCategories, setMajorDungeons, setDungeons, setState]);
 
   const handleImportExpeditions = (mdText: string) => {
-    const { majors: importedMajors, subs: importedSubs, updatedTags } = importExpeditionsFromMarkdown(mdText, state.tags || []);
+    const { majors: importedMajors, subs: importedSubs, updatedTags } = importExpeditionsFromMarkdown(mdText, state.tags || [], ledgerCategories);
     
     setMajorDungeons(prev => [...prev, ...importedMajors]);
     setDungeons(prev => [...prev, ...importedSubs]);
@@ -131,8 +183,8 @@ export const DungeonsView: React.FC<DungeonsViewProps> = ({
   );
 
   const exportText = React.useMemo(() => {
-    return exportExpeditionsToMarkdown(majorDungeons, dungeons, state.tags || []);
-  }, [majorDungeons, dungeons, state.tags, isImportExportOpen]);
+    return exportExpeditionsToMarkdown(majorDungeons, dungeons, state.tags || [], ledgerCategories);
+  }, [majorDungeons, dungeons, state.tags, ledgerCategories, isImportExportOpen]);
 
   // One spacing value for the whole page: PageHeader carries its own mb-8,
   // which stacked on top of the section gap and left 43px above the filter
@@ -305,6 +357,7 @@ export const DungeonsView: React.FC<DungeonsViewProps> = ({
           dungeons={dungeons}
           majorDungeons={majorDungeons}
           tags={state.tags || []}
+          categories={ledgerCategories}
           onUpdateTags={handleUpdateTags}
           onOpenTagManager={() => setIsTagManagerOpen(true)}
           currentDungeonId={state.currentDungeonId}
@@ -341,12 +394,13 @@ export const DungeonsView: React.FC<DungeonsViewProps> = ({
         exportData={exportText}
       />
 
-      <TagManagerModal
+      <TagRegistryModal
         isOpen={isTagManagerOpen}
         onClose={() => setIsTagManagerOpen(false)}
         tags={state.tags || []}
-        onUpdateTags={handleUpdateTags}
-        onDeleteTag={handleDeleteTag}
+        categories={ledgerCategories}
+        usage={tagUsage}
+        onSave={handleSaveTagRegistry}
       />
     </motion.div>
   );

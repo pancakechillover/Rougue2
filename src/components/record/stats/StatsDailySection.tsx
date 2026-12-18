@@ -25,6 +25,7 @@ import { DailyRecordCard } from './DailyRecordCard';
 import { ChartLayerFilterDropdown, DEFAULT_CHART_LAYERS } from './ChartLayerFilterDropdown';
 import { PopoverPortal } from '../../common/PopoverPortal';
 import { DurationText } from '../../common/DurationText';
+import { buildTagNodes } from '../../../lib/tags';
 
 /**
  * Frame of the daily-column hover card.
@@ -373,7 +374,7 @@ export const StatsDailySection: React.FC<StatsDailySectionProps> = ({
           <ChartLayerFilterDropdown
             layers={activeLayers}
             onChange={handleLayersChange}
-            tags={state.tags || []}
+            tags={buildTagNodes(state.tags || [], state.ledgerCategories || [])}
             selectedTagIds={dailySelectedTagIds}
             onSelectedTagIdsChange={setDailySelectedTagIds}
             title="Daily Chart Layers"

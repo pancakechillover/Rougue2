@@ -33,7 +33,7 @@ import type { BulkCreatePayload } from '../../lib/bulkSessions';
 import { DurationText } from '../common/DurationText';
 import { StopwatchPanel } from '../ledger/StopwatchPanel';
 import { getActiveLedgerCategories } from '../../lib/ledgerUtils';
-import { TAG_COLOR_STYLES } from '../../lib/tags';
+import { TAG_COLOR_STYLES, buildTagNodes } from '../../lib/tags';
 import { SessionNotesCard } from './SessionNotesCard';
 
 interface ExploreViewProps {
@@ -283,8 +283,10 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   );
 
   const stopwatchActiveTag = React.useMemo(
-    () => (stopwatch.tagId ? (state.tags || []).find((t) => t.id === stopwatch.tagId) || null : null),
-    [state.tags, stopwatch.tagId]
+    () => (stopwatch.tagId
+      ? buildTagNodes(state.tags || [], ledgerCategories).find((t) => t.id === stopwatch.tagId) || null
+      : null),
+    [state.tags, ledgerCategories, stopwatch.tagId]
   );
 
   const handleModeSwitch = React.useCallback(
@@ -480,6 +482,9 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
             ]
               .filter(Boolean)
               .join(' · ') || undefined;
+          const manualTagId = state.currentDungeonId
+            ? undefined
+            : useTimerStore.getState().stopwatch.tagId;
           const result = completeSession(
             state.currentDungeonId || null,
             duration,
@@ -495,6 +500,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
               source: 'countdown',
               endTimeMs,
               isLiveSession: true,
+              extraTagIds: manualTagId ? [manualTagId] : undefined,
             }
           );
           if (result) {

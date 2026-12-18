@@ -26,7 +26,7 @@ import { StatsTimeBreakdownSection } from './stats/StatsTimeBreakdownSection';
 import { SharedPopoverContent } from './stats/SharedPopoverContent';
 import { getAgendaDayStats } from '../../lib/agendaStats';
 import { DEFAULT_CHART_LAYERS } from './stats/ChartLayerFilterDropdown';
-import { getSessionEffectiveTagIds } from '../../lib/tags';
+import { buildTagNodes, getSessionEffectiveTagIds } from '../../lib/tags';
 import { getWorkstationLocations } from '../../lib/workstationUtils';
 import { getEffectiveTimerLocation } from '../../lib/timeBreakdownUtils';
 
@@ -167,6 +167,11 @@ export const Stats = React.memo<StatsProps>(({ state, setState, syncToCloud, sav
   const showTimeBreakdown =
     viewOpts.showTimeBreakdown ??
     (viewOpts.showTagTracker ?? viewOpts.showWorkstationTracker ?? true);
+
+  const tagNodes = useMemo(
+    () => buildTagNodes(state.tags || [], state.ledgerCategories || []),
+    [state.tags, state.ledgerCategories]
+  );
   
   const getInitialPeakDate = () => {
     // Single source of truth: today's settlement label decides the date to open on
@@ -1141,7 +1146,7 @@ export const Stats = React.memo<StatsProps>(({ state, setState, syncToCloud, sav
           }}
           dungeons={dungeons}
           majorDungeons={majorDungeons}
-          tags={state.tags || []}
+          tags={tagNodes}
           dateIndicators={dateIndicators}
         />
       )}
@@ -1300,7 +1305,7 @@ export const Stats = React.memo<StatsProps>(({ state, setState, syncToCloud, sav
           rewardPool={state.rewardPool || []}
           timeSettings={state.timeSettings}
           period={showDailySessionsPeriod}
-          tags={state.tags || []}
+          tags={tagNodes}
           onUpdateTags={(tags) => onUpdateState?.({ tags })}
           locations={getWorkstationLocations(state)}
           locationIcons={state.workstationLocationIcons}

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applyStartOfDaySleepEntry,
   buildInitialLedgerDefaults,
   buildPointIso,
   computeCategoryTagBreakdown,
@@ -187,4 +188,108 @@ test('parseLyubishevXlsxBuffer imports real v9 workbook cleanly when present', a
   assert.ok(preview.entries.length >= 346, `Expected >=346 entries, got ${preview.entries.length}`);
   const bd = computeCategoryTagBreakdown(preview.entries, ledgerCategories, tags);
   assert.ok(bd.awakeTotal > 14000, `Expected >14000 awake minutes, got ${bd.awakeTotal}`);
+});
+
+test('applyStartOfDaySleepEntry creates a Sleep block even when non-sleep point entries exist', () => {
+  const day = '2026-12-18';
+  const wakeIso = buildPointIso(day, '07:00', undefined, 4);
+  const existing = [
+    {
+      id: 'p1',
+      settlementDate: day,
+      startedAt: buildPointIso(day, '08:00', undefined, 4),
+      endedAt: buildPointIso(day, '08:30', undefined, 4),
+      event: 'Reading',
+      categoryId: 'cat_work',
+      source: 'point',
+    },
+  ] as any[];
+  const out = applyStartOfDaySleepEntry(existing, {
+    dateStr: day,
+    wakeTime: '07:00',
+    sleepTime: '23:30',
+    sleepDurationMin: 450,
+    dayStartHour: 4,
+    sleepCategoryId: 'cat_sleep',
+  });
+  assert.equal(out.length, 2);
+  const sleep = out.find((e) => e.event === 'Sleep');
+  assert.ok(sleep);
+  assert.equal(sleep.categoryId, 'cat_sleep');
+  assert.equal(sleep.settlementDate, day);
+  assert.equal(sleep.endedAt, wakeIso);
+  assert.equal(sleep.startedAt, new Date(new Date(wakeIso).getTime() - 450 * 60_000).toISOString());
+});
+
+test('applyStartOfDaySleepEntry closes an open Sleep entry at wake time', () => {
+  const day = '2026-12-18';
+  const wakeIso = buildPointIso(day, '07:10', undefined, 4);
+  const openSleep = {
+    id: 's-open',
+    settlementDate: '2026-12-17',
+    startedAt: '2026-12-17T15:30:00.000Z',
+    endedAt: undefined,
+    event: 'Sleep',
+    categoryId: 'cat_sleep',
+    source: 'timed',
+  } as any;
+  const out = applyStartOfDaySleepEntry([openSleep], {
+    dateStr: day,
+    wakeTime: '07:10',
+    sleepTime: '23:30',
+    sleepDurationMin: 450,
+    dayStartHour: 4,
+    sleepCategoryId: 'cat_sleep',
+  });
+  assert.equal(out.length, 1);
+  assert.equal(out[0].endedAt, wakeIso);
+  assert.equal(out[0].startedAt, openSleep.startedAt);
+});
+
+test('applyStartOfDaySleepEntry does not duplicate an existing Sleep block for the day', () => {
+  const day = '2026-12-18';
+  const existingSleep = {
+    id: 'slp-1',
+    settlementDate: day,
+    startedAt: '2026-12-17T15:00:00.000Z',
+    endedAt: buildPointIso(day, '07:00', undefined, 4),
+    event: 'Sleep',
+    categoryId: 'cat_sleep',
+    source: 'point',
+  } as any;
+  const out = applyStartOfDaySleepEntry([existingSleep], {
+    dateStr: day,
+    wakeTime: '07:30',
+    sleepTime: '23:00',
+    sleepDurationMin: 480,
+    dayStartHour: 4,
+    sleepCategoryId: 'cat_sleep',
+  });
+  assert.equal(out.length, 1);
+  assert.equal(out[0].id, 'slp-1');
+  assert.equal(out[0].endedAt, existingSleep.endedAt);
+});
+
+test('applyStartOfDaySleepEntry leaves entries untouched without sleep data', () => {
+  const day = '2026-12-18';
+  const existing = [
+    {
+      id: 'p1',
+      settlementDate: day,
+      startedAt: buildPointIso(day, '08:00', undefined, 4),
+      endedAt: buildPointIso(day, '09:00', undefined, 4),
+      event: 'Reading',
+      categoryId: 'cat_work',
+      source: 'point',
+    },
+  ] as any[];
+  const out = applyStartOfDaySleepEntry(existing, {
+    dateStr: day,
+    wakeTime: '07:00',
+    sleepTime: undefined,
+    sleepDurationMin: 0,
+    dayStartHour: 4,
+    sleepCategoryId: 'cat_sleep',
+  });
+  assert.equal(out, existing);
 });

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, Reorder, useDragControls } from 'motion/react';
-import { Dungeon, MajorDungeon, DungeonReward, Tag, TagColor } from '../../types';
+import { Dungeon, MajorDungeon, DungeonReward, Tag, TagColor, LedgerCategory } from '../../types';
 import { Plus, Target, Sword, CheckCircle2, ChevronRight, Trash2, ChevronDown, Gift, X, Edit2, Coins, Zap, Trophy, Square, CheckSquare, Archive, Search, Calendar, GripVertical, Scroll, RefreshCcw, PauseCircle, PlayCircle, ArrowUp, ArrowDown, ArrowUpToLine, Tags, FolderInput, MapPin } from 'lucide-react';
 import { RowActionsMenu } from './RowActionsMenu';
 import { cn, formatDuration, getDungeonHierarchyStats, getTierProgressColor, getSessionUnitMinutes, getDungeonTargetMinutes, getNextRoutineResetDate, isDungeonRoutinePaused } from '../../lib/utils';
@@ -12,7 +12,7 @@ import { DatePicker } from '../common/DatePicker';
 import { TagBadge, TagPicker } from '../common/TagBadge';
 import { LocationIcon } from '../workstation/LocationIcon';
 import { DEFAULT_WORKSTATION_LOCATIONS, getInheritedDungeonLocation } from '../../lib/workstationUtils';
-import { getInheritedTagIds, getEffectiveDungeonTagIds, canMoveSubDungeonToParent, generateTagId } from '../../lib/tags';
+import { buildTagNodes, getInheritedTagIds, getEffectiveDungeonTagIds, canMoveSubDungeonToParent, generateTagId } from '../../lib/tags';
 import { useExpeditionViewPrefs } from '../../hooks/useExpeditionViewPrefs';
 import { DurationText } from '../common/DurationText';
 import { format } from 'date-fns';
@@ -239,6 +239,7 @@ interface DungeonManagerProps {
   dungeons: Dungeon[];
   majorDungeons: MajorDungeon[];
   tags?: Tag[];
+  categories?: LedgerCategory[];
   onUpdateTags?: (tags: Tag[]) => void;
   onOpenTagManager?: () => void;
   currentDungeonId: string | null;
@@ -272,6 +273,7 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
   dungeons,
   majorDungeons,
   tags = [],
+  categories = [],
   onUpdateTags,
   onOpenTagManager,
   currentDungeonId,
@@ -341,7 +343,8 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
       /* storage disabled */
     }
   }, [expandedSubDungeons]);
-  const [filterTagId, setFilterTagId] = useState<string | null>(null);
+  const [filterTagIds, setFilterTagIds] = useState<string[]>([]);
+  const [filterUntagged, setFilterUntagged] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [batchActionMode, setBatchActionMode] = useState<'none' | 'tag' | 'move'>('none');
   const [modalConfig, setModalConfig] = useState<{
@@ -400,6 +403,28 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
     () => (Array.isArray(tags) ? tags : []).filter((t): t is Tag => Boolean(t && typeof t === 'object' && typeof t.id === 'string' && typeof t.name === 'string')),
     [tags]
   );
+
+  const tagNodes = React.useMemo(
+    () => buildTagNodes(validTags, categories),
+    [validTags, categories]
+  );
+
+  React.useEffect(() => {
+    const visibleIds = new Set(tagNodes.filter((t) => !t.archived).map((t) => t.id));
+    setFilterTagIds((prev) => {
+      const next = prev.filter((id) => visibleIds.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [tagNodes]);
+
+  const findFirstOwnTag = (ids?: string[]) => {
+    if (!Array.isArray(ids)) return null;
+    for (const id of ids) {
+      const node = tagNodes.find((t) => t.id === id);
+      if (node) return node;
+    }
+    return null;
+  };
 
   const handleCreateNewTag = (nameOrTag: string | Tag, color: TagColor = 'indigo'): Tag => {
     const newTag: Tag =
@@ -844,21 +869,16 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                       })()}
 
                       {(() => {
-                        // Only this task's own tags. The parent's tags used to be
-                        // repeated on every descendant as "inherited" chips, which
-                        // turned a list of five sub-tasks into five copies of the
-                        // same pill stacked down the column. The branch reads as
-                        // one group under the goal that carries the tag.
+                        // Only this task's own tag. Legacy tasks may still
+                        // carry several ids, but single-tag semantics display
+                        // only the first resolvable one (inherited tags are
+                        // not repeated down the branch).
                         if (hideTags) return null;
-                        const ownTagIds = sub.tags || [];
-                        if (ownTagIds.length === 0) return null;
+                        const ownTag = findFirstOwnTag(sub.tags);
+                        if (!ownTag) return null;
                         return (
                           <div className="flex flex-wrap items-center gap-1">
-                            {ownTagIds.map(tId => {
-                              const tagObj = validTags.find(t => t.id === tId);
-                              if (!tagObj) return null;
-                              return <TagBadge key={tId} tag={tagObj} size="xs" />;
-                            })}
+                            <TagBadge key={ownTag.id} tag={ownTag} size="xs" />
                           </div>
                         );
                       })()}
@@ -1049,21 +1069,37 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
       const activeList = majorDungeons.filter(
         m => m.status !== 'archived' && !(hideCompleted && m.status === 'completed')
       );
-      if (!filterTagId) return activeList;
+      if (filterTagIds.length === 0 && !filterUntagged) return activeList;
+      const belongsToMajor = (d: Dungeon, majorId: string): boolean => {
+        let curr: Dungeon | undefined = d;
+        const visited = new Set<string>();
+        while (curr?.parentId && !visited.has(curr.id)) {
+          visited.add(curr.id);
+          if (curr.parentId === majorId) return true;
+          curr = dungeons.find(p => p.id === curr?.parentId);
+        }
+        return false;
+      };
       return activeList.filter(m => {
-        if (m.tags?.includes(filterTagId)) return true;
-        // Check if any sub-dungeon under this major has the tag
-        return dungeons.some(d => {
-          const eff = getEffectiveDungeonTagIds(d.id, dungeons, majorDungeons);
-          if (!eff.includes(filterTagId)) return false;
-          // Walk up to root major
-          let curr: Dungeon | undefined = d;
-          while (curr?.parentId) {
-            if (curr.parentId === m.id) return true;
-            curr = dungeons.find(p => p.id === curr?.parentId);
-          }
-          return false;
-        });
+        const ownTagIds = getEffectiveDungeonTagIds(m.id, dungeons, majorDungeons);
+        if (filterTagIds.length > 0) {
+          if (ownTagIds.some(id => filterTagIds.includes(id))) return true;
+          const descendantMatch = dungeons.some(d => {
+            if (!belongsToMajor(d, m.id)) return false;
+            const eff = getEffectiveDungeonTagIds(d.id, dungeons, majorDungeons);
+            return eff.some(id => filterTagIds.includes(id));
+          });
+          if (descendantMatch) return true;
+        }
+        if (filterUntagged) {
+          const ownEff = getEffectiveDungeonTagIds(m.id, dungeons, majorDungeons);
+          if (ownEff.length === 0) return true;
+          return dungeons.some(d => {
+            if (!belongsToMajor(d, m.id)) return false;
+            return getEffectiveDungeonTagIds(d.id, dungeons, majorDungeons).length === 0;
+          });
+        }
+        return false;
       });
     }
     const filtered = majorDungeons.filter(m => m.status === 'archived');
@@ -1084,7 +1120,7 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
       
       return matchesSearch;
     });
-  }, [majorDungeons, dungeons, activeTab, archiveSearch, dateFilter, filterTagId, hideCompleted]);
+  }, [majorDungeons, dungeons, activeTab, archiveSearch, dateFilter, filterTagIds, filterUntagged, hideCompleted]);
 
   const validParentOptionsForSub = React.useMemo<ParentHierarchyOption[]>(() => {
     const activeMajors = majorDungeons.filter(m => m.status !== 'archived' && !m.isFinalized);
@@ -1504,7 +1540,8 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                   <TagPicker
                     compact
                     single
-                    tags={validTags}
+                    label="Tag"
+                    tags={tagNodes}
                     selectedTagIds={
                       isAddingMajor ? (newMajor.tags || []) :
                       isAddingSub ? (newSub.tags || []) :
@@ -1896,7 +1933,7 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
       )}
 
       {/* Tag Filter Bar — the filter itself is pointless once tags are hidden */}
-      {activeTab === 'active' && !hideTags && (validTags.filter(t => !t.archived).length > 0 || isEditMode) && (
+      {activeTab === 'active' && !hideTags && (tagNodes.filter(t => !t.archived).length > 0 || isEditMode || filterUntagged) && (
         <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900/40 border border-slate-800/60 rounded-2xl px-3.5 py-2.5">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 mr-1 flex items-center gap-1">
@@ -1905,25 +1942,38 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
             </span>
             <button
               type="button"
-              onClick={() => setFilterTagId(null)}
+              onClick={() => { setFilterTagIds([]); setFilterUntagged(false); }}
               className={cn(
                 "h-[26px] px-2.5 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-all border flex items-center shrink-0",
-                filterTagId === null
+                filterTagIds.length === 0 && !filterUntagged
                   ? "bg-indigo-500/20 text-indigo-300 border-indigo-500/40"
                   : "bg-slate-900/60 text-slate-400 border-slate-800 hover:text-slate-200"
               )}
             >
               All
             </button>
-            {validTags.filter(t => !t.archived).map(tag => (
+            {tagNodes.filter(t => !t.archived).map(tag => (
               <TagBadge
                 key={tag.id}
                 tag={tag}
                 size="sm"
-                selected={filterTagId === tag.id}
-                onClick={() => setFilterTagId(prev => prev === tag.id ? null : tag.id)}
+                selected={filterTagIds.includes(tag.id)}
+                onClick={() => setFilterTagIds(prev => prev.includes(tag.id) ? prev.filter(id => id !== tag.id) : [...prev, tag.id])}
               />
             ))}
+            <button
+              type="button"
+              onClick={() => setFilterUntagged(v => !v)}
+              title="Tasks with no tag (own or inherited)"
+              className={cn(
+                "h-[26px] px-2.5 rounded-lg text-[10px] font-bold transition-all border flex items-center gap-1 shrink-0",
+                filterUntagged
+                  ? "bg-indigo-500/25 text-white border-indigo-500 shadow-sm"
+                  : "bg-slate-900/60 text-slate-400 border-slate-800 border-dashed hover:text-slate-200"
+              )}
+            >
+              Untagged
+            </button>
           </div>
           {onOpenTagManager && (
             <button
@@ -2019,7 +2069,26 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
               <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mr-1">
                 Toggle Tag on Selected:
               </span>
-              {validTags.filter(t => !t.archived).map(tag => {
+              <button
+                type="button"
+                onClick={() => {
+                  selectedIds.forEach(id => {
+                    const m = majorDungeons.find(maj => maj.id === id);
+                    if (m) {
+                      onUpdateMajor(m.id, { tags: [] });
+                      return;
+                    }
+                    const s = dungeons.find(sub => sub.id === id);
+                    if (s) onUpdateSub(s.id, { tags: [] });
+                  });
+                }}
+                className="h-[26px] px-2.5 rounded-lg text-[10px] font-bold border border-slate-700 bg-slate-900/60 text-slate-300 hover:text-white hover:border-slate-600 flex items-center gap-1 transition-colors"
+                title="Remove all tags from selected items"
+              >
+                <X size={11} />
+                Clear Tag
+              </button>
+              {tagNodes.filter(t => !t.archived).map(tag => {
                 const allHaveTag = selectedIds.every(id => {
                   const m = majorDungeons.find(maj => maj.id === id);
                   if (m) return m.tags?.includes(tag.id);
@@ -2049,7 +2118,7 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                   />
                 );
               })}
-              {validTags.filter(t => !t.archived).length === 0 && (
+              {tagNodes.filter(t => !t.archived).length === 0 && (
                 <span className="text-xs text-slate-500 italic pr-1">No tags available. Create one in Manage Tags first.</span>
               )}
             </div>
@@ -2181,15 +2250,15 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                           <span>{major.deadline}</span>
                         </div>
                       )}
-                      {!hideTags && (major.tags || []).length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1">
-                          {(major.tags || []).map(tId => {
-                            const tagObj = validTags.find(t => t.id === tId);
-                            if (!tagObj) return null;
-                            return <TagBadge key={tId} tag={tagObj} size="xs" />;
-                          })}
-                        </div>
-                      )}
+                      {!hideTags && (() => {
+                        const majorTag = findFirstOwnTag(major.tags);
+                        if (!majorTag) return null;
+                        return (
+                          <div className="flex flex-wrap items-center gap-1">
+                            <TagBadge key={majorTag.id} tag={majorTag} size="xs" />
+                          </div>
+                        );
+                      })()}
                       {major.description && (
                          <p className="text-xs text-slate-400 font-medium italic mt-0.5 line-clamp-1 w-full pr-1">{major.description}</p>
                       )}

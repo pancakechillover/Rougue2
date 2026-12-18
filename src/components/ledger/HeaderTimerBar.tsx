@@ -128,12 +128,6 @@ export const HeaderTimerBar: React.FC<HeaderTimerBarProps> = ({
     return () => window.clearInterval(id);
   }, [stopwatch.isRunning, stopwatch.isPaused, stopwatch.segmentStartMs, stopwatch.pauseStartMs]);
 
-  const activeCategories = useMemo(
-    () => categories.filter((c) => !c.archived).sort((a, b) => a.order - b.order),
-    [categories]
-  );
-  const activeTags = useMemo(() => tags.filter((t) => !t.archived), [tags]);
-
   // Active Expedition: Countdown uses currentDungeon; Stopwatch uses stopwatch.expeditionId
   const boundDungeon = useMemo(() => {
     if (isCountdown) {
@@ -165,20 +159,18 @@ export const HeaderTimerBar: React.FC<HeaderTimerBarProps> = ({
       boundId,
       dungeons,
       majorDungeons,
-      activeTags,
-      activeCategories
+      tags,
+      categories
     );
-  }, [boundId, dungeons, majorDungeons, activeTags, activeCategories]);
+  }, [boundId, dungeons, majorDungeons, tags, categories]);
 
-  const effectiveCategoryId = boundId
-    ? stopwatch.categoryId ?? boundResolved?.categoryId ?? null
-    : stopwatch.categoryId;
-  const effectiveTagId = boundId
-    ? stopwatch.tagId ?? boundResolved?.tagId
-    : stopwatch.tagId;
+  // A bound task's own effective tag is authoritative; stopwatch metadata is
+  // only the manual selection for unbound/free activities.
+  const effectiveCategoryId = boundId ? (boundResolved?.categoryId ?? null) : stopwatch.categoryId;
+  const effectiveTagId = boundId ? boundResolved?.tagId : stopwatch.tagId;
 
-  const selectedCategory = activeCategories.find((c) => c.id === effectiveCategoryId) || null;
-  const selectedTag = activeTags.find((t) => t.id === effectiveTagId) || null;
+  const selectedCategory = categories.find((c) => c.id === effectiveCategoryId) || null;
+  const selectedTag = tags.find((t) => t.id === effectiveTagId) || null;
 
   const elapsedSec = useMemo(
     () => Math.floor(getStopwatchElapsedMs(stopwatch, tickNow) / 1000),
@@ -232,7 +224,11 @@ export const HeaderTimerBar: React.FC<HeaderTimerBarProps> = ({
   const handleSelectExpeditionItem = (selection: ExpeditionSelection) => {
     if (!selection.id) {
       onSelectExpedition(null);
-      patchStopwatch({ expeditionId: null });
+      patchStopwatch(
+        boundId
+          ? { expeditionId: null, categoryId: null, tagId: undefined }
+          : { expeditionId: null }
+      );
       return;
     }
     const dungeonId = selection.id;
@@ -242,8 +238,8 @@ export const HeaderTimerBar: React.FC<HeaderTimerBarProps> = ({
       dungeonId,
       dungeons,
       majorDungeons,
-      activeTags,
-      activeCategories
+      tags,
+      categories
     );
     patchStopwatch({
       expeditionId: dungeonId,
@@ -262,11 +258,9 @@ export const HeaderTimerBar: React.FC<HeaderTimerBarProps> = ({
   }) => {
     patchStopwatch({ categoryId, tagId });
     if (boundId) {
-      if (tagId) {
-        onBindTagToExpedition?.(boundId, tagId);
-      } else if (categoryId === null) {
-        onBindTagToExpedition?.(boundId, undefined);
-      }
+      // The task's single tag represents the selection: the chosen tag, the
+      // level-1 category id when only a category is picked, or cleared for None.
+      onBindTagToExpedition?.(boundId, tagId ?? categoryId ?? undefined);
     }
   };
 

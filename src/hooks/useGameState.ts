@@ -1309,9 +1309,10 @@ export function useGameState() {
     const trimmedNote = note?.trim() || undefined;
     const trimmedActivityName = options?.activityName?.trim() || undefined;
     const baseTagIds = getEffectiveDungeonTagIds(dungeonId || 'free_study', dungeons, majorDungeons);
-    const mergedTags = options?.extraTagIds?.length
-      ? Array.from(new Set([...baseTagIds, ...options.extraTagIds.filter(Boolean)]))
-      : baseTagIds;
+    // One session carries one tag: an explicit timer tag wins, otherwise the
+    // task's effective tag (its own, or the nearest inherited one).
+    const explicitTag = options?.extraTagIds?.find((id): id is string => typeof id === 'string' && id.length > 0);
+    const mergedTags = explicitTag ? [explicitTag] : baseTagIds.slice(0, 1);
     const earnedCoins = skipRewards ? 0 : Math.ceil(baseCoins);
     const earnedXP = skipRewards ? 0 : Math.floor(baseXP);
 
@@ -2635,7 +2636,7 @@ export function useGameState() {
         note: trimmedNote,
         tags:
           entry.tags && entry.tags.length > 0
-            ? entry.tags
+            ? entry.tags.slice(0, 1)
             : getEffectiveDungeonTagIds(dungeonId, dungeons, majorDungeons),
         location: resolvedEntryLocation,
       };

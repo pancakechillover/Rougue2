@@ -1,4 +1,4 @@
-import { MajorDungeon, Dungeon, DungeonReward, Tag } from '../types';
+import { MajorDungeon, Dungeon, DungeonReward, LedgerCategory, Tag } from '../types';
 import { LEGACY_MINUTES_PER_SESSION } from './utils';
 import { TAG_COLORS, generateTagId } from './tags';
 
@@ -8,14 +8,21 @@ import { TAG_COLORS, generateTagId } from './tags';
 export const exportExpeditionsToMarkdown = (
   majors: MajorDungeon[],
   subs: Dungeon[],
-  tags: Tag[] = []
+  tags: Tag[] = [],
+  categories: LedgerCategory[] = []
 ): string => {
   let md = "# Scholar's Expedition List\n\n";
+
+  // Categories and tags share one id space for task references; a task bound
+  // to a level-1 category stores that category id in `tags`.
+  const nameById = new Map<string, string>();
+  for (const c of categories) nameById.set(c.id, c.name);
+  for (const t of tags) nameById.set(t.id, t.name);
 
   const formatTagNames = (tagIds?: string[]) => {
     if (!tagIds || tagIds.length === 0) return '';
     const names = tagIds
-      .map((id) => tags.find((t) => t.id === id)?.name)
+      .map((id) => nameById.get(id))
       .filter((n): n is string => !!n);
     if (names.length === 0) return '';
     return names.map((n) => `#${n}`).join(', ');
@@ -76,7 +83,8 @@ export const exportExpeditionsToMarkdown = (
  */
 export const importExpeditionsFromMarkdown = (
   md: string,
-  existingTags: Tag[] = []
+  existingTags: Tag[] = [],
+  existingCategories: LedgerCategory[] = []
 ): { majors: MajorDungeon[]; subs: Dungeon[]; updatedTags: Tag[] } => {
   const lines = md.split('\n');
   const majors: MajorDungeon[] = [];
@@ -110,17 +118,25 @@ export const importExpeditionsFromMarkdown = (
 
     const ids: string[] = [];
     rawNames.forEach((name) => {
-      let tag = updatedTags.find((t) => t.name.toLowerCase() === name.toLowerCase());
-      if (!tag) {
-        tag = {
+      let id: string | undefined = updatedTags.find(
+        (t) => t.name.toLowerCase() === name.toLowerCase()
+      )?.id;
+      if (!id) {
+        id = existingCategories.find(
+          (c) => c.name.toLowerCase() === name.toLowerCase()
+        )?.id;
+      }
+      if (!id) {
+        const tag: Tag = {
           id: generateTagId(),
           name,
           color: TAG_COLORS[updatedTags.length % TAG_COLORS.length],
         };
         updatedTags.push(tag);
+        id = tag.id;
       }
-      if (!ids.includes(tag.id)) {
-        ids.push(tag.id);
+      if (!ids.includes(id)) {
+        ids.push(id);
       }
     });
     return ids;

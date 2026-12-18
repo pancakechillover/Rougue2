@@ -1,6 +1,6 @@
-export const APP_VERSION = 'v1.2.0';
+export const APP_VERSION = 'v1.3.3';
 export const LAST_UPDATE_DATE = '2026-12-18';
-export const LAST_UPDATE_TIME = '13:26:38';
+export const LAST_UPDATE_TIME = '18:44:46';
 
 export interface ReleaseLog {
   version: string;
@@ -11,6 +11,57 @@ export interface ReleaseLog {
 }
 
 export const RELEASE_HISTORY: ReleaseLog[] = [
+  {
+    version: 'v1.3.3',
+    date: '2026-12-18',
+    time: '18:44:46',
+    title: 'Version 1.3.3 - Sleep, Tag Migration and Export Fixes',
+    items: [
+      { category: 'Ledger', description: 'Start of Day sleep reconciliation is no longer skipped because of unrelated point entries: an open Sleep entry is still closed at wake time, and a Sleep block is still created from the recorded duration unless that day already has a closed Sleep block.' },
+      { category: 'Tag Registry', description: 'Saving the Tag Registry now migrates the latest tasks, Agenda, sessions and Ledger through functional updates, so entries created while the modal was open are preserved. Archived categories and tags keep resolving for historical sessions and Ledger entries instead of falling back to Work.' },
+      { category: 'Expedition', description: 'Markdown export and import now include level-1 category tags. The tag filter prunes removed or archived tags, and legacy tasks with multiple tag ids display only their first single-tag badge.' }
+    ]
+  },
+  {
+    version: 'v1.3.2',
+    date: '2026-12-18',
+    time: '17:36:03',
+    title: 'Version 1.3.2 - Timer Tag Binding & Sleep Category Protection',
+    items: [
+      { category: 'Timer', description: 'Unbinding or clearing the active task now clears its category and tag from timer state, so free stopwatch and countdown sessions no longer inherit the previous task\'s tags. Countdown mode now syncs the active task\'s category and tag to the Timer Settings and header, and bound sessions record the task\'s effective tag consistently in session history and the Ledger.' },
+      { category: 'Ledger', description: 'Unbound countdown sessions now keep the manually selected tag in session history, and selecting only a category for a bound task binds that category as its single tag.' },
+      { category: 'Tag Registry', description: 'The Sleep category is protected: it cannot be deleted, archived or demoted while it is the only Sleep category, and turning off its Sleep flag is blocked. Start of Day now resolves the active Sleep category instead of using a hardcoded id.' }
+    ]
+  },
+  {
+    version: 'v1.3.1',
+    date: '2026-12-18',
+    time: '17:22:26',
+    title: 'Version 1.3.1 - Remove Redundant Wake up Ledger Entry',
+    items: [
+      { category: 'Ledger', description: 'Saving Start of Day no longer inserts an automatic "Wake up" point entry into the Ledger. Sleep-time handling is unchanged: an open sleep entry is still closed at wake time, or a Sleep block is still created from the recorded sleep duration.' }
+    ]
+  },
+  {
+    version: 'v1.3.0',
+    date: '2026-12-18',
+    time: '16:33:28',
+    title: 'Version 1.3.0 - Dual-Column Tag Registry',
+    items: [
+      { category: 'Tag Registry', description: 'Rebuilt Tag Registry as a dual-column manager: level-1 categories on the left, level-2 tags on the right. Supports drag-and-drop or menu moves between categories, moving tags between hierarchy levels (promote to category, demote to tag), search, usage counts, reordering, archive/restore, keyword editing and inline delete confirmation.' },
+      { category: 'Tags', description: 'Leaf tasks now carry a single tag: a task\'s own tag overrides its parent tag, otherwise it inherits the nearest ancestor tag. Expedition filtering supports multiple tags and an Untagged filter, plus batch clear tag.' },
+      { category: 'Ledger', description: 'The Ledger Categories & Tags modal now uses the same dual-column Tag Registry. Moving, promoting, demoting, archiving or deleting categories and tags migrates or cleans references across tasks, Agenda, sessions, Ledger entries, favorites and the stopwatch binding, and Ledger category Productive / Sleep flags are preserved.' }
+    ]
+  },
+  {
+    version: 'v1.2.1',
+    date: '2026-12-18',
+    time: '15:36:04',
+    title: 'Version 1.2.1 - Activate Leaf Tasks in Stopwatch Mode',
+    items: [
+      { category: 'Fix', description: 'Activating a leaf task from the Agenda or Expedition list now syncs to Stopwatch mode, so it appears in the header timer bar, Timer Settings and PiP and is bound to new stopwatch sessions.' }
+    ]
+  },
   {
     version: 'v1.2.0',
     date: '2026-12-18',

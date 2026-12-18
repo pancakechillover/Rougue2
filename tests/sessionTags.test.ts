@@ -45,11 +45,11 @@ test('an untagged session falls back to its dungeon, still one id', () => {
   assert.deepEqual(getSessionEffectiveTagIds(s, dungeons, majorDungeons), ['t-c1']);
 });
 
-test('a sub-dungeon session inherits from the parent, but only the first', () => {
-  const s = session({ tags: [], dungeonId: 'sub-a' });
-  // getEffectiveDungeonTagIds unions inherited + own; the session selector caps it.
-  assert.ok(getEffectiveDungeonTagIds('sub-a', dungeons, majorDungeons).length > 1);
-  assert.equal(getSessionEffectiveTagIds(s, dungeons, majorDungeons).length, 1);
+test('own tag overrides inherited tag; untagged child inherits the nearest ancestor tag', () => {
+  assert.deepEqual(getEffectiveDungeonTagIds('sub-a', dungeons, majorDungeons), ['t-sub']);
+  assert.deepEqual(getEffectiveDungeonTagIds('sub-b', dungeons, majorDungeons), ['t-major']);
+  const s = session({ tags: [], dungeonId: 'sub-b' });
+  assert.deepEqual(getSessionEffectiveTagIds(s, dungeons, majorDungeons), ['t-major']);
 });
 
 test('no dungeon and no tags means no tag', () => {

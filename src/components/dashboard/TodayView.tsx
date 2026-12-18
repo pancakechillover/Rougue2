@@ -23,7 +23,7 @@ import { DatePicker } from '../common/DatePicker';
 import { ExpeditionSelect } from '../common/ExpeditionSelect';
 import { TagBadge } from '../common/TagBadge';
 import { DurationText } from '../common/DurationText';
-import { getTodoEffectiveTagIds } from '../../lib/tags';
+import { buildTagNodes, getTodoEffectiveTagIds } from '../../lib/tags';
 import { useExpeditionViewPrefs } from '../../hooks/useExpeditionViewPrefs';
 import { useAgenda } from '../../hooks/useAgenda';
 import { playSound } from '../../lib/sound';
@@ -141,6 +141,11 @@ export const TodayView: React.FC<TodayViewProps> = ({
   const borderHour = getDayStartHour(state.timeSettings);
 
   const isDarkTheme = ['night', 'forest', 'ocean'].includes(state.theme || '');
+
+  const tagNodes = useMemo(
+    () => buildTagNodes(state.tags || [], state.ledgerCategories || []),
+    [state.tags, state.ledgerCategories]
+  );
 
   // Derive date boundaries based strictly on the selected `viewDate` settlement day
   const settlementDateStr = getSettlementDay(viewDate, state.timeSettings);
@@ -541,9 +546,8 @@ export const TodayView: React.FC<TodayViewProps> = ({
                               if (hideTags) return null;
                               const effTagIds = getTodoEffectiveTagIds(todo, dungeons || [], majorDungeons || []);
                               if (effTagIds.length === 0) return null;
-                              const allTags = state.tags || [];
                               return effTagIds.map(tId => {
-                                const tagObj = allTags.find(t => t.id === tId);
+                                const tagObj = tagNodes.find(t => t.id === tId);
                                 if (!tagObj) return null;
                                 return <TagBadge key={tId} tag={tagObj} size="xs" />;
                               });
