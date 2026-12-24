@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   addDays,
   format,
@@ -12,6 +13,7 @@ import {
   Calendar,
   Clock,
   Edit3,
+  GripVertical,
   Layers,
   Plus,
   Settings2,
@@ -22,7 +24,11 @@ import {
 } from 'lucide-react';
 import type { AppState, Dungeon, MajorDungeon, StudySession, Tag } from '../../../types';
 import { cn, getDayStartHour, getSettlementDay } from '../../../lib/utils';
-import { getWorkstationLocations } from '../../../lib/workstationUtils';
+import {
+  countWorkstationLocationReferences,
+  getWorkstationLocations,
+  mergeWorkstationLocations,
+} from '../../../lib/workstationUtils';
 import {
   aggregateTimeBreakdown,
   buildTagLocationHistory,
@@ -152,6 +158,14 @@ export const StatsTimeBreakdownSection: React.FC<StatsTimeBreakdownSectionProps>
   }>({ open: false, mode: 'add', block: null });
   const [intervalToDelete, setIntervalToDelete] = useState<DeskBlock | null>(null);
   const [manageLocsOpen, setManageLocsOpen] = useState(false);
+  const [draggingLoc, setDraggingLoc] = useState<string | null>(null);
+  const [dragOverLoc, setDragOverLoc] = useState<string | null>(null);
+  const [pendingLocationMerge, setPendingLocationMerge] = useState<{
+    from: string;
+    to: string;
+  } | null>(null);
+  const [mergeToast, setMergeToast] = useState<string | null>(null);
+  const dragEndedAtRef = useRef(0);
 
   // Follow rollover when sitting on today
   const prevTodayRef = useRef(todayDate);
@@ -387,6 +401,115 @@ export const StatsTimeBreakdownSection: React.FC<StatsTimeBreakdownSectionProps>
     },
     [commitState, selectedLocs]
   );
+
+  const showMergeToast = useCallback((msg: string) => {
+    setMergeToast(msg);
+    window.setTimeout(() => {
+      setMergeToast((cur) => (cur === msg ? null : cur));
+    }, 3000);
+  }, []);
+
+  const handleLocationRowClick = useCallback(
+    (loc: string) => {
+      if (Date.now() - dragEndedAtRef.current < 250) return;
+      handleFilterSingleLocation(loc);
+    },
+    [handleFilterSingleLocation]
+  );
+
+  const handleLocDragStart = useCallback(
+    (e: React.DragEvent<HTMLDivElement>, loc: string) => {
+      setDraggingLoc(loc);
+      setDragOverLoc(null);
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', loc);
+    },
+    []
+  );
+
+  const handleLocDragEnd = useCallback(() => {
+    dragEndedAtRef.current = Date.now();
+    setDraggingLoc(null);
+    setDragOverLoc(null);
+  }, []);
+
+  const handleLocDragOver = useCallback(
+    (e: React.DragEvent<HTMLDivElement>, target: string) => {
+      if (!draggingLoc || draggingLoc === target) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      if (dragOverLoc !== target) setDragOverLoc(target);
+    },
+    [draggingLoc, dragOverLoc]
+  );
+
+  const handleLocDragLeave = useCallback(
+    (e: React.DragEvent<HTMLDivElement>, target: string) => {
+      if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+      if (dragOverLoc === target) setDragOverLoc(null);
+    },
+    [dragOverLoc]
+  );
+
+  const handleLocDrop = useCallback(
+    (e: React.DragEvent<HTMLDivElement>, target: string) => {
+      e.preventDefault();
+      const source = draggingLoc || e.dataTransfer.getData('text/plain');
+      dragEndedAtRef.current = Date.now();
+      setDraggingLoc(null);
+      setDragOverLoc(null);
+      if (!source || source === target) return;
+      setPendingLocationMerge({ from: source, to: target });
+    },
+    [draggingLoc]
+  );
+
+  const handleConfirmLocationMerge = useCallback(() => {
+    if (!pendingLocationMerge) return;
+    const { from, to } = pendingLocationMerge;
+    commitState((prev) => mergeWorkstationLocations(prev, from, to).state);
+    setSelectedLocs((prev) => {
+      if (prev.size === 0 || !prev.has(from)) return prev;
+      const next = new Set(prev);
+      next.delete(from);
+      next.add(to);
+      return next;
+    });
+    setHoveredLoc((cur) => (cur === from ? to : cur));
+    setPendingLocationMerge(null);
+    showMergeToast(`Merged "${from}" into "${to}"`);
+  }, [commitState, pendingLocationMerge, showMergeToast]);
+
+  const pendingMergeImpact = useMemo(
+    () =>
+      pendingLocationMerge
+        ? countWorkstationLocationReferences(state, pendingLocationMerge.from)
+        : null,
+    [pendingLocationMerge, state]
+  );
+
+  const pendingMergeSummary = useMemo(() => {
+    if (!pendingMergeImpact) return '';
+    const parts: string[] = [];
+    if (pendingMergeImpact.sessions > 0) {
+      parts.push(
+        `${pendingMergeImpact.sessions} focus session${pendingMergeImpact.sessions === 1 ? '' : 's'}`
+      );
+    }
+    if (pendingMergeImpact.intervals > 0) {
+      parts.push(
+        `${pendingMergeImpact.intervals} check-in interval${pendingMergeImpact.intervals === 1 ? '' : 's'}`
+      );
+    }
+    if (pendingMergeImpact.edits > 0) {
+      parts.push(
+        `${pendingMergeImpact.edits} interval edit${pendingMergeImpact.edits === 1 ? '' : 's'}`
+      );
+    }
+    if (pendingMergeImpact.activeSession > 0) parts.push('the active check-in');
+    if (pendingMergeImpact.lastSession > 0) parts.push('the last used location');
+    return parts.join(', ');
+  }, [pendingMergeImpact]);
 
   const handleSaveIntervalModal = useCallback(
     ({
@@ -1107,14 +1230,21 @@ export const StatsTimeBreakdownSection: React.FC<StatsTimeBreakdownSectionProps>
           })() : (
             <div className="pt-3 border-t border-slate-800/50 flex flex-col gap-2 shrink-0">
               <div className="flex items-center justify-between gap-2 h-5 shrink-0">
-                <span className="text-[10px] font-black uppercase tracking-widest text-slate-500">
-                  By Location ({agg.locList.length})
-                </span>
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 whitespace-nowrap">
+                    By Location ({agg.locList.length})
+                  </span>
+                  {agg.locList.length > 1 && (
+                    <span className="text-[9px] font-mono text-slate-500 truncate hidden sm:inline">
+                      Drag onto another to merge
+                    </span>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={() => setManageLocsOpen(true)}
                   title="Manage custom locations"
-                  className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-slate-800/50 hover:bg-slate-700 text-slate-400 hover:text-slate-200 inline-flex items-center gap-1 cursor-pointer transition-colors"
+                  className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-slate-800/50 hover:bg-slate-700 text-slate-400 hover:text-slate-200 inline-flex items-center gap-1 cursor-pointer transition-colors shrink-0"
                 >
                   <Settings2 size={10} />
                   <span>Manage ({configuredLocations.length})</span>
@@ -1127,47 +1257,91 @@ export const StatsTimeBreakdownSection: React.FC<StatsTimeBreakdownSectionProps>
                     No location activity in this range.
                   </p>
                 ) : (
-                  agg.locList.map((L) => (
-                    <div
-                      key={L.loc}
-                      onMouseEnter={() => setHoveredLoc(L.loc)}
-                      onMouseLeave={() => setHoveredLoc(null)}
-                      onClick={() => handleFilterSingleLocation(L.loc)}
-                      className="p-2.5 rounded-xl bg-slate-950/40 hover:bg-slate-800/60 border border-slate-800/60 hover:border-slate-700/70 transition-all cursor-pointer flex items-center gap-2.5"
-                    >
-                      <span className="w-24 shrink-0 text-xs font-bold text-slate-200 truncate flex items-center gap-1.5">
-                        <LocationIcon
-                          locName={L.loc}
-                          customIcons={state.workstationLocationIcons}
-                          size={13}
-                        />
-                        <span className="truncate">{L.loc}</span>
-                      </span>
-                      <div className="flex-1 h-2 rounded-full bg-slate-800/60 overflow-hidden flex min-w-[36px]">
-                        <div
-                          className="h-full transition-all duration-300"
-                          style={{ width: `${L.conv}%`, backgroundColor: L.hex }}
-                        />
-                        {showIdle && L.conv < 100 && (
-                          <div className="h-full tb-hatch" style={{ width: `${100 - L.conv}%` }} />
+                  agg.locList.map((L) => {
+                    const canMerge = agg.locList.length > 1;
+                    const isDragging = draggingLoc === L.loc;
+                    const isDropTarget = Boolean(
+                      draggingLoc && draggingLoc !== L.loc && dragOverLoc === L.loc
+                    );
+                    return (
+                      <div
+                        key={L.loc}
+                        data-location-row={L.loc}
+                        draggable={canMerge}
+                        onDragStart={(e) => {
+                          if (!canMerge) return;
+                          handleLocDragStart(e, L.loc);
+                        }}
+                        onDragEnd={handleLocDragEnd}
+                        onDragOver={(e) => handleLocDragOver(e, L.loc)}
+                        onDragLeave={(e) => handleLocDragLeave(e, L.loc)}
+                        onDrop={(e) => handleLocDrop(e, L.loc)}
+                        onMouseEnter={() => setHoveredLoc(L.loc)}
+                        onMouseLeave={() => {
+                          setHoveredLoc(null);
+                          if (dragOverLoc === L.loc) setDragOverLoc(null);
+                        }}
+                        onClick={() => handleLocationRowClick(L.loc)}
+                        className={cn(
+                          'group p-2.5 rounded-xl bg-slate-950/40 hover:bg-slate-800/60 border border-slate-800/60 hover:border-slate-700/70 transition-all flex items-center gap-2.5',
+                          canMerge ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
+                          isDragging && 'opacity-40',
+                          isDropTarget &&
+                            'border-indigo-400/80 bg-indigo-500/10 ring-1 ring-indigo-400/40 hover:bg-indigo-500/15'
                         )}
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0 text-xs font-mono">
+                      >
                         <span
-                          title="Location conversion"
-                          className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-slate-800/60 text-indigo-400"
+                          className={cn(
+                            'shrink-0 transition-colors',
+                            canMerge
+                              ? 'text-slate-600 group-hover:text-slate-400 cursor-grab active:cursor-grabbing'
+                              : 'text-slate-700 opacity-40'
+                          )}
+                          title={
+                            canMerge ? 'Drag onto another location to merge' : undefined
+                          }
                         >
-                          {L.conv}%
+                          <GripVertical size={13} />
                         </span>
-                        <span className="text-slate-200 font-bold min-w-[46px] text-right">
-                          <DurationText minutes={L.presence} />
+                        <span className="w-24 shrink-0 text-xs font-bold text-slate-200 truncate flex items-center gap-1.5">
+                          <LocationIcon
+                            locName={L.loc}
+                            customIcons={state.workstationLocationIcons}
+                            size={13}
+                          />
+                          <span className="truncate">{L.loc}</span>
                         </span>
-                        <span className="text-[10px] text-slate-500 w-8 text-right hidden xl:inline">
-                          ({Math.round(L.share)}%)
-                        </span>
+                        {isDropTarget && (
+                          <span className="shrink-0 text-[9px] font-black uppercase tracking-wider text-indigo-300">
+                            Merge here
+                          </span>
+                        )}
+                        <div className="flex-1 h-2 rounded-full bg-slate-800/60 overflow-hidden flex min-w-[36px]">
+                          <div
+                            className="h-full transition-all duration-300"
+                            style={{ width: `${L.conv}%`, backgroundColor: L.hex }}
+                          />
+                          {showIdle && L.conv < 100 && (
+                            <div className="h-full tb-hatch" style={{ width: `${100 - L.conv}%` }} />
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0 text-xs font-mono">
+                          <span
+                            title="Location conversion"
+                            className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-slate-800/60 text-indigo-400"
+                          >
+                            {L.conv}%
+                          </span>
+                          <span className="text-slate-200 font-bold min-w-[46px] text-right">
+                            <DurationText minutes={L.presence} />
+                          </span>
+                          <span className="text-[10px] text-slate-500 w-8 text-right hidden xl:inline">
+                            ({Math.round(L.share)}%)
+                          </span>
+                        </div>
                       </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </div>
@@ -1237,6 +1411,30 @@ export const StatsTimeBreakdownSection: React.FC<StatsTimeBreakdownSectionProps>
         type="danger"
       />
 
+      <ConfirmModal
+        isOpen={Boolean(pendingLocationMerge)}
+        onClose={() => setPendingLocationMerge(null)}
+        onConfirm={handleConfirmLocationMerge}
+        title="Merge Locations?"
+        confirmText="Merge"
+        type="warning"
+        message={
+          pendingLocationMerge ? (
+            <>
+              <span className="font-bold text-slate-200">
+                {pendingLocationMerge.from} → {pendingLocationMerge.to}
+              </span>
+              <br />
+              {pendingMergeSummary
+                ? `Rewrites ${pendingMergeSummary} to "${pendingLocationMerge.to}" and removes "${pendingLocationMerge.from}" from your locations.`
+                : `No records reference "${pendingLocationMerge.from}". It will be removed from your locations.`}
+            </>
+          ) : (
+            ''
+          )
+        }
+      />
+
       {/* Manage Locations Modal */}
       <ManageLocationsModal
         isOpen={manageLocsOpen}
@@ -1245,6 +1443,15 @@ export const StatsTimeBreakdownSection: React.FC<StatsTimeBreakdownSectionProps>
         setState={setState}
         syncToCloud={syncToCloud}
       />
+
+      {mergeToast &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed bottom-4 right-4 z-[9999] px-3.5 py-2 rounded-xl bg-slate-900 border border-indigo-500/45 text-xs font-bold ld-indigo shadow-2xl pointer-events-none">
+            {mergeToast}
+          </div>,
+          document.body
+        )}
     </section>
   );
 };

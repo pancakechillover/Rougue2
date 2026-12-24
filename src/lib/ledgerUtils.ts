@@ -17,6 +17,7 @@ import {
   getSessionEndTime,
   getSessionSettlementDate,
   getSessionStartTime,
+  getSettlementDay,
 } from './utils';
 
 export const LEDGER_CAT_IDS = {
@@ -176,6 +177,48 @@ export function getSleepCategoryId(categories?: LedgerCategory[]): string {
   );
 }
 
+export function getLeisureCategoryId(categories?: LedgerCategory[]): string {
+  const list = Array.isArray(categories) ? categories : [];
+  const builtin = list.find((c) => c && c.id === LEDGER_CAT_IDS.leisure);
+  if (builtin && !builtin.archived) return builtin.id;
+  const fallback =
+    list.find((c) => c && !c.archived && !c.isSleep)?.id ||
+    list.find((c) => c && !c.isSleep)?.id;
+  return fallback || builtin?.id || LEDGER_CAT_IDS.leisure;
+}
+
+export function getSettlementDayEndMs(dateStr: string, timeSettings?: TimeSettings): number | null {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (!y || !m || !d) return null;
+  const start = new Date(y, m - 1, d, getDayStartHour(timeSettings), 0, 0, 0).getTime();
+  return Number.isFinite(start) ? start + 24 * 60 * 60_000 : null;
+}
+
+export function getOpenLedgerEntryCutoffMs(
+  entry: Pick<LedgerEntry, 'settlementDate'>,
+  nowMs: number,
+  timeSettings?: TimeSettings
+): number {
+  if (!entry.settlementDate) return nowMs;
+  const today = getSettlementDay(new Date(nowMs), timeSettings);
+  if (entry.settlementDate < today) {
+    const dayEnd = getSettlementDayEndMs(entry.settlementDate, timeSettings);
+    if (dayEnd !== null) return Math.min(nowMs, dayEnd);
+  }
+  return nowMs;
+}
+
+export function isOpenLedgerEntryLive(
+  entry: Pick<LedgerEntry, 'endedAt' | 'settlementDate'>,
+  nowMs = Date.now(),
+  timeSettings?: TimeSettings
+): boolean {
+  if (entry.endedAt) return false;
+  if (!entry.settlementDate) return true;
+  return entry.settlementDate >= getSettlementDay(new Date(nowMs), timeSettings);
+}
+
 /**
  * Seeds the initial 7 Ledger categories and starter linked tags once without
  * clobbering any user-created tags or future edits/deletions.
@@ -262,19 +305,42 @@ export function inferCategoryAndTagFromEvent(
   categories: LedgerCategory[],
   tags: Tag[]
 ): { categoryId: string | null; tagId?: string } {
+  // 1. Check user tags (name + keywords). Exact hits beat partial hits, and
+  // longer matches win so short keywords like "sd" do not shadow specific ones.
   const text = (eventText || '').trim().toLowerCase();
   if (!text) return { categoryId: null };
 
-  // 1. Check user tags (name + keywords)
+  let bestTag: Tag | null = null;
+  let bestScore = 0;
   for (const tag of tags) {
     if (tag.archived) continue;
-    const needles = [tag.name.toLowerCase(), ...(tag.keywords || []).map((k) => k.toLowerCase())];
-    if (needles.some((k) => k && text.includes(k))) {
-      const catId = tag.categoryId && categories.some((c) => c.id === tag.categoryId && !c.archived)
-        ? tag.categoryId
-        : null;
-      return { categoryId: catId, tagId: tag.id };
+    const needles: Array<{ value: string; isName: boolean }> = [];
+    const nameKey = (tag.name || '').trim().toLowerCase();
+    if (nameKey) needles.push({ value: nameKey, isName: true });
+    for (const rawKeyword of tag.keywords || []) {
+      const keyword = (rawKeyword || '').trim().toLowerCase();
+      if (keyword) needles.push({ value: keyword, isName: false });
     }
+    for (const { value, isName } of needles) {
+      let score = 0;
+      if (text === value) {
+        score = 4000 + value.length * 10 + (isName ? 5 : 0);
+      } else if (text.includes(value)) {
+        score = value.length * 10;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestTag = tag;
+      }
+    }
+  }
+
+  if (bestTag) {
+    const matchedTag = bestTag;
+    const catId = matchedTag.categoryId && categories.some((c) => c.id === matchedTag.categoryId && !c.archived)
+      ? matchedTag.categoryId
+      : null;
+    return { categoryId: catId, tagId: matchedTag.id };
   }
 
   // 2. Fallback heuristics for un-tagged common phrases
@@ -293,6 +359,41 @@ export function inferCategoryAndTagFromEvent(
   }
 
   return { categoryId: null };
+}
+
+export interface FreeActivityAutoTagPatch {
+  categoryId: string | null;
+  tagId?: string;
+  tagAutoAssigned: boolean;
+}
+
+/**
+ * Computes the Category & Tag patch for a free-task name change. Empty or
+ * auto-assigned selections follow keyword inference, while a non-empty manual
+ * pick is locked and yields null so it is never overwritten.
+ */
+export function getFreeActivityAutoTagPatch(
+  eventText: string,
+  categories: LedgerCategory[],
+  tags: Tag[],
+  current: { categoryId: string | null; tagId?: string; tagAutoAssigned?: boolean }
+): FreeActivityAutoTagPatch | null {
+  const currentCategoryId = current.categoryId ?? null;
+  const hasSelection = Boolean(currentCategoryId || current.tagId);
+  if (!current.tagAutoAssigned && hasSelection) return null;
+
+  const inferred = inferCategoryAndTagFromEvent(eventText, categories, tags);
+  const categoryId = inferred.categoryId ?? null;
+  const tagId = inferred.tagId;
+  const tagAutoAssigned = Boolean(categoryId || tagId);
+  if (
+    categoryId === currentCategoryId &&
+    tagId === current.tagId &&
+    tagAutoAssigned === Boolean(current.tagAutoAssigned)
+  ) {
+    return null;
+  }
+  return { categoryId, tagId, tagAutoAssigned };
 }
 
 /**
@@ -423,9 +524,15 @@ export function buildPointIso(
   return base.toISOString();
 }
 
-export function getEntryDurationMinutes(entry: LedgerEntry, nowMs = Date.now()): number {
+export function getEntryDurationMinutes(
+  entry: LedgerEntry,
+  nowMs = Date.now(),
+  timeSettings?: TimeSettings
+): number {
   const s = new Date(entry.startedAt).getTime();
-  const e = entry.endedAt ? new Date(entry.endedAt).getTime() : nowMs;
+  const e = entry.endedAt
+    ? new Date(entry.endedAt).getTime()
+    : getOpenLedgerEntryCutoffMs(entry, nowMs, timeSettings);
   if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s) return 0;
   return Math.max(0, Math.round((e - s) / 60_000));
 }
@@ -492,23 +599,85 @@ export function applyStartOfDaySleepEntry(
 }
 
 /**
+ * Closes any still-open non-sleep entries before the wake-up boundary during
+ * Start of Day reconciliation, so an old unfinished entry cannot stay live
+ * forever and inflate later days. Sleep entries are closed separately by
+ * `applyStartOfDaySleepEntry`.
+ */
+export function closeOpenEntriesBeforeWake(
+  entries: LedgerEntry[],
+  params: {
+    dateStr: string;
+    wakeTime: string;
+    sleepTime?: string;
+    sleepDurationMin: number;
+    dayStartHour: number;
+    sleepCategoryId: string;
+  }
+): LedgerEntry[] {
+  const { dateStr, wakeTime, sleepTime, sleepDurationMin, dayStartHour, sleepCategoryId } = params;
+  if (!wakeTime) return entries;
+  const wakeIso = buildPointIso(dateStr, wakeTime, undefined, dayStartHour);
+  const wakeMs = new Date(wakeIso).getTime();
+  if (!Number.isFinite(wakeMs)) return entries;
+  const cutoffMs =
+    sleepTime && sleepDurationMin > 0
+      ? wakeMs - sleepDurationMin * 60_000
+      : wakeMs;
+  let changed = false;
+  const next = entries.map((e) => {
+    if (e.endedAt || e.categoryId === sleepCategoryId) return e;
+    const startMs = new Date(e.startedAt).getTime();
+    if (!Number.isFinite(startMs)) return e;
+    let endMs = cutoffMs;
+    if (e.settlementDate && /^\d{4}-\d{2}-\d{2}$/.test(e.settlementDate)) {
+      const [y, m, d] = e.settlementDate.split('-').map(Number);
+      const dayEnd = new Date(y, m - 1, d, dayStartHour, 0, 0, 0).getTime() + 24 * 60 * 60_000;
+      if (Number.isFinite(dayEnd)) endMs = Math.min(endMs, dayEnd);
+    }
+    if (endMs <= startMs) return e;
+    changed = true;
+    return { ...e, endedAt: new Date(endMs).toISOString() };
+  });
+  return changed ? next : entries;
+}
+
+/**
  * Inserts a new time-point entry into a settlement day and auto-chains the
  * surrounding points so `prev.endedAt = new.startedAt` and `new.endedAt = next.startedAt`
  * (when a later point already exists on that day).
  */
 export function insertPointEntry(
   entries: LedgerEntry[],
-  draft: Omit<LedgerEntry, 'id'> & { id?: string }
+  draft: Omit<LedgerEntry, 'id'> & { id?: string },
+  timeSettings?: TimeSettings
 ): { entries: LedgerEntry[]; created: LedgerEntry } {
   const newEntry: LedgerEntry = {
     ...draft,
     id: draft.id || generateLedgerId(),
   };
+  const newStartMs = new Date(newEntry.startedAt).getTime();
+
+  const closedStale = new Map<string, string>();
+  if (Number.isFinite(newStartMs)) {
+    for (const e of entries) {
+      if (e.endedAt || e.id === newEntry.id) continue;
+      if (e.settlementDate === newEntry.settlementDate) continue;
+      const startMs = new Date(e.startedAt).getTime();
+      if (!Number.isFinite(startMs) || startMs >= newStartMs) continue;
+      const dayEnd = e.settlementDate ? getSettlementDayEndMs(e.settlementDate, timeSettings) : null;
+      const endMs = Math.min(newStartMs, dayEnd ?? newStartMs);
+      if (endMs > startMs) closedStale.set(e.id, new Date(endMs).toISOString());
+    }
+  }
+  const adjustedEntries = closedStale.size
+    ? entries.map((e) => (closedStale.has(e.id) ? { ...e, endedAt: closedStale.get(e.id) } : e))
+    : entries;
 
   const sameDay = sortLedgerEntries(
-    entries.filter((e) => e.settlementDate === newEntry.settlementDate)
+    adjustedEntries.filter((e) => e.settlementDate === newEntry.settlementDate)
   );
-  const others = entries.filter((e) => e.settlementDate !== newEntry.settlementDate);
+  const others = adjustedEntries.filter((e) => e.settlementDate !== newEntry.settlementDate);
 
   const combined = sortLedgerEntries([...sameDay, newEntry]);
   const idx = combined.findIndex((e) => e.id === newEntry.id);
@@ -613,6 +782,7 @@ export function splitLedgerEntry(
     ...target,
     endedAt: splitAtIso,
     estimated: true,
+    linkedSessionId: undefined,
   };
   const second: LedgerEntry = {
     id: generateLedgerId(),
@@ -622,6 +792,7 @@ export function splitLedgerEntry(
     event: secondPart.event.trim() || target.event,
     categoryId: secondPart.categoryId,
     tagId: secondPart.tagId,
+    dungeonId: target.dungeonId,
     output: secondPart.output,
     note: secondPart.note,
     location: target.location,
@@ -631,6 +802,90 @@ export function splitLedgerEntry(
 
   return sortLedgerEntries(
     entries.flatMap((e) => (e.id === entryId ? [first, second] : [e]))
+  );
+}
+
+export interface LedgerSplitPart {
+  durationMin: number;
+  event: string;
+  categoryId: string | null;
+  tagId?: string;
+  output?: string;
+  note?: string;
+}
+
+/**
+ * Splits a mixed interval into two or more contiguous estimated segments.
+ * The first segment keeps the original id and ledger-only fields (goal, note,
+ * output, location, dungeon) while later segments start clean; all segments
+ * detach from any linked session.
+ */
+export function splitLedgerEntryIntoParts(
+  entries: LedgerEntry[],
+  entryId: string,
+  parts: LedgerSplitPart[],
+  timeSettings?: TimeSettings
+): LedgerEntry[] {
+  const target = entries.find((e) => e.id === entryId);
+  if (!target || parts.length < 2) return entries;
+  const startMs = new Date(target.startedAt).getTime();
+  const endMs = target.endedAt
+    ? new Date(target.endedAt).getTime()
+    : getOpenLedgerEntryCutoffMs(target, Date.now(), timeSettings);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return entries;
+
+  const durations = parts.map((part) => Math.round(part.durationMin));
+  if (durations.some((d) => !Number.isFinite(d) || d < 1)) return entries;
+  const totalMinutes = Math.round((endMs - startMs) / 60_000);
+  if (durations.reduce((sum, d) => sum + d, 0) !== totalMinutes) return entries;
+
+  const cuts: number[] = [];
+  let accumulatedMin = 0;
+  for (let i = 0; i < parts.length - 1; i++) {
+    accumulatedMin += durations[i];
+    const cutMs = startMs + accumulatedMin * 60_000;
+    if (!Number.isFinite(cutMs) || cutMs <= startMs || cutMs >= endMs) return entries;
+    cuts.push(cutMs);
+  }
+
+  const segments: LedgerEntry[] = parts.map((part, index) => {
+    const isFirst = index === 0;
+    const isLast = index === parts.length - 1;
+    const startedAt = isFirst ? target.startedAt : new Date(cuts[index - 1]).toISOString();
+    const endedAt = isLast ? target.endedAt : new Date(cuts[index]).toISOString();
+    const event = part.event.trim() || target.event;
+    if (isFirst) {
+      return {
+        ...target,
+        event,
+        categoryId: part.categoryId,
+        tagId: part.tagId,
+        endedAt,
+        estimated: true,
+        linkedSessionId: undefined,
+        ...(part.output !== undefined ? { output: part.output } : {}),
+        ...(part.note !== undefined ? { note: part.note } : {}),
+      };
+    }
+    return {
+      id: generateLedgerId(),
+      settlementDate: target.settlementDate,
+      startedAt,
+      endedAt,
+      event,
+      categoryId: part.categoryId,
+      tagId: part.tagId,
+      dungeonId: target.dungeonId,
+      output: part.output,
+      note: part.note,
+      location: target.location,
+      estimated: true,
+      source: target.source || 'point',
+    };
+  });
+
+  return sortLedgerEntries(
+    entries.flatMap((e) => (e.id === entryId ? segments : [e]))
   );
 }
 
@@ -973,10 +1228,13 @@ export function computeDayLedgerStats(
   entries: LedgerEntry[],
   categories: LedgerCategory[],
   dateStr: string,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  timeSettings?: TimeSettings
 ): DayLedgerStats {
   const catMap = new Map(categories.map((c) => [c.id, c]));
-  const dayEntries = sortLedgerEntries(entries.filter((e) => e.settlementDate === dateStr));
+  const dayEntries = sortLedgerEntries(
+    entries.filter((e) => e.settlementDate === dateStr && !e.isPause)
+  );
 
   let awakeMinutes = 0;
   let sleepMinutes = 0;
@@ -986,7 +1244,7 @@ export function computeDayLedgerStats(
   const outputs: DayLedgerStats['outputs'] = [];
 
   for (const e of dayEntries) {
-    const mins = getEntryDurationMinutes(e, nowMs);
+    const mins = getEntryDurationMinutes(e, nowMs, timeSettings);
     const key = e.categoryId || '__unclassified__';
     byCategory[key] = (byCategory[key] || 0) + mins;
 
@@ -1034,7 +1292,8 @@ export function computeCategoryTagBreakdown(
   entries: LedgerEntry[],
   categories: LedgerCategory[],
   tags: Tag[],
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  timeSettings?: TimeSettings
 ): {
   awakeTotal: number;
   sleepTotal: number;
@@ -1051,7 +1310,8 @@ export function computeCategoryTagBreakdown(
   let productiveTotal = 0;
 
   for (const e of entries) {
-    const mins = getEntryDurationMinutes(e, nowMs);
+    if (e.isPause) continue;
+    const mins = getEntryDurationMinutes(e, nowMs, timeSettings);
     if (mins <= 0) continue;
 
     const cKey = e.categoryId || '__unclassified__';

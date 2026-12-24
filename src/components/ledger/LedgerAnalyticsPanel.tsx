@@ -10,7 +10,7 @@ import {
   CartesianGrid,
 } from 'recharts';
 import { ChevronDown, ChevronRight, Sparkles, Clock, Moon, Activity } from 'lucide-react';
-import type { LedgerCategory, LedgerEntry, Tag } from '../../types';
+import type { LedgerCategory, LedgerEntry, Tag, TimeSettings } from '../../types';
 import { roundedAnnularSector } from '../../lib/timeBreakdownUtils';
 import { DurationText } from '../common/DurationText';
 import {
@@ -46,6 +46,7 @@ interface LedgerAnalyticsPanelProps {
   tags: Tag[];
   selectedDate: string;
   range: AnalyticsRangeKey;
+  timeSettings?: TimeSettings;
   onSelectDate: (dateStr: string) => void;
 }
 
@@ -102,6 +103,7 @@ export const LedgerAnalyticsPanel: React.FC<LedgerAnalyticsPanelProps> = ({
   tags,
   selectedDate,
   range,
+  timeSettings,
   onSelectDate,
 }) => {
   const [expandedCatId, setExpandedCatId] = useState<string | null>(null);
@@ -143,8 +145,8 @@ export const LedgerAnalyticsPanel: React.FC<LedgerAnalyticsPanelProps> = ({
   );
 
   const hourlyRhythm = useMemo(
-    () => computeHourlyProductivityProfile(filteredEntries, categories),
-    [filteredEntries, categories]
+    () => computeHourlyProductivityProfile(filteredEntries, categories, Date.now(), timeSettings),
+    [filteredEntries, categories, timeSettings]
   );
 
   const rhythmSummary = useMemo(() => {
@@ -169,13 +171,16 @@ export const LedgerAnalyticsPanel: React.FC<LedgerAnalyticsPanelProps> = ({
   }, [hourlyRhythm]);
 
   const breakdown = useMemo(
-    () => computeCategoryTagBreakdown(filteredEntries, categories, tags),
-    [filteredEntries, categories, tags]
+    () => computeCategoryTagBreakdown(filteredEntries, categories, tags, Date.now(), timeSettings),
+    [filteredEntries, categories, tags, timeSettings]
   );
 
   const perDayStats = useMemo(
-    () => activeDates.map((d) => computeDayLedgerStats(filteredEntries, categories, d)),
-    [activeDates, filteredEntries, categories]
+    () =>
+      activeDates.map((d) =>
+        computeDayLedgerStats(filteredEntries, categories, d, Date.now(), timeSettings)
+      ),
+    [activeDates, filteredEntries, categories, timeSettings]
   );
 
   const awakeCategories = useMemo(
@@ -300,7 +305,7 @@ export const LedgerAnalyticsPanel: React.FC<LedgerAnalyticsPanelProps> = ({
       const segments = dayEntries
         .map((e) => {
           const sMs = new Date(e.startedAt).getTime();
-          const mins = getEntryDurationMinutes(e);
+          const mins = getEntryDurationMinutes(e, Date.now(), timeSettings);
           if (mins <= 0) return null;
           let offsetMin = (sMs - midnightMs) / 60_000;
           while (offsetMin < 0) offsetMin += 1440;
@@ -323,7 +328,7 @@ export const LedgerAnalyticsPanel: React.FC<LedgerAnalyticsPanelProps> = ({
 
       return { dateStr, segments };
     });
-  }, [activeDates, filteredEntries, catMap]);
+  }, [activeDates, filteredEntries, catMap, timeSettings]);
 
   if (entries.length === 0) {
     return (

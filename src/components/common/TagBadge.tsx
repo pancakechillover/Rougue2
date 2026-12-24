@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
-import { Tag as TagIcon, Plus, X } from 'lucide-react';
-import { Tag, TagColor } from '../../types';
-import { TAG_COLORS, TAG_COLOR_STYLES } from '../../lib/tags';
+import React, { useRef, useState } from 'react';
+import { Tag as TagIcon, ChevronDown, X } from 'lucide-react';
+import { Tag, TagColor, LedgerCategory } from '../../types';
+import { TAG_COLOR_STYLES, buildTagNodes, type TagNode } from '../../lib/tags';
 import { cn } from '../../lib/utils';
+import { CategoryTagCascaderPopover } from './CategoryTagCascaderPopover';
 
 interface TagBadgeProps {
   tag: Tag;
@@ -70,233 +71,160 @@ export const TagBadge: React.FC<TagBadgeProps> = ({
 
 interface TagPickerProps {
   tags?: Tag[];
-  allTags?: Tag[];
+  categories?: LedgerCategory[];
   selectedTagIds?: string[];
   inheritedTagIds?: string[];
   onChange: (nextTagIds: string[]) => void;
-  onCreateTag?: (name: string, color: TagColor) => Tag | void;
-  onOpenManageModal?: () => void;
+  onCreateTag?: (name: string, color: TagColor, categoryId?: string | null) => Tag | null | void;
   label?: string;
-  compact?: boolean;
-  /**
-   * One tag at a time. Picking a tag replaces the previous choice instead of
-   * adding to it, and picking the current one clears it.
-   *
-   * Tag Breakdown credits a session's full duration to every tag it carries, so
-   * a session with three tags counted three times: the card's own total and the
-   * donut could never agree, and each tag's share was divided by the inflated
-   * sum. One session, one tag keeps them honest.
-   */
-  single?: boolean;
 }
 
+/**
+ * Single-tag expedition selector shaped like the Tag Registry: level-1
+ * Categories on the left, their level-2 Tags on the right. The task stores
+ * one id, which is either a Category id (category-only) or a Tag id.
+ */
 export const TagPicker: React.FC<TagPickerProps> = ({
-  tags,
-  allTags,
+  tags = [],
+  categories = [],
   selectedTagIds = [],
   inheritedTagIds = [],
   onChange,
   onCreateTag,
-  onOpenManageModal,
-  label = 'Tags',
-  compact = false,
-  single = false,
+  label = 'Category & Tag',
 }) => {
-  const [isAdding, setIsAdding] = useState(false);
-  const [newName, setNewName] = useState('');
-  const [newColor, setNewColor] = useState<TagColor>(TAG_COLORS[0]);
+  const [isOpen, setIsOpen] = useState(false);
+  const anchorRef = useRef<HTMLButtonElement | null>(null);
 
-  const rawTags = Array.isArray(tags) ? tags : Array.isArray(allTags) ? allTags : [];
-  const resolvedTags = rawTags.filter(
-    (t): t is Tag => Boolean(t && typeof t === 'object' && typeof t.id === 'string' && typeof t.name === 'string')
-  );
-  const safeSelectedIds = Array.isArray(selectedTagIds) ? selectedTagIds.filter((id): id is string => typeof id === 'string') : [];
-  const safeInheritedIds = Array.isArray(inheritedTagIds) ? inheritedTagIds.filter((id): id is string => typeof id === 'string') : [];
-  const effectiveSelectedIds = single ? safeSelectedIds.slice(0, 1) : safeSelectedIds;
+  const nodes = React.useMemo(() => buildTagNodes(tags, categories), [tags, categories]);
+  const ownId = Array.isArray(selectedTagIds)
+    ? selectedTagIds.find((id): id is string => typeof id === 'string' && id.length > 0)
+    : undefined;
+  const inheritedId = Array.isArray(inheritedTagIds)
+    ? inheritedTagIds.find((id): id is string => typeof id === 'string' && id.length > 0)
+    : undefined;
+  const ownNode = ownId ? nodes.find((n) => n.id === ownId) || null : null;
+  const inheritedNode =
+    !ownNode && inheritedId ? nodes.find((n) => n.id === inheritedId) || null : null;
+  const activeNode = ownNode || inheritedNode;
+  const activeStyle = activeNode
+    ? TAG_COLOR_STYLES[activeNode.color] || TAG_COLOR_STYLES.indigo
+    : null;
 
-  const activeTags = resolvedTags.filter(
-    (t) => !t.archived || effectiveSelectedIds.includes(t.id) || safeInheritedIds.includes(t.id)
-  );
-
-  // A leaf/task carries at most one own tag, and its own tag overrides any
-  // inherited one. Picking the inherited tag explicitly pins it as own;
-  // picking it again clears the override back to inheriting.
-  const toggleTag = (tagId: string) => {
-    if (single) {
-      onChange(effectiveSelectedIds[0] === tagId ? [] : [tagId]);
-      return;
-    }
-    if (safeSelectedIds.includes(tagId)) {
-      onChange(safeSelectedIds.filter((id) => id !== tagId));
-    } else {
-      onChange([...safeSelectedIds, tagId]);
-    }
+  const categoryOf = (node: TagNode | null): TagNode | null => {
+    if (!node || node.isCategory || !node.categoryId) return null;
+    return nodes.find((n) => n.id === node.categoryId && n.isCategory) || null;
   };
 
-  const handleQuickCreate = (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    const trimmed = newName.trim().replace(/^#+/, '').trim();
-    if (!trimmed) return;
-
-    const existing = resolvedTags.find((t) => t.name.toLowerCase() === trimmed.toLowerCase());
-    if (existing) {
-      if (!effectiveSelectedIds.includes(existing.id)) {
-        onChange(single ? [existing.id] : [...safeSelectedIds, existing.id]);
-      }
-      setNewName('');
-      setIsAdding(false);
-      return;
-    }
-
-    if (onCreateTag) {
-      const created = onCreateTag(trimmed, newColor);
-      if (created && typeof created === 'object' && created.id) {
-        onChange(single ? [created.id] : [...safeSelectedIds, created.id]);
-      }
-      setNewName('');
-      setNewColor(TAG_COLORS[(resolvedTags.length + 1) % TAG_COLORS.length]);
-      setIsAdding(false);
-    }
+  const nodeLabel = (node: TagNode): string => {
+    if (node.isCategory) return node.name;
+    const cat = categoryOf(node);
+    return cat ? `${cat.name} · ${node.name}` : node.name;
   };
+
+  const selectedCategoryId = ownNode
+    ? ownNode.isCategory
+      ? ownNode.id
+      : ownNode.categoryId ?? null
+    : null;
+  const selectedTagId = ownNode && !ownNode.isCategory ? ownNode.id : undefined;
+  const initialCategoryId = inheritedNode
+    ? inheritedNode.isCategory
+      ? inheritedNode.id
+      : inheritedNode.categoryId ?? '__unlinked__'
+    : null;
+
+  const handleSelect = ({ categoryId, tagId }: { categoryId: string | null; tagId?: string }) => {
+    const nextId = tagId ?? categoryId ?? null;
+    onChange(nextId ? [nextId] : []);
+  };
+
+  const handleCreateTag = onCreateTag
+    ? (name: string, color: TagColor, categoryId?: string | null): Tag | null => {
+        const created = onCreateTag(name, color, categoryId);
+        return created && typeof created === 'object' ? created : null;
+      }
+    : undefined;
 
   return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between">
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
         <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
           <TagIcon size={12} className="text-indigo-400 shrink-0" />
           <span>{label}</span>
         </label>
-        <div className="flex items-center gap-2">
-          {onCreateTag && !isAdding && (
-            <button
-              type="button"
-              onClick={() => {
-                setNewColor(TAG_COLORS[resolvedTags.length % TAG_COLORS.length]);
-                setIsAdding(true);
-              }}
-              className="text-[11px] font-bold text-indigo-400 hover:text-indigo-300 flex items-center gap-1 transition-colors"
-            >
-              <Plus size={12} />
-              <span>New Tag</span>
-            </button>
-          )}
-          {onOpenManageModal && (
-            <button
-              type="button"
-              onClick={onOpenManageModal}
-              className="text-[11px] font-bold text-slate-400 hover:text-white transition-colors"
-            >
-              Manage
-            </button>
-          )}
-        </div>
+        {ownNode ? (
+          <button
+            type="button"
+            onClick={() => onChange([])}
+            title={
+              inheritedId
+                ? 'Clear own tag and fall back to the inherited tag'
+                : 'Clear tag'
+            }
+            className="text-[10px] font-bold text-slate-400 hover:text-white transition-colors cursor-pointer"
+          >
+            Clear
+          </button>
+        ) : inheritedNode ? (
+          <span
+            className="text-[10px] text-slate-500 truncate max-w-[60%]"
+            title={`Inherited from parent: ${nodeLabel(inheritedNode)}`}
+          >
+            Inherits: {nodeLabel(inheritedNode)}
+          </span>
+        ) : (
+          <span className="text-[10px] text-slate-500">Optional</span>
+        )}
       </div>
-
-      {/* Quick Create Bar */}
-      {isAdding && (
-        <div className="p-2.5 rounded-xl bg-slate-800/80 border border-slate-700 space-y-2.5">
-          <div className="flex items-center gap-2">
-            <input
-              type="text"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  handleQuickCreate();
-                } else if (e.key === 'Escape') {
-                  setIsAdding(false);
-                }
-              }}
-              placeholder="Tag name (e.g. Math, Coding)..."
-              autoFocus
-              className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
-            />
-            <button
-              type="button"
-              onClick={() => handleQuickCreate()}
-              disabled={!newName.trim()}
-              className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white rounded-lg text-xs font-bold transition-all shrink-0"
-            >
-              Add
-            </button>
-            <button
-              type="button"
-              onClick={() => setIsAdding(false)}
-              className="p-1.5 text-slate-400 hover:text-white rounded-lg"
-            >
-              <X size={14} />
-            </button>
-          </div>
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="text-[10px] font-bold text-slate-400 uppercase mr-1">Color:</span>
-            {TAG_COLORS.map((c) => {
-              const s = TAG_COLOR_STYLES[c];
-              return (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => setNewColor(c)}
-                  className={cn(
-                    'w-5 h-5 rounded-full flex items-center justify-center border transition-transform',
-                    s.bg,
-                    s.border,
-                    newColor === c ? 'scale-110 ring-2 ring-white/60' : 'opacity-70 hover:opacity-100'
-                  )}
-                  title={s.label}
-                >
-                  <span className={cn('w-2.5 h-2.5 rounded-full', s.dot)} />
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* Selectable Tag Chips */}
-      {activeTags.length === 0 ? (
-        <div className={cn(
-          'text-xs text-slate-500 italic pr-1 py-2 px-3 rounded-xl border border-dashed border-slate-800 bg-slate-900/30',
-          compact && 'py-1.5'
-        )}>
-          No tags created yet. Click "New Tag" to create one.
-        </div>
-      ) : (
-        <div className="flex flex-wrap gap-1.5">
-          {activeTags.map((tag) => {
-            const isSelected = effectiveSelectedIds.includes(tag.id);
-            const isInherited = !effectiveSelectedIds.length && !isSelected && safeInheritedIds.includes(tag.id);
-            const style = TAG_COLOR_STYLES[tag.color] || TAG_COLOR_STYLES.indigo;
-            return (
-              <button
-                key={tag.id}
-                type="button"
-                onClick={() => toggleTag(tag.id)}
-                title={
-                  isInherited
-                    ? "Inherited from parent — click to mirror as this task's own tag (or pick another to override)"
-                    : isSelected && safeInheritedIds.includes(tag.id)
-                      ? 'Own tag — click to clear and fall back to the inherited tag'
-                      : undefined
-                }
-                className={cn(
-                  'inline-flex items-center gap-1.5 px-3 py-1 min-h-[28px] rounded-lg border text-xs font-bold leading-normal transition-all select-none cursor-pointer',
-                  isSelected
-                    ? style.activeBg
-                    : isInherited
-                      ? cn(style.activeBg, 'border-dashed', 'opacity-80')
-                      : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-200'
-                )}
-              >
-                <span className={cn('w-2 h-2 rounded-full shrink-0', style.dot)} />
-                <span className="inline-block max-w-[130px] truncate leading-normal align-middle px-0.5 py-0.5">
-                  {tag.name}
-                </span>
-                {isInherited && <span className="text-[8px] uppercase opacity-70 font-mono leading-none">↑</span>}
-              </button>
-            );
-          })}
-        </div>
+      <button
+        ref={anchorRef}
+        type="button"
+        onClick={() => setIsOpen((open) => !open)}
+        aria-haspopup="dialog"
+        aria-expanded={isOpen}
+        className={cn(
+          'w-full h-[38px] flex items-center justify-between gap-2 px-3.5 rounded-xl border text-left text-xs transition-colors cursor-pointer',
+          activeNode && activeStyle
+            ? cn('font-semibold', activeStyle.bg, activeStyle.border, activeStyle.text)
+            : 'bg-slate-800/90 border-slate-700 text-slate-400 hover:text-slate-200',
+          !ownNode && inheritedNode && 'border-dashed opacity-85',
+          isOpen && 'border-indigo-500/60'
+        )}
+      >
+        <span className="flex items-center gap-1.5 min-w-0">
+          <span
+            className={cn(
+              'w-2 h-2 rounded-full shrink-0',
+              activeStyle ? activeStyle.dot : 'bg-slate-600'
+            )}
+          />
+          <span className="truncate">{activeNode ? nodeLabel(activeNode) : 'No tag'}</span>
+          {!ownNode && inheritedNode && (
+            <span className="text-[9px] uppercase font-mono opacity-70 shrink-0">↑ inherited</span>
+          )}
+        </span>
+        <ChevronDown
+          size={14}
+          className={cn(
+            'shrink-0 opacity-70 transition-transform duration-150',
+            isOpen && 'rotate-180'
+          )}
+        />
+      </button>
+      {isOpen && anchorRef.current && (
+        <CategoryTagCascaderPopover
+          anchorElement={anchorRef.current}
+          categories={categories}
+          tags={tags}
+          selectedCategoryId={selectedCategoryId}
+          selectedTagId={selectedTagId}
+          initialCategoryId={ownNode ? null : initialCategoryId}
+          onSelect={handleSelect}
+          onCreateTag={handleCreateTag}
+          onRequestClose={() => setIsOpen(false)}
+          zIndexClassName="z-[10000]"
+        />
       )}
     </div>
   );

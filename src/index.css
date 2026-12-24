@@ -1082,3 +1082,16 @@ svg:focus {
 [data-theme="candy"] .theme-caret {
   caret-color: var(--color-indigo-500, #c026d3);
 }
+
+@keyframes timer-status-hop {
+  0% {
+    transform: translateY(0);
+  }
+  3.3333% {
+    transform: translateY(-8px);
+  }
+  6.6667%,
+  100% {
+    transform: translateY(0);
+  }
+}

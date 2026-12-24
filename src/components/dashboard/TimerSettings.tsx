@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { cn, getDungeonProgress } from '../../lib/utils';
 import { TAG_COLOR_STYLES } from '../../lib/tags';
-import { resolveTagAndCategoryFromDungeon } from '../../lib/ledgerUtils';
+import { getFreeActivityAutoTagPatch, resolveTagAndCategoryFromDungeon } from '../../lib/ledgerUtils';
 import { useTimerStore, type TimerMode } from '../../hooks/useTimerStore';
 import type { Dungeon, LedgerCategory, MajorDungeon, Tag, TagColor } from '../../types';
 import { TimerLoopSettings } from './TimerLoopSettings';
@@ -94,6 +94,7 @@ export const TimerSettings: React.FC<TimerSettingsProps> = ({
   const [isActivityFocused, setIsActivityFocused] = useState(false);
   const tagBtnRef = useRef<HTMLButtonElement | null>(null);
   const activityInputRef = useRef<HTMLInputElement | null>(null);
+  const isActivityComposingRef = useRef(false);
 
   const isCountdown = timerMode === 'countdown';
   const isCurrentMatchPreset = presets.some(
@@ -150,15 +151,31 @@ export const TimerSettings: React.FC<TimerSettingsProps> = ({
     : stopwatch.event || studyNote;
   const displayedActivityValue = boundName || manualActivityValue;
 
-  const handleActivityChange = (val: string) => {
+  const handleActivityChange = (val: string, skipAutoTag = false) => {
     if (boundId) {
       onSelectExpedition(null);
       setStudyNote(val);
-      patchStopwatch({ expeditionId: null, event: val, categoryId: null, tagId: undefined });
+      const autoPatch = skipAutoTag
+        ? null
+        : getFreeActivityAutoTagPatch(val, categories, tags, {
+            categoryId: null,
+            tagId: undefined,
+            tagAutoAssigned: false,
+          });
+      patchStopwatch({
+        expeditionId: null,
+        event: val,
+        categoryId: autoPatch?.categoryId ?? null,
+        tagId: autoPatch?.tagId,
+        tagAutoAssigned: autoPatch?.tagAutoAssigned ?? false,
+      });
       return;
     }
     setStudyNote(val);
-    patchStopwatch({ expeditionId: null, event: val });
+    const autoPatch = skipAutoTag
+      ? null
+      : getFreeActivityAutoTagPatch(val, categories, tags, stopwatch);
+    patchStopwatch({ expeditionId: null, event: val, ...(autoPatch ?? {}) });
   };
 
   const handleClearActivity = () => {
@@ -166,10 +183,17 @@ export const TimerSettings: React.FC<TimerSettingsProps> = ({
     if (boundId) {
       onSelectExpedition(null);
       setStudyNote('');
-      patchStopwatch({ expeditionId: null, event: '', categoryId: null, tagId: undefined });
+      patchStopwatch({
+        expeditionId: null,
+        event: '',
+        categoryId: null,
+        tagId: undefined,
+        tagAutoAssigned: false,
+      });
     } else {
       setStudyNote('');
-      patchStopwatch({ expeditionId: null, event: '' });
+      const autoPatch = getFreeActivityAutoTagPatch('', categories, tags, stopwatch);
+      patchStopwatch({ expeditionId: null, event: '', ...(autoPatch ?? {}) });
     }
     if (!hadContent) {
       activityInputRef.current?.blur();
@@ -182,7 +206,7 @@ export const TimerSettings: React.FC<TimerSettingsProps> = ({
       onSelectExpedition(null);
       patchStopwatch(
         boundId
-          ? { expeditionId: null, categoryId: null, tagId: undefined }
+          ? { expeditionId: null, categoryId: null, tagId: undefined, tagAutoAssigned: false }
           : { expeditionId: null }
       );
       return;
@@ -202,6 +226,7 @@ export const TimerSettings: React.FC<TimerSettingsProps> = ({
       event: '',
       categoryId: resolved.categoryId,
       tagId: resolved.tagId,
+      tagAutoAssigned: false,
     });
   };
 
@@ -212,7 +237,7 @@ export const TimerSettings: React.FC<TimerSettingsProps> = ({
     categoryId: string | null;
     tagId?: string;
   }) => {
-    patchStopwatch({ categoryId, tagId });
+    patchStopwatch({ categoryId, tagId, tagAutoAssigned: false });
     if (boundId) {
       // The task's single tag represents the selection: the chosen tag, the
       // level-1 category id when only a category is picked, or cleared for None.
@@ -283,7 +308,19 @@ export const TimerSettings: React.FC<TimerSettingsProps> = ({
                   setIsActivityFocused(true);
                 }}
                 onBlur={() => setIsActivityFocused(false)}
-                onChange={(e) => handleActivityChange(e.target.value)}
+                onCompositionStart={() => {
+                  isActivityComposingRef.current = true;
+                }}
+                onCompositionEnd={(e) => {
+                  isActivityComposingRef.current = false;
+                  handleActivityChange(e.currentTarget.value);
+                }}
+                onChange={(e) => {
+                  const composing =
+                    isActivityComposingRef.current ||
+                    (e.nativeEvent as InputEvent).isComposing;
+                  handleActivityChange(e.target.value, composing);
+                }}
                 placeholder="Type activity or pick Expedition..."
                 className={cn(
                   'flex-1 min-w-0 h-full bg-transparent pl-2.5 pr-2 text-xs leading-normal text-slate-100 placeholder:text-slate-500 placeholder:font-normal outline-none theme-caret',

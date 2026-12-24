@@ -19,8 +19,10 @@ import { TimelineIcon } from './components/icons/TimelineIcon';
 import { HeaderTimerBar } from './components/ledger/HeaderTimerBar';
 import {
   applyStartOfDaySleepEntry,
+  closeOpenEntriesBeforeWake,
   generateLedgerId,
   getActiveLedgerCategories,
+  getLeisureCategoryId,
   getSettlementDayStartHour,
   getSleepCategoryId,
   resolveTagAndCategoryFromDungeon,
@@ -33,12 +35,13 @@ import { useCloudSync } from './hooks/useCloudSync';
 import { useAuth } from './hooks/useAuth';
 import { useWorkstation } from './hooks/useWorkstation';
 import { triggerSimpleConfetti } from './lib/effects';
-import { cn, getXPForLevel, getSettlementDay, getTitleForLevel, getDungeonProgress, recomputeDungeonCompletion, getSessionUnitMinutes, shouldRoutineReset, isDungeonRoutinePaused, getDescendantDungeonIds } from './lib/utils';
+import { cn, getXPForLevel, getSettlementDay, getTitleForLevel, getDungeonProgress, recomputeDungeonCompletion, getSessionUnitMinutes, shouldRoutineReset, isDungeonRoutinePaused, getDescendantDungeonIds, getSessionEffectiveMinutes } from './lib/utils';
 import { playSound } from './lib/sound';
 import { getSessionRateAmount } from './lib/rewardLogic';
 import { getTierTargetMinutes } from './lib/expeditionPlan';
 import { generateTagId } from './lib/tags';
-import { Dungeon, MajorDungeon, DungeonReward, AppState, ActiveWorkstationSession, Tag, TagColor } from './types';
+import { parseSessionNoteToLedgerFields } from './lib/sessionLedgerSync';
+import { Dungeon, MajorDungeon, DungeonReward, AppState, ActiveWorkstationSession, Tag, TagColor, StudySession } from './types';
 import { SplashScreen } from './components/common/SplashScreen';
 import { UpdateChecker } from './components/common/UpdateChecker';
 import { useHistoryRoute } from './hooks/useHistoryRoute';
@@ -47,6 +50,8 @@ import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { useTimerStore, type TimerMode } from './hooks/useTimerStore';
 import {
   computeSpanFocusMinutes,
+  getStopwatchElapsedMs,
+  LONG_TIMER_AUTO_PAUSE_MS,
   planCountdownPause,
   planCountdownResume,
   planCountdownToStopwatch,
@@ -59,6 +64,7 @@ import {
 import { resolveAutoSyncMode } from './utils/syncMode';
 import { renderAvatar } from './components/guild/avatarUtils';
 import type { WorkstationTimeoutInfo } from './components/modals/WorkstationTimeoutModal';
+import { LongTimerPauseModal } from './components/modals/LongTimerPauseModal';
 
 // Lazy-loaded route views & heavy modals to prevent Vite dev-mode burst HTTP
 // requests from triggering preview rate limits and to speed up initial boot.
@@ -152,6 +158,21 @@ const readSettingsSectionFromUrl = (): SettingsSection => {
 
 /** Settlement day on which the archive comparison was last offered. */
 const ARCHIVE_PROMPT_DAY_KEY = 'scholars_dungeon_archive_prompt_day';
+
+/** Start timestamp of the active Rest interval, persisted so reloads keep the original start. */
+const REST_STARTED_AT_KEY = 'timer_restStartedAt';
+
+/** Open-ended Rest is capped so an abandoned timer can never log an overnight block. */
+const MAX_REST_LOG_MS = 2 * 60 * 60_000;
+
+const readStoredRestStartedAt = (): number | null => {
+  try {
+    const parsed = Number(localStorage.getItem(REST_STARTED_AT_KEY));
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+};
 
 /** How long the start-of-day gate waits for the silent startup sync check. */
 const START_OF_DAY_SYNC_WAIT_MS = 5000;
@@ -264,6 +285,8 @@ function App() {
   // Guards the Flexible Rest overtime -> next Focus transition against double-firing.
   const flexibleRestActionLockRef = useRef(false);
   const prevRestOvertimeRef = useRef(isRestOvertime);
+  const restStartedAtRef = useRef<number | null>(readStoredRestStartedAt());
+  const prevIsRestingRef = useRef(isResting);
 
   const [pipVictorySummary, setPipVictorySummary] = useState<{ xp: number, coins: number, ts: number } | null>(null);
 
@@ -736,7 +759,17 @@ function App() {
   const [showLocationCheckInPrompt, setShowLocationCheckInPrompt] = useState(false);
   const isHandlingWorkstationTimeoutRef = useRef(false);
   const timerRunStartTime = useTimerStore((s) => s.runStartTime);
+  const timerPausedAt = useTimerStore((s) => s.pausedAt);
+  const isStopwatchRunning = useTimerStore((s) => s.stopwatch.isRunning);
+  const isStopwatchPaused = useTimerStore((s) => s.stopwatch.isPaused);
   const prevTimerRunStartRef = useRef<number | null>(timerRunStartTime);
+  const [longTimerPausePrompt, setLongTimerPausePrompt] = useState<{
+    mode: 'stopwatch' | 'countdown';
+    elapsedMs: number;
+  } | null>(null);
+  const longTimerBaselineRef = useRef(0);
+  const longTimerModeRef = useRef<'stopwatch' | 'countdown' | null>(null);
+  const longTimerPromptOpenRef = useRef(false);
 
   const { punchIn, switchLocation, closeTimedOutSession, updateIntervalEndTime } = useWorkstation({
     state,
@@ -754,7 +787,7 @@ function App() {
       return;
     }
 
-    if (!isTimerActive || isResting) return;
+    if (!(isTimerActive || (isStopwatchRunning && !isStopwatchPaused)) || isResting) return;
     if (prevTimerRunStartRef.current === timerRunStartTime) return;
     prevTimerRunStartRef.current = timerRunStartTime;
 
@@ -776,6 +809,8 @@ function App() {
   }, [
     timerRunStartTime,
     isTimerActive,
+    isStopwatchRunning,
+    isStopwatchPaused,
     isResting,
     state.currentDungeonId,
     state.activeWorkstationSession,
@@ -1765,7 +1800,6 @@ function App() {
     }
   }, [shouldShowStartOfDayOnStartup, openStartOfDayPage]);
 
-  const isStopwatchRunning = useTimerStore((s) => s.stopwatch.isRunning);
   const pipTimerMode = useTimerStore((s) => s.timerMode);
   const pipStopwatchExpeditionId = useTimerStore((s) => s.stopwatch.expeditionId);
   const pipStopwatchDungeon = useMemo(() => {
@@ -1799,7 +1833,7 @@ function App() {
     const swExpId = sw.expeditionId || null;
     if (!activeId) {
       if (swExpId) {
-        store.patchStopwatch({ expeditionId: null, categoryId: null, tagId: undefined });
+        store.patchStopwatch({ expeditionId: null, categoryId: null, tagId: undefined, tagAutoAssigned: false });
       }
       return;
     }
@@ -1815,7 +1849,8 @@ function App() {
     if (
       swExpId === activeId &&
       (sw.categoryId ?? null) === nextCategoryId &&
-      sw.tagId === nextTagId
+      sw.tagId === nextTagId &&
+      !sw.tagAutoAssigned
     ) {
       return;
     }
@@ -1824,6 +1859,7 @@ function App() {
       ...(swExpId !== activeId ? { event: '' } : {}),
       categoryId: nextCategoryId,
       tagId: nextTagId,
+      tagAutoAssigned: false,
     });
   }, [state.currentDungeonId, state.tags, dungeons, majorDungeons, ledgerCategories]);
 
@@ -1839,12 +1875,18 @@ function App() {
       note?: string;
       output?: string;
       location?: string;
+      settlementDate?: string;
       isPause?: boolean;
-      source: 'stopwatch' | 'countdown' | 'pause';
+      source: 'stopwatch' | 'countdown' | 'pause' | 'rest' | 'legacy_session';
       linkedSessionId?: string;
+      settledDungeonId?: string;
+      settledMinutes?: number;
+      settledCoins?: number;
+      settledXp?: number;
     }) => {
       if (entry.endMs <= entry.startMs) return;
-      const settlementDate = getSettlementDay(new Date(entry.startMs), state.timeSettings);
+      const settlementDate =
+        entry.settlementDate || getSettlementDay(new Date(entry.startMs), state.timeSettings);
       const startedAt = new Date(entry.startMs).toISOString();
       const endedAt = new Date(entry.endMs).toISOString();
       const cleanGoal = entry.goal?.trim() || undefined;
@@ -1856,7 +1898,9 @@ function App() {
         ledgerEntries: sortLedgerEntries([
           ...(prev.ledgerEntries || []),
           {
-            id: generateLedgerId(entry.isPause ? 'pau' : 'tim'),
+            id: generateLedgerId(
+              entry.source === 'rest' ? 'rst' : entry.isPause ? 'pau' : 'tim'
+            ),
             settlementDate,
             startedAt,
             endedAt,
@@ -1871,6 +1915,10 @@ function App() {
             isPause: entry.isPause || undefined,
             source: entry.source,
             linkedSessionId: entry.linkedSessionId,
+            settledDungeonId: entry.settledDungeonId,
+            settledMinutes: entry.settledMinutes,
+            settledCoins: entry.settledCoins,
+            settledXp: entry.settledXp,
           },
         ]),
         lastUpdated: new Date().toISOString(),
@@ -1895,6 +1943,140 @@ function App() {
     },
     [appendLedgerSegment]
   );
+
+  const logRestSegment = useCallback(
+    (restStartMs: number, restEndMs: number) => {
+      if (!Number.isFinite(restStartMs) || !Number.isFinite(restEndMs)) return;
+      const cappedEndMs = Math.min(restEndMs, restStartMs + MAX_REST_LOG_MS);
+      // Ignore skipped/aborted rests under the same threshold as short focus spans
+      if (cappedEndMs - restStartMs < 30_000) return;
+      appendLedgerSegment({
+        startMs: restStartMs,
+        endMs: cappedEndMs,
+        event: 'Rest',
+        categoryId: getLeisureCategoryId(ledgerCategories),
+        source: 'rest',
+      });
+    },
+    [appendLedgerSegment, ledgerCategories]
+  );
+
+  // Rest intervals live in component state (Countdown fixed/flexible rest and
+  // the open-ended Stopwatch rest), so record them centrally when Rest ends:
+  // this covers natural completion, skip/reset, mode switches and PiP.
+  useEffect(() => {
+    const persistStart = (ms: number) => {
+      restStartedAtRef.current = ms;
+      try {
+        localStorage.setItem(REST_STARTED_AT_KEY, String(ms));
+      } catch {}
+    };
+    const clearStart = () => {
+      restStartedAtRef.current = null;
+      try {
+        localStorage.removeItem(REST_STARTED_AT_KEY);
+      } catch {}
+    };
+
+    if (isResting) {
+      if (restStartedAtRef.current === null) {
+        const store = useTimerStore.getState();
+        let startMs = Date.now();
+        if (isRestOvertime && restOvertimeStartMs !== null) {
+          startMs =
+            store.timerMode === 'stopwatch'
+              ? restOvertimeStartMs
+              : restOvertimeStartMs - restDuration * 60_000;
+        } else if (timerEndTime !== null) {
+          startMs = timerEndTime - restDuration * 60_000;
+        }
+        if (!Number.isFinite(startMs) || startMs <= 0 || startMs > Date.now()) {
+          startMs = Date.now();
+        }
+        persistStart(startMs);
+      }
+    } else if (restStartedAtRef.current !== null) {
+      const startMs = restStartedAtRef.current;
+      const wasResting = prevIsRestingRef.current;
+      clearStart();
+      if (wasResting) {
+        logRestSegment(startMs, Date.now());
+      }
+    }
+    prevIsRestingRef.current = isResting;
+  }, [
+    isResting,
+    isRestOvertime,
+    restOvertimeStartMs,
+    restDuration,
+    timerEndTime,
+    logRestSegment,
+  ]);
+
+  // Open-ended Rest (Stopwatch Rest and Flexible Rest overtime) auto-ends at
+  // the 2h cap and resets to idle so an abandoned session cannot linger overnight.
+  useEffect(() => {
+    if (!isResting || !isRestOvertime) return;
+    const startMs = restStartedAtRef.current;
+    if (startMs === null) return;
+
+    const fire = () => {
+      if (restStartedAtRef.current === null) return;
+      restStartedAtRef.current = null;
+      try {
+        localStorage.removeItem(REST_STARTED_AT_KEY);
+      } catch {}
+      prevIsRestingRef.current = false;
+      stopwatchRestTransitionLockRef.current = false;
+      flexibleRestActionLockRef.current = false;
+      countdownActiveRef.current = false;
+      countdownEndTimeRef.current = null;
+      logRestSegment(startMs, startMs + MAX_REST_LOG_MS);
+      const store = useTimerStore.getState();
+      const wasStopwatch = store.timerMode === 'stopwatch';
+      setIsTimerActive(false);
+      setTimerEndTime(null);
+      setIsResting(false);
+      setIsRestOvertime(false);
+      setRestOvertimeStartMs(null);
+      setDuration(focusDuration);
+      store.setTimeLeft(focusDuration * 60);
+      store.setRemainingMs(null);
+      store.setRunStartTime(null);
+      store.setPausedAt(null);
+      store.setPauseReason('');
+      if (wasStopwatch) {
+        store.patchStopwatch({
+          isRunning: false,
+          isPaused: false,
+          segmentStartMs: null,
+          pauseStartMs: null,
+          pauseEvent: '',
+          accumulatedSec: 0,
+          accumulatedMs: 0,
+          uncommittedMs: 0,
+        });
+      } else {
+        store.setTimerMode('countdown');
+      }
+    };
+
+    const remainingMs = startMs + MAX_REST_LOG_MS - Date.now();
+    if (remainingMs <= 0) {
+      fire();
+      return;
+    }
+    const timeout = window.setTimeout(fire, remainingMs);
+    return () => window.clearTimeout(timeout);
+  }, [
+    isResting,
+    isRestOvertime,
+    restOvertimeStartMs,
+    timerEndTime,
+    restDuration,
+    logRestSegment,
+    focusDuration,
+  ]);
 
   const commitStopwatchSpan = useCallback(
     (startMs: number, endMs: number) => {
@@ -1985,6 +2167,10 @@ function App() {
           location: resolvedLocation,
           source: 'stopwatch',
           linkedSessionId,
+          settledDungeonId: expId || undefined,
+          settledMinutes: expId ? effectiveMins : 0,
+          settledCoins: sess?.coinsEarned || 0,
+          settledXp: sess?.xpEarned || 0,
         });
       }
     },
@@ -2026,6 +2212,7 @@ function App() {
       accumulatedMs: 0,
       uncommittedMs: 0,
     });
+    store.setRunStartTime(nowMs);
   }, [focusDuration, isResting, isRestOvertime]);
 
   const handlePauseStopwatch = useCallback(() => {
@@ -2081,6 +2268,7 @@ function App() {
     if (plan.pauseSpan) {
       logLedgerPauseSegment(plan.pauseSpan.startMs, plan.pauseSpan.endMs, pauseLabel);
     }
+    store.setRunStartTime(null);
     store.clearSessionNotes();
     store.setPauseReason('');
 
@@ -2146,42 +2334,18 @@ function App() {
         event: next.event,
         categoryId: next.categoryId,
         tagId: next.tagId,
+        tagAutoAssigned: false,
         expeditionId: next.expeditionId ?? null,
         accumulatedSec: 0,
         accumulatedMs: 0,
         uncommittedMs: 0,
       });
+      store.setRunStartTime(nowMs);
       if (next.expeditionId) {
         setState((prev) => ({ ...prev, currentDungeonId: next.expeditionId || null }));
       }
     },
     [focusDuration, commitStopwatchSpan, logLedgerPauseSegment, setState]
-  );
-
-  const handleResolveStopwatchIdle = useCallback(
-    (action: 'keep' | 'split' | 'discard', idleStartMs: number) => {
-      const store = useTimerStore.getState();
-      const sw = store.stopwatch;
-      if (!sw.isRunning || sw.isPaused || !sw.segmentStartMs) return;
-      const nowMs = Date.now();
-      if (action === 'keep') return;
-      // Commit active work up to idleStartMs
-      const preIdleSegMs = Math.max(0, idleStartMs - sw.segmentStartMs);
-      const totalPreIdleMs = (sw.uncommittedMs ?? 0) + preIdleSegMs;
-      store.patchStopwatch({
-        segmentStartMs: nowMs,
-        accumulatedSec: 0,
-        accumulatedMs: 0,
-        uncommittedMs: 0,
-      });
-      if (totalPreIdleMs > 0) {
-        commitStopwatchSpan(idleStartMs - totalPreIdleMs, idleStartMs);
-      }
-      if (action === 'split') {
-        logLedgerPauseSegment(idleStartMs, nowMs, 'Away / Idle');
-      }
-    },
-    [commitStopwatchSpan, logLedgerPauseSegment]
   );
 
   const logCountdownSessionToLedger = useCallback(
@@ -2224,11 +2388,62 @@ function App() {
         location: session.location,
         source: 'countdown',
         linkedSessionId: session.id,
+        settledDungeonId: dungeonId,
+        settledMinutes: dungeonId ? getSessionEffectiveMinutes(session) : 0,
+        settledCoins: session.coinsEarned || 0,
+        settledXp: session.xpEarned || 0,
       });
       if (!options?.keepNotes) {
         store.clearSessionNotes();
       }
       store.setPauseReason('');
+    },
+    [dungeons, majorDungeons, state.tags, ledgerCategories, appendLedgerSegment]
+  );
+
+  const logBackfilledSessionToLedger = useCallback(
+    (session: StudySession | null | undefined) => {
+      if (!session) return;
+      const startIso = session.startTime;
+      const endIso = session.endTime || session.timestamp;
+      if (!startIso || !endIso) return;
+      const startMs = new Date(startIso).getTime();
+      const endMs = new Date(endIso).getTime();
+      if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return;
+
+      const dungeonId =
+        session.dungeonId && session.dungeonId !== 'free_study' ? session.dungeonId : undefined;
+      const dungeon = dungeonId
+        ? dungeons.find((d) => d.id === dungeonId) || majorDungeons.find((m) => m.id === dungeonId)
+        : null;
+      const resolved = resolveTagAndCategoryFromDungeon(
+        dungeonId,
+        dungeons,
+        majorDungeons,
+        state.tags || [],
+        ledgerCategories
+      );
+      const parsedNote = parseSessionNoteToLedgerFields(session.note);
+
+      appendLedgerSegment({
+        startMs,
+        endMs,
+        event: dungeon?.name?.trim() || session.activityName?.trim() || 'Routine Backfill',
+        categoryId: resolved.categoryId,
+        tagId: resolved.tagId,
+        dungeonId,
+        goal: parsedNote.goal,
+        note: parsedNote.note,
+        output: parsedNote.output,
+        location: session.location,
+        settlementDate: session.assignedDateStr,
+        source: 'legacy_session',
+        linkedSessionId: session.id,
+        settledDungeonId: dungeonId,
+        settledMinutes: dungeonId ? getSessionEffectiveMinutes(session) : 0,
+        settledCoins: session.coinsEarned || 0,
+        settledXp: session.xpEarned || 0,
+      });
     },
     [dungeons, majorDungeons, state.tags, ledgerCategories, appendLedgerSegment]
   );
@@ -2278,6 +2493,7 @@ function App() {
         {
           source: 'countdown',
           extraTagIds: manualTagId ? [manualTagId] : undefined,
+          skipRewards: !dungeonId,
         }
       );
       if (sess) {
@@ -2467,6 +2683,7 @@ function App() {
             event: syncedEvent,
             categoryId: sw.categoryId ?? resolved.categoryId ?? null,
             tagId: sw.tagId ?? resolved.tagId,
+            tagAutoAssigned: targetExpId ? false : sw.tagAutoAssigned,
           });
         } else {
           store.patchStopwatch({
@@ -2474,7 +2691,11 @@ function App() {
             event: syncedEvent,
             categoryId: sw.categoryId ?? resolved.categoryId ?? null,
             tagId: sw.tagId ?? resolved.tagId,
+            tagAutoAssigned: targetExpId ? false : sw.tagAutoAssigned,
           });
+        }
+        if (plan.kind === 'transfer' && plan.isRunning && !plan.isPaused) {
+          store.setRunStartTime(nowMs - plan.elapsedMs);
         }
       } else {
         // Stopwatch (Count-up) -> Countdown (Pomodoro)
@@ -2627,6 +2848,7 @@ function App() {
       uncommittedMs: 0,
     });
     store.setPauseReason('');
+    store.setRunStartTime(null);
     store._setDistractions({ internal: 0, external: 0, unavoidable: 0 });
   }, []);
 
@@ -2662,7 +2884,138 @@ function App() {
       accumulatedMs: 0,
       uncommittedMs: 0,
     });
+    store.setRunStartTime(nowMs);
   }, [focusDuration]);
+
+  // Pause a focused timer once it reaches 4 active hours and ask whether to continue.
+  useEffect(() => {
+    const stopwatchActive = isStopwatchRunning && !isStopwatchPaused && !isResting;
+    const countdownActive =
+      isTimerActive && !isResting && focusDuration * 60_000 > LONG_TIMER_AUTO_PAUSE_MS;
+    if (!stopwatchActive && !countdownActive) return;
+
+    const mode: 'stopwatch' | 'countdown' = stopwatchActive ? 'stopwatch' : 'countdown';
+    if (longTimerModeRef.current !== mode) {
+      longTimerModeRef.current = mode;
+      longTimerBaselineRef.current = 0;
+    }
+
+    const checkLongTimer = () => {
+      if (longTimerPromptOpenRef.current) return;
+      const now = Date.now();
+      let elapsedMs = 0;
+
+      if (mode === 'stopwatch') {
+        const sw = useTimerStore.getState().stopwatch;
+        if (!sw.isRunning || sw.isPaused) return;
+        elapsedMs = getStopwatchElapsedMs(sw, now);
+      } else {
+        const store = useTimerStore.getState();
+        const targetMs = Math.max(1, focusDuration) * 60_000;
+        const remainingMs =
+          timerEndTime !== null && Number.isFinite(timerEndTime)
+            ? Math.max(0, timerEndTime - now)
+            : Math.max(0, store.timeLeft * 1000);
+        elapsedMs = Math.max(0, targetMs - remainingMs);
+      }
+
+      if (elapsedMs + 1500 < longTimerBaselineRef.current) {
+        longTimerBaselineRef.current = 0;
+      }
+      if (elapsedMs - longTimerBaselineRef.current < LONG_TIMER_AUTO_PAUSE_MS) return;
+
+      longTimerPromptOpenRef.current = true;
+      setLongTimerPausePrompt({ mode, elapsedMs });
+      if (mode === 'stopwatch') {
+        handlePauseStopwatch();
+      } else {
+        toggleTimerPip();
+      }
+    };
+
+    checkLongTimer();
+    const interval = window.setInterval(checkLongTimer, 500);
+    return () => window.clearInterval(interval);
+  }, [
+    isTimerActive,
+    isResting,
+    isStopwatchRunning,
+    isStopwatchPaused,
+    timerEndTime,
+    focusDuration,
+    handlePauseStopwatch,
+    toggleTimerPip,
+  ]);
+
+  useEffect(() => {
+    if (!longTimerPausePrompt) return;
+    const stillPaused =
+      longTimerPausePrompt.mode === 'stopwatch'
+        ? isStopwatchRunning && isStopwatchPaused
+        : !isTimerActive && timerPausedAt !== null && !isResting;
+    if (!stillPaused) {
+      longTimerPromptOpenRef.current = false;
+      setLongTimerPausePrompt(null);
+    }
+  }, [
+    longTimerPausePrompt,
+    isStopwatchRunning,
+    isStopwatchPaused,
+    isTimerActive,
+    timerPausedAt,
+    isResting,
+  ]);
+
+  const handleLongTimerContinue = useCallback(() => {
+    const prompt = longTimerPausePrompt;
+    if (!prompt) return;
+    longTimerPromptOpenRef.current = false;
+    const now = Date.now();
+
+    if (prompt.mode === 'stopwatch') {
+      const sw = useTimerStore.getState().stopwatch;
+      longTimerModeRef.current = 'stopwatch';
+      longTimerBaselineRef.current = getStopwatchElapsedMs(sw, now);
+      setLongTimerPausePrompt(null);
+      handleResumeStopwatch();
+      return;
+    }
+
+    const store = useTimerStore.getState();
+    const targetMs = Math.max(1, focusDuration) * 60_000;
+    const remainingMs =
+      store.remainingMs !== null && Number.isFinite(store.remainingMs)
+        ? store.remainingMs
+        : Math.max(0, store.timeLeft * 1000);
+    longTimerModeRef.current = 'countdown';
+    longTimerBaselineRef.current = Math.max(0, targetMs - remainingMs);
+    setLongTimerPausePrompt(null);
+    toggleTimerPip();
+  }, [longTimerPausePrompt, focusDuration, handleResumeStopwatch, toggleTimerPip]);
+
+  const handleLongTimerKeepPaused = useCallback(() => {
+    const prompt = longTimerPausePrompt;
+    if (!prompt) return;
+    longTimerPromptOpenRef.current = false;
+    const now = Date.now();
+
+    if (prompt.mode === 'stopwatch') {
+      const sw = useTimerStore.getState().stopwatch;
+      longTimerModeRef.current = 'stopwatch';
+      longTimerBaselineRef.current = getStopwatchElapsedMs(sw, now);
+    } else {
+      const store = useTimerStore.getState();
+      const targetMs = Math.max(1, focusDuration) * 60_000;
+      const remainingMs =
+        store.remainingMs !== null && Number.isFinite(store.remainingMs)
+          ? store.remainingMs
+          : Math.max(0, store.timeLeft * 1000);
+      longTimerModeRef.current = 'countdown';
+      longTimerBaselineRef.current = Math.max(0, targetMs - remainingMs);
+    }
+
+    setLongTimerPausePrompt(null);
+  }, [longTimerPausePrompt, focusDuration]);
 
   const handleCreateTag = useCallback(
     (name: string, color: TagColor, categoryId?: string | null): Tag | null => {
@@ -2881,7 +3234,7 @@ function App() {
                 syncToCloud={syncToCloud}
                 promptOpen={showLocationCheckInPrompt}
                 onDismissPrompt={() => setShowLocationCheckInPrompt(false)}
-                isTimerRunning={isTimerActive && !isResting}
+                isTimerRunning={(isTimerActive || (isStopwatchRunning && !isStopwatchPaused)) && !isResting}
                 onLocationChanged={handleSyncDungeonLocationChange}
                 onOpenDeskLog={() => {
                   try {
@@ -2930,34 +3283,38 @@ function App() {
               />
             </div>
 
-            <div className="hidden sm:block h-3.5 w-px bg-slate-800/80 shrink-0" aria-hidden="true" />
+            {(activeTab !== 'explore' || state.exploreHeaderTimerEnabled !== false) && (
+              <>
+                <div className="hidden sm:block h-3.5 w-px bg-slate-800/80 shrink-0" aria-hidden="true" />
 
-            <HeaderTimerBar
-              categories={ledgerCategories}
-              tags={state.tags || []}
-              dungeons={dungeons}
-              majorDungeons={majorDungeons}
-              isCountdownActive={isTimerActive}
-              isCountdownResting={isResting}
-              isCountdownOvertime={isRestOvertime && pipTimerMode === 'countdown'}
-              focusDuration={focusDuration}
-              timePerRoom={getSessionUnitMinutes()}
-              currentDungeon={currentDungeon || null}
-              onStartStopwatch={handleStartStopwatch}
-              onPauseStopwatch={handlePauseStopwatch}
-              onResumeStopwatch={handleResumeStopwatch}
-              onStopStopwatch={handleStopStopwatch}
-              onStopwatchRestEnd={handleStopwatchRestEnd}
-              onToggleCountdown={toggleTimerPip}
-              onResetCountdown={resetTimerPip}
-              onSwitchTimerMode={handleSwitchTimerMode}
-              onSelectExpedition={(dungeonId) =>
-                setState((prev) => ({ ...prev, currentDungeonId: dungeonId }))
-              }
-              onBindTagToExpedition={handleBindTagToExpedition}
-              onCreateTag={handleCreateTag}
-              onOpenExplore={() => setActiveTab('explore')}
-            />
+                <HeaderTimerBar
+                  categories={ledgerCategories}
+                  tags={state.tags || []}
+                  dungeons={dungeons}
+                  majorDungeons={majorDungeons}
+                  isCountdownActive={isTimerActive}
+                  isCountdownResting={isResting}
+                  isCountdownOvertime={isRestOvertime && pipTimerMode === 'countdown'}
+                  focusDuration={focusDuration}
+                  timePerRoom={getSessionUnitMinutes()}
+                  currentDungeon={currentDungeon || null}
+                  onStartStopwatch={handleStartStopwatch}
+                  onPauseStopwatch={handlePauseStopwatch}
+                  onResumeStopwatch={handleResumeStopwatch}
+                  onStopStopwatch={handleStopStopwatch}
+                  onStopwatchRestEnd={handleStopwatchRestEnd}
+                  onToggleCountdown={toggleTimerPip}
+                  onResetCountdown={resetTimerPip}
+                  onSwitchTimerMode={handleSwitchTimerMode}
+                  onSelectExpedition={(dungeonId) =>
+                    setState((prev) => ({ ...prev, currentDungeonId: dungeonId }))
+                  }
+                  onBindTagToExpedition={handleBindTagToExpedition}
+                  onCreateTag={handleCreateTag}
+                  onOpenExplore={() => setActiveTab('explore')}
+                />
+              </>
+            )}
           </div>
 
           <div className="shrink-0 flex items-center justify-end gap-2 sm:gap-2.5 xl:gap-3.5">
@@ -3270,7 +3627,6 @@ function App() {
                  onStopwatchRestEnd={handleStopwatchRestEnd}
                  onSwitchStopwatch={handleSwitchStopwatch}
                  onSwitchTimerMode={handleSwitchTimerMode}
-                 onResolveStopwatchIdle={handleResolveStopwatchIdle}
                  onLogPauseSegment={logLedgerPauseSegment}
                  onLogCountdownSessionToLedger={logCountdownSessionToLedger}
                  onToggleCountdown={toggleTimerPip}
@@ -3288,6 +3644,8 @@ function App() {
                 majorDungeons={majorDungeons}
                 setDungeons={setDungeons}
                 setMajorDungeons={setMajorDungeons}
+                onUpdateSession={updateSession}
+                onDeleteSessions={(sessionIds) => bulkDeleteSessions({ sessionIds })}
                 onResumeEntry={(entry) => {
                   handleSwitchStopwatch({
                     event: entry.event,
@@ -3361,6 +3719,7 @@ function App() {
                 updateSession={updateSession}
                 deleteSession={deleteSession}
                 completeSession={completeSession}
+                onLogBackfilledSessionToLedger={logBackfilledSessionToLedger}
                 dungeons={dungeons}
                 majorDungeons={majorDungeons}
                 setShowStartOfDayModal={openStartOfDayPage}
@@ -3398,12 +3757,21 @@ function App() {
                     let nextLedger = s.ledgerEntries || [];
                     const dayStartHr = getSettlementDayStartHour(s.timeSettings);
                     const sleepCategoryId = getSleepCategoryId(getActiveLedgerCategories(s));
-                    if (!isNoSleep && wakeTime) {
+                    if (wakeTime) {
+                      const effectiveSleepMin = isNoSleep ? 0 : sleepDurationMin;
+                      nextLedger = closeOpenEntriesBeforeWake(nextLedger, {
+                        dateStr,
+                        wakeTime,
+                        sleepTime: isNoSleep ? undefined : sleepTime,
+                        sleepDurationMin: effectiveSleepMin,
+                        dayStartHour: dayStartHr,
+                        sleepCategoryId,
+                      });
                       nextLedger = applyStartOfDaySleepEntry(nextLedger, {
                         dateStr,
                         wakeTime,
-                        sleepTime,
-                        sleepDurationMin,
+                        sleepTime: isNoSleep ? undefined : sleepTime,
+                        sleepDurationMin: effectiveSleepMin,
                         dayStartHour: dayStartHr,
                         sleepCategoryId,
                       });
@@ -3441,6 +3809,7 @@ function App() {
                 onOpenJournal={(dateStr) => handleOpenJournalPage(dateStr, endOfDayReturnRef.current)}
                 onSave={saveDailyLog}
                 onUpdateState={(update) => setState(s => ({ ...s, ...update }))}
+                onUpdateSession={updateSession}
               />
             )}
 
@@ -3726,6 +4095,14 @@ function App() {
         }}
         theme={state.theme}
       />
+      )}
+
+      {longTimerPausePrompt && (
+        <LongTimerPauseModal
+          mode={longTimerPausePrompt.mode}
+          onContinue={handleLongTimerContinue}
+          onKeepPaused={handleLongTimerKeepPaused}
+        />
       )}
 
       {drawResult && createPortal(

@@ -1,11 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Play,
   Pause,
   Square,
   RotateCcw,
-  AlertCircle,
   Brain,
   Wind,
   Zap,
@@ -26,10 +25,8 @@ interface StopwatchPanelProps {
   onPause: () => void;
   onResume: () => void;
   onStop: () => void;
-  onResolveIdle?: (action: 'keep' | 'split' | 'discard', idleStartMs: number) => void;
 }
 
-const IDLE_THRESHOLD_MS = 20 * 60_000;
 const RING_RADIUS = 148;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
@@ -71,13 +68,9 @@ export const StopwatchPanel: React.FC<StopwatchPanelProps> = ({
   onPause,
   onResume,
   onStop,
-  onResolveIdle,
 }) => {
   const { stopwatch, patchStopwatch, distractions, _setDistractions, setPauseReason } = useTimerStore();
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [idleAlert, setIdleAlert] = useState<{ awayMs: number; leftAtMs: number } | null>(null);
-
-  const hiddenAtRef = useRef<number | null>(null);
 
   const internalDistraction = useDistractionButton('internal', 'click');
   const externalDistraction = useDistractionButton('external', 'pop');
@@ -89,24 +82,6 @@ export const StopwatchPanel: React.FC<StopwatchPanelProps> = ({
     const id = window.setInterval(() => setNowMs(Date.now()), 250);
     return () => window.clearInterval(id);
   }, [stopwatch.isRunning, stopwatch.isPaused, stopwatch.segmentStartMs, stopwatch.pauseStartMs, isResting, restStartMs]);
-
-  useEffect(() => {
-    const onVisChange = () => {
-      if (document.hidden) {
-        if (stopwatch.isRunning && !stopwatch.isPaused) {
-          hiddenAtRef.current = Date.now();
-        }
-      } else if (hiddenAtRef.current && stopwatch.isRunning && !stopwatch.isPaused) {
-        const away = Date.now() - hiddenAtRef.current;
-        if (away >= IDLE_THRESHOLD_MS) {
-          setIdleAlert({ awayMs: away, leftAtMs: hiddenAtRef.current });
-        }
-        hiddenAtRef.current = null;
-      }
-    };
-    document.addEventListener('visibilitychange', onVisChange);
-    return () => document.removeEventListener('visibilitychange', onVisChange);
-  }, [stopwatch.isRunning, stopwatch.isPaused]);
 
   const restElapsedMs = isResting && restStartMs ? Math.max(0, nowMs - restStartMs) : 0;
   const activeElapsedMs = isResting ? restElapsedMs : getStopwatchElapsedMs(stopwatch, nowMs);
@@ -142,7 +117,6 @@ export const StopwatchPanel: React.FC<StopwatchPanelProps> = ({
   const handleReset = () => {
     if (isResting) {
       onResetRest?.();
-      setIdleAlert(null);
       return;
     }
     patchStopwatch({
@@ -157,7 +131,6 @@ export const StopwatchPanel: React.FC<StopwatchPanelProps> = ({
     });
     setPauseReason('');
     _setDistractions({ internal: 0, external: 0, unavoidable: 0 });
-    setIdleAlert(null);
   };
 
   const isActivelyRunning = stopwatch.isRunning && !stopwatch.isPaused;
@@ -169,50 +142,6 @@ export const StopwatchPanel: React.FC<StopwatchPanelProps> = ({
         isFullscreen ? 'gap-4 sm:gap-6 max-h-full py-0' : 'gap-3 sm:gap-3.5 lg:gap-4'
       )}
     >
-      {/* Idle Detection Banner */}
-      {idleAlert && (
-        <div className="w-full max-w-lg px-3.5 py-2.5 rounded-2xl bg-slate-900/90 border border-slate-700/80 flex flex-wrap items-center justify-between gap-2 text-xs z-30">
-          <div className="flex items-center gap-2 text-slate-100">
-            <AlertCircle size={15} className="shrink-0 ld-indigo" />
-            <span>
-              Away for <strong className="tabular-nums">{Math.round(idleAlert.awayMs / 60_000)}m</strong> while exploring.
-            </span>
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                onResolveIdle?.('keep', idleAlert.leftAtMs);
-                setIdleAlert(null);
-              }}
-              className="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-slate-100 font-bold cursor-pointer"
-            >
-              Keep All
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onResolveIdle?.('split', idleAlert.leftAtMs);
-                setIdleAlert(null);
-              }}
-              className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-bold cursor-pointer"
-            >
-              Split Idle
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onResolveIdle?.('discard', idleAlert.leftAtMs);
-                setIdleAlert(null);
-              }}
-              className="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-bold cursor-pointer"
-            >
-              Discard
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* Circular Ring Display (100% Isomorphic Diameter & Stroke with Timer.tsx) */}
       <div
         className={cn(

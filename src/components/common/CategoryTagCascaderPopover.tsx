@@ -18,6 +18,8 @@ export interface CategoryTagCascaderPanelProps {
   tags: Tag[];
   selectedCategoryId: string | null;
   selectedTagId?: string;
+  /** Category column to open first when nothing is selected (e.g. the inherited category). */
+  initialCategoryId?: string | null;
   onSelect: (next: { categoryId: string | null; tagId?: string }) => void;
   onCreateTag?: (name: string, color: TagColor, categoryId?: string | null) => Tag | null;
   /** Optional callback fired after committing a leaf selection (Tag / None / Category only / Create). */
@@ -31,6 +33,7 @@ export const CategoryTagCascaderPanel: React.FC<CategoryTagCascaderPanelProps> =
   tags,
   selectedCategoryId,
   selectedTagId,
+  initialCategoryId,
   onSelect,
   onCreateTag,
   onDone,
@@ -48,6 +51,7 @@ export const CategoryTagCascaderPanel: React.FC<CategoryTagCascaderPanelProps> =
 
   const [activeCatPanelId, setActiveCatPanelId] = useState<string | null>(
     () =>
+      initialCategoryId ||
       selectedCategoryId ||
       selectedTag?.categoryId ||
       (selectedTag ? '__unlinked__' : activeCategories[0]?.id ?? null)
@@ -548,10 +552,12 @@ interface CategoryTagCascaderPopoverProps {
   tags: Tag[];
   selectedCategoryId: string | null;
   selectedTagId?: string;
+  initialCategoryId?: string | null;
   onSelect: (next: { categoryId: string | null; tagId?: string }) => void;
   onCreateTag?: (name: string, color: TagColor, categoryId?: string | null) => Tag | null;
   onRequestClose: () => void;
   preferPlacement?: 'below' | 'above';
+  zIndexClassName?: string;
 }
 
 export const CategoryTagCascaderPopover: React.FC<CategoryTagCascaderPopoverProps> = ({
@@ -560,16 +566,19 @@ export const CategoryTagCascaderPopover: React.FC<CategoryTagCascaderPopoverProp
   tags,
   selectedCategoryId,
   selectedTagId,
+  initialCategoryId,
   onSelect,
   onCreateTag,
   onRequestClose,
   preferPlacement = 'below',
+  zIndexClassName,
 }) => {
   return (
     <PopoverPortal
       anchorElement={anchorElement}
       onRequestClose={onRequestClose}
       preferPlacement={preferPlacement}
+      zIndexClassName={zIndexClassName}
       showArrow={false}
     >
       <CategoryTagCascaderPanel
@@ -577,6 +586,7 @@ export const CategoryTagCascaderPopover: React.FC<CategoryTagCascaderPopoverProp
         tags={tags}
         selectedCategoryId={selectedCategoryId}
         selectedTagId={selectedTagId}
+        initialCategoryId={initialCategoryId}
         onSelect={onSelect}
         onCreateTag={onCreateTag}
         onDone={onRequestClose}

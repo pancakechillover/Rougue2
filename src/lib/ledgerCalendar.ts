@@ -1,7 +1,7 @@
 import { addDays, format, parseISO, startOfWeek, subDays } from 'date-fns';
 import type { LedgerCategory, LedgerEntry, TagColor, TimeSettings } from '../types';
 import { getSettlementDay } from './utils';
-import { generateLedgerId, LEDGER_CAT_IDS, sortLedgerEntries } from './ledgerUtils';
+import { generateLedgerId, getOpenLedgerEntryCutoffMs, LEDGER_CAT_IDS, sortLedgerEntries } from './ledgerUtils';
 
 export type CalendarRangeMode = '1d' | '3d' | '7d';
 
@@ -303,8 +303,14 @@ export function buildCalendarColumnsAndSummary(
   for (const entry of entries) {
     const sMs = new Date(entry.startedAt).getTime();
     if (!Number.isFinite(sMs)) continue;
-    const isLive = !entry.endedAt;
-    const rawEndMs = entry.endedAt ? new Date(entry.endedAt).getTime() : nowMs;
+    const isPastOpen = !entry.endedAt && Boolean(entry.settlementDate) && entry.settlementDate < todayStr;
+    const isLive = !entry.endedAt && !isPastOpen;
+    let rawEndMs = entry.endedAt ? new Date(entry.endedAt).getTime() : nowMs;
+    if (isPastOpen) {
+      const [y, m, d] = entry.settlementDate.split('-').map(Number);
+      const dayEndMs = new Date(y, m - 1, d, safeAxisHour, 0, 0, 0).getTime() + 24 * 60 * 60_000;
+      if (Number.isFinite(dayEndMs)) rawEndMs = Math.min(nowMs, dayEndMs);
+    }
     if (!Number.isFinite(rawEndMs) || rawEndMs <= sMs) continue;
     if (rawEndMs <= windowStartMs || sMs >= windowEndMs) continue;
 
@@ -477,7 +483,8 @@ export function createCalendarIntervalEntry(
 export function computeHourlyProductivityProfile(
   entries: LedgerEntry[],
   categories: LedgerCategory[],
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  timeSettings?: TimeSettings
 ): HourlyRhythmBucket[] {
   const buckets: HourlyRhythmBucket[] = Array.from({ length: 24 }, (_, hour) => ({
     hour,
@@ -490,11 +497,14 @@ export function computeHourlyProductivityProfile(
   const catMap = new Map(categories.map((c) => [c.id, c]));
 
   for (const entry of entries) {
+    if (entry.isPause) continue;
     const cat = entry.categoryId ? catMap.get(entry.categoryId) : undefined;
     if (cat?.isSleep) continue;
 
     const sMs = new Date(entry.startedAt).getTime();
-    const eMs = entry.endedAt ? new Date(entry.endedAt).getTime() : nowMs;
+    const eMs = entry.endedAt
+      ? new Date(entry.endedAt).getTime()
+      : getOpenLedgerEntryCutoffMs(entry, nowMs, timeSettings);
     if (!Number.isFinite(sMs) || !Number.isFinite(eMs) || eMs <= sMs) continue;
     // Guard against runaway open entries (> 18h)
     const clampedEnd = Math.min(eMs, sMs + 18 * 3600_000);

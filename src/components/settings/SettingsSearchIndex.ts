@@ -39,6 +39,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchItem[] = [
 
   // Timer Settings
   { id: 'setting-banner', tab: 'timer', title: 'Compact Timer Banner', description: 'Display a minimalist floating countdown banner globally', keywords: ['floating timer', 'minimal', 'overlay', 'global'] },
+  { id: 'setting-explore-header-timer', tab: 'timer', title: 'Explore Header Timer', description: 'Show the global timer bar in the top header while on the Explore page', keywords: ['explore', 'header', 'top bar', 'timer bar', 'toggle'] },
   { id: 'setting-manual-start', tab: 'timer', title: 'Manual Focus Start', description: 'Require explicit button click to begin next focus', keywords: ['auto start', 'continuous', 'pause', 'wait'] },
   { id: 'setting-skip-victory', tab: 'timer', title: 'Skip Victory Screen', description: 'Bypass the victory screen after focus finishes', keywords: ['auto resume', 'finish', 'end screen'] },
   { id: 'setting-timer-startup', tab: 'timer', title: 'Timer Startup Behavior', description: 'Automate window and display mode when the timer starts', keywords: ['pip', 'fullscreen', 'auto window', 'startup', 'desktop'] },

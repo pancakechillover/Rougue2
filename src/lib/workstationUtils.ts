@@ -5,6 +5,7 @@ import {
   Dungeon,
   MajorDungeon,
   StudySession,
+  TimeBreakdownIntervalEdit,
   WorkstationInterval,
 } from '../types';
 import { getSettlementDay, getSessionStartTime, getSessionEndTime } from './utils';
@@ -544,4 +545,167 @@ export function evaluateForgottenWorkstationCheckout({
   }
 
   return null;
+}
+
+export interface LocationReferenceCounts {
+  sessions: number;
+  intervals: number;
+  edits: number;
+  activeSession: number;
+  lastSession: number;
+}
+
+export interface LocationMergeResult {
+  state: AppState;
+  counts: LocationReferenceCounts;
+}
+
+const emptyLocationCounts = (): LocationReferenceCounts => ({
+  sessions: 0,
+  intervals: 0,
+  edits: 0,
+  activeSession: 0,
+  lastSession: 0,
+});
+
+const matchesLocation = (value: unknown, source: string): boolean =>
+  typeof value === 'string' && value.trim() === source;
+
+export function countWorkstationLocationReferences(
+  state: Partial<AppState>,
+  sourceRaw: string
+): LocationReferenceCounts {
+  const source = sourceRaw.trim();
+  const counts = emptyLocationCounts();
+  if (!source) return counts;
+
+  for (const session of state.history || []) {
+    if (matchesLocation(session.location, source)) counts.sessions += 1;
+  }
+  for (const list of Object.values(state.workstationLogs || {})) {
+    for (const interval of list || []) {
+      if (matchesLocation(interval?.location, source)) counts.intervals += 1;
+    }
+  }
+  for (const day of Object.values(state.timeBreakdownIntervalEdits || {})) {
+    for (const edit of Object.values(day || {})) {
+      if (matchesLocation(edit?.location, source)) counts.edits += 1;
+    }
+  }
+  if (matchesLocation(state.activeWorkstationSession?.location, source)) {
+    counts.activeSession = 1;
+  }
+  if (matchesLocation(state.lastSessionLocation, source)) {
+    counts.lastSession = 1;
+  }
+  return counts;
+}
+
+/**
+ * Merges `sourceRaw` into `targetRaw` across every location reference in state:
+ * configured locations/icons, focus history, manual check-in intervals, Time
+ * Breakdown interval edits, active check-in and the last-used location.
+ * The target keeps its name/icon/order; the source is removed.
+ */
+export function mergeWorkstationLocations(
+  state: AppState,
+  sourceRaw: string,
+  targetRaw: string
+): LocationMergeResult {
+  const source = sourceRaw.trim();
+  const target = targetRaw.trim();
+  if (!source || !target || source === target) {
+    return { state, counts: emptyLocationCounts() };
+  }
+
+  const prevLocations = getWorkstationLocations(state);
+  const sourceIndex = prevLocations.findIndex((loc) => loc.trim() === source);
+  const nextLocations: string[] = [];
+  let hasTarget = false;
+  for (const loc of prevLocations) {
+    const trimmed = loc.trim();
+    if (trimmed === source) continue;
+    if (trimmed === target) hasTarget = true;
+    nextLocations.push(loc);
+  }
+  if (!hasTarget) {
+    if (sourceIndex >= 0) {
+      nextLocations.splice(Math.min(sourceIndex, nextLocations.length), 0, target);
+    } else {
+      nextLocations.push(target);
+    }
+  }
+
+  const prevIcons = state.workstationLocationIcons || {};
+  const nextIcons: Record<string, string> = {};
+  let iconsChanged = false;
+  for (const [key, icon] of Object.entries(prevIcons)) {
+    if (key.trim() === source) {
+      iconsChanged = true;
+      continue;
+    }
+    nextIcons[key] = icon;
+  }
+
+  const counts = emptyLocationCounts();
+  const nextHistory = (state.history || []).map((session) => {
+    if (!matchesLocation(session.location, source)) return session;
+    counts.sessions += 1;
+    return { ...session, location: target };
+  });
+
+  const prevLogs = state.workstationLogs;
+  const nextLogs: Record<string, WorkstationInterval[]> | undefined = prevLogs
+    ? Object.fromEntries(
+        Object.entries(prevLogs).map(([dateStr, list]) => [
+          dateStr,
+          (list || []).map((interval) => {
+            if (!matchesLocation(interval.location, source)) return interval;
+            counts.intervals += 1;
+            return { ...interval, location: target };
+          }),
+        ])
+      )
+    : undefined;
+
+  const prevEdits = state.timeBreakdownIntervalEdits;
+  const nextEdits: Record<string, Record<string, TimeBreakdownIntervalEdit>> | undefined =
+    prevEdits
+      ? Object.fromEntries(
+          Object.entries(prevEdits).map(([dateStr, dayMap]) => {
+            const rewritten: Record<string, TimeBreakdownIntervalEdit> = {};
+            for (const [blockId, edit] of Object.entries(dayMap || {})) {
+              if (edit && matchesLocation(edit.location, source)) {
+                counts.edits += 1;
+                rewritten[blockId] = { ...edit, location: target };
+              } else {
+                rewritten[blockId] = edit;
+              }
+            }
+            return [dateStr, rewritten];
+          })
+        )
+      : undefined;
+
+  const active = state.activeWorkstationSession;
+  const activeMatched = Boolean(active && matchesLocation(active.location, source));
+  if (activeMatched) counts.activeSession = 1;
+  const nextActive = activeMatched && active ? { ...active, location: target } : active;
+
+  const lastMatched = matchesLocation(state.lastSessionLocation, source);
+  if (lastMatched) counts.lastSession = 1;
+
+  const nextState: AppState = {
+    ...state,
+    workstationLocations: nextLocations,
+    workstationLocationIcons: iconsChanged ? nextIcons : prevIcons,
+    history: counts.sessions > 0 ? nextHistory : state.history,
+    workstationLogs: counts.intervals > 0 ? nextLogs : state.workstationLogs,
+    timeBreakdownIntervalEdits: counts.edits > 0 ? nextEdits : state.timeBreakdownIntervalEdits,
+    activeWorkstationSession: activeMatched ? nextActive : state.activeWorkstationSession,
+    lastSessionLocation: lastMatched ? target : state.lastSessionLocation,
+    lastUpdated: new Date().toISOString(),
+  };
+
+  return { state: nextState, counts };
 }

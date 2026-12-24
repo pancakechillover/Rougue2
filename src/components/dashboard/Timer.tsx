@@ -416,14 +416,18 @@ export const Timer = React.memo<TimerProps>(({
           dungeonName: currentDungeon?.name || 'Free Study'
         });
         setStudyNote('');
-        const generated = generateRewardChoicesForSession(session, {
-          rewardPool,
-          pendingRewardChest,
-          chestIntervalMinutes: rewardChestIntervalMinutes
-        });
+        const hasSessionRewards =
+          (session.coinsEarned || 0) > 0 || (session.xpEarned || 0) > 0;
+        const generated = hasSessionRewards
+          ? generateRewardChoicesForSession(session, {
+              rewardPool,
+              pendingRewardChest,
+              chestIntervalMinutes: rewardChestIntervalMinutes
+            })
+          : [];
         const choicesList = generated;
 
-        if (timerSkipVictoryMode && timerSkipVictoryMode !== 'none') {
+        if (hasSessionRewards && timerSkipVictoryMode && timerSkipVictoryMode !== 'none') {
           if (timerSkipVictoryMode === 'auto_pick_highest') {
             const getRarityValue = (r: any) => {
               switch(r) {

@@ -111,7 +111,6 @@ interface ExploreViewProps {
     expeditionId?: string | null;
   }) => void;
   onSwitchTimerMode?: (mode: 'countdown' | 'stopwatch') => void;
-  onResolveStopwatchIdle?: (action: 'keep' | 'split' | 'discard', idleStartMs: number) => void;
   onLogPauseSegment?: (pauseStartMs: number, pauseEndMs: number, label?: string) => void;
   onLogCountdownSessionToLedger?: (session: any) => void;
   onToggleCountdown?: () => boolean;
@@ -190,7 +189,6 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   onStopwatchRestEnd,
   onSwitchStopwatch: _onSwitchStopwatch,
   onSwitchTimerMode,
-  onResolveStopwatchIdle,
   onLogPauseSegment,
   onLogCountdownSessionToLedger,
   onToggleCountdown,
@@ -501,6 +499,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
               endTimeMs,
               isLiveSession: true,
               extraTagIds: manualTagId ? [manualTagId] : undefined,
+              skipRewards: !state.currentDungeonId,
             }
           );
           if (result) {
@@ -594,7 +593,6 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
       onPause={() => onPauseStopwatch?.()}
       onResume={() => onResumeStopwatch?.()}
       onStop={() => onStopStopwatch?.()}
-      onResolveIdle={onResolveStopwatchIdle}
     />
   );
 

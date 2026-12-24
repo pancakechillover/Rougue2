@@ -401,6 +401,7 @@ export const TimePicker: React.FC<TimePickerProps> = ({
               setIsOpen(false);
               inputRef.current?.blur();
             } else if (e.key === 'Escape') {
+              e.stopPropagation();
               setIsEditingText(false);
               setDraftText(normalizedValue);
               setIsOpen(false);

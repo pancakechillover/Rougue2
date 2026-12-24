@@ -499,9 +499,9 @@ export const TodayView: React.FC<TodayViewProps> = ({
                             ? "bg-slate-900/30 border-slate-800/50 opacity-60" 
                             : isCurrentActiveFocus
                               ? (isDarkTheme 
-                                  ? "bg-indigo-500/10 border-indigo-500/50 shadow-[0_0_20px_rgba(99,102,241,0.15)] ring-1 ring-indigo-500/30"
-                                  : "bg-indigo-500/10 border-indigo-500/40 shadow-sm ring-1 ring-indigo-500/20")
-                              : "bg-slate-800/50 border-slate-700/80 hover:border-indigo-500/40 hover:bg-slate-800/80 hover:shadow-[0_0_15px_rgba(99,102,241,0.05)]"
+                                  ? "bg-indigo-500/10 border-indigo-500/50 ring-1 ring-indigo-500/30"
+                                  : "bg-indigo-500/10 border-indigo-500/40 ring-1 ring-indigo-500/20")
+                              : "bg-slate-800/50 border-slate-700/80 hover:border-indigo-500/40 hover:bg-slate-800/80"
                         )}
                       >
                         {/* Checkbox Icon */}
@@ -525,7 +525,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
                           {isChecked ? (
                             <CheckCircle size={22} className="fill-indigo-500/20 text-indigo-400" />
                           ) : isCurrentActiveFocus ? (
-                            <div className="w-[22px] h-[22px] rounded-full border-2 border-indigo-400 flex items-center justify-center bg-indigo-500/20 shadow-[0_0_8px_rgba(99,102,241,0.4)]">
+                            <div className="w-[22px] h-[22px] rounded-full border-2 border-indigo-400 flex items-center justify-center bg-indigo-500/20">
                               <div className="w-2 h-2 rounded-full bg-indigo-400 animate-pulse" />
                             </div>
                           ) : (
@@ -633,7 +633,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
                               className={cn(
                                 "w-8 h-8 rounded-lg transition-all flex items-center justify-center border",
                                 isCurrentActiveFocus
-                                  ? "bg-indigo-500 text-white border-indigo-400 shadow-[0_0_12px_rgba(99,102,241,0.4)] hover:bg-indigo-400"
+                                  ? "bg-indigo-500 text-white border-indigo-400 hover:bg-indigo-400"
                                   : (isDarkTheme ? "bg-indigo-500/10 text-indigo-400 border-indigo-500/20 hover:bg-indigo-500/20" : "bg-indigo-50 text-indigo-600 border-indigo-200 hover:bg-indigo-100")
                               )}
                               title={isCurrentActiveFocus ? "Currently Focusing (Click to open Explore)" : "Focus in Explore"}

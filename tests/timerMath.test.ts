@@ -394,6 +394,28 @@ test('Pomodoro brief pause < 1m does not log pause or overlap, and preserves end
   assert.equal(completePlan.focusSpan!.focusMinutes, 25);
 });
 
+test('Pomodoro natural completion after app was closed clamps the end to the stored endTime', () => {
+  const t0 = 50_000_000;
+  const endTime = t0 + 25 * 60_000;
+  const plan = planCountdownComplete({
+    kind: 'natural',
+    focusDurationMinutes: 25,
+    durationMinutes: 25,
+    isActive: true,
+    endTime,
+    remainingMs: null,
+    timeLeft: 0,
+    runStartTime: t0,
+    pausedAt: null,
+    nowMs: endTime + 10 * 60_000,
+  });
+  assert.deepEqual(plan.focusSpan, {
+    startMs: t0,
+    endMs: endTime,
+    focusMinutes: 25,
+  });
+});
+
 test('Pomodoro Rest pause and resume never sets pausedAt, logs Pause, or mutates runStartTime', () => {
   const t0 = 30_000_000;
   const pausePlan = planCountdownPause({

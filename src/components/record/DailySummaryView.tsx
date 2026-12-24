@@ -37,8 +37,9 @@ import {
 import { TAG_COLOR_STYLES } from '../../lib/tags';
 import { cn, getSessionEffectiveMinutes, formatDuration, getDayStartHour, getSettlementDay, getSessionEndTime } from '../../lib/utils';
 import { getEffectiveTargetFocusMinutes } from '../../lib/workstationUtils';
+import { buildRecordFocusHistory } from '../../lib/recordFocus';
 import { playSound } from '../../lib/sound';
-import { AppState, Dungeon, MajorDungeon } from '../../types';
+import { AppState, Dungeon, MajorDungeon, StudySession } from '../../types';
 import { useAutosave } from '../../hooks/useAutosave';
 
 import { EfficiencyDetailsModal } from './EfficiencyDetailsModal';
@@ -57,9 +58,10 @@ interface DailySummaryViewProps {
   onOpenJournal?: (dateStr: string) => void;
   onSave: (date: string, rating: number, reflection: string, mood?: string, title?: string) => void;
   onUpdateState?: (update: Partial<AppState>) => void;
+  onUpdateSession?: (sessionId: string, updates: Partial<StudySession>) => void;
 }
 
-export const DailySummaryView: React.FC<DailySummaryViewProps> = ({ state, dungeons, majorDungeons, onClose, onNavigateToStats, onOpenJournal, onSave, onUpdateState }) => {
+export const DailySummaryView: React.FC<DailySummaryViewProps> = ({ state, dungeons, majorDungeons, onClose, onNavigateToStats, onOpenJournal, onSave, onUpdateState, onUpdateSession }) => {
   const [rating, setRating] = useState(0);
   const [reflection, setReflection] = useState('');
   const [mood, setMood] = useState('');
@@ -186,19 +188,40 @@ export const DailySummaryView: React.FC<DailySummaryViewProps> = ({ state, dunge
 
   const ledgerCategories = useMemo(() => getActiveLedgerCategories(state).filter((c) => !c.archived), [state.ledgerCategories]);
   const todayLedgerEntries = useMemo(
-    () => sortLedgerEntries((state.ledgerEntries || []).filter((e) => e.settlementDate === today.dateString)),
+    () =>
+      sortLedgerEntries(
+        (state.ledgerEntries || []).filter(
+          (e) => e.settlementDate === today.dateString && !e.isPause
+        )
+      ),
     [state.ledgerEntries, today.dateString]
   );
   const todayLedgerStats = useMemo(
-    () => computeDayLedgerStats(state.ledgerEntries || [], ledgerCategories, today.dateString),
-    [state.ledgerEntries, ledgerCategories, today.dateString]
+    () =>
+      computeDayLedgerStats(
+        state.ledgerEntries || [],
+        ledgerCategories,
+        today.dateString,
+        Date.now(),
+        state.timeSettings
+      ),
+    [state.ledgerEntries, ledgerCategories, state.timeSettings, today.dateString]
   );
   const unclassifiedToday = useMemo(
-    () => todayLedgerEntries.filter((e) => !e.categoryId),
+    () => todayLedgerEntries.filter((e) => !e.categoryId && !e.isPause),
     [todayLedgerEntries]
   );
 
   const handleQuickClassify = (entryId: string, categoryId: string) => {
+    const target = (state.ledgerEntries || []).find((e) => e.id === entryId);
+    if (
+      target?.linkedSessionId &&
+      onUpdateSession &&
+      state.history.some((session) => session.id === target.linkedSessionId)
+    ) {
+      onUpdateSession(target.linkedSessionId, { tags: [categoryId] });
+      return;
+    }
     const next = (state.ledgerEntries || []).map((e) =>
       e.id === entryId ? { ...e, categoryId } : e
     );
@@ -209,13 +232,17 @@ export const DailySummaryView: React.FC<DailySummaryViewProps> = ({ state, dunge
     onSave(today.dateString, rating, reflection, mood, title);
     const sleepCat =
       ledgerCategories.find((c) => c.isSleep)?.id || LEDGER_CAT_IDS.sleep;
-    const { entries: nextEntries } = insertPointEntry(state.ledgerEntries || [], {
-      settlementDate: today.dateString,
-      startedAt: new Date().toISOString(),
-      event: 'Sleep',
-      categoryId: sleepCat,
-      source: 'point',
-    });
+    const { entries: nextEntries } = insertPointEntry(
+      state.ledgerEntries || [],
+      {
+        settlementDate: today.dateString,
+        startedAt: new Date().toISOString(),
+        event: 'Sleep',
+        categoryId: sleepCat,
+        source: 'point',
+      },
+      state.timeSettings
+    );
     onUpdateState?.({ ledgerEntries: nextEntries, lastUpdated: new Date().toISOString() });
     onNavigateToStats();
   };
@@ -229,7 +256,14 @@ export const DailySummaryView: React.FC<DailySummaryViewProps> = ({ state, dunge
 
     const getAssignedDate = (date: Date) => getSettlementDay(date, ts);
 
-    const sessionsToday = state.history.filter(s => {
+    const focusHistory = buildRecordFocusHistory({
+      history: state.history,
+      ledgerEntries: state.ledgerEntries,
+      ledgerCategories: state.ledgerCategories,
+      timeSettings: state.timeSettings,
+      tags: state.tags,
+    });
+    const sessionsToday = focusHistory.filter(s => {
       const endIso = getSessionEndTime(s);
       return endIso && getAssignedDate(new Date(endIso)) === today.dateString;
     });

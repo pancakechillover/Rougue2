@@ -4,8 +4,11 @@ import {
   applyStartOfDaySleepEntry,
   buildInitialLedgerDefaults,
   buildPointIso,
+  closeOpenEntriesBeforeWake,
   computeCategoryTagBreakdown,
+  computeDayLedgerStats,
   getEntryDurationMinutes,
+  getLeisureCategoryId,
   insertPointEntry,
   LEDGER_CAT_IDS,
   mergeImportedLedgerEntries,
@@ -13,6 +16,7 @@ import {
   parseShorthandLedgerText,
   resolveCategoryFromTag,
   splitLedgerEntry,
+  splitLedgerEntryIntoParts,
   updatePointStartTime,
 } from '../src/lib/ledgerUtils';
 import {
@@ -112,6 +116,105 @@ test('splitLedgerEntry splits a mixed block into two estimated contiguous segmen
   assert.equal(split[0].estimated, true);
   assert.equal(split[1].estimated, true);
   assert.equal(split[1].categoryId, LEDGER_CAT_IDS.leisure);
+});
+
+test('splitLedgerEntryIntoParts splits a mixed block into multiple contiguous estimated segments', () => {
+  const t1 = buildPointIso('2026-12-15', '19:00');
+  const t2 = buildPointIso('2026-12-15', '20:20', t1);
+  const original = {
+    id: 'e1',
+    settlementDate: '2026-12-15',
+    startedAt: t1,
+    endedAt: t2,
+    event: 'Dinner + Gaming + Walk',
+    categoryId: LEDGER_CAT_IDS.life,
+    tagId: 'tag_dinner',
+    goal: 'Keep the evening',
+    note: 'Estimate the split',
+    output: 'none',
+    location: 'Home',
+    source: 'point' as const,
+    linkedSessionId: 's1',
+  };
+  const unrelated = {
+    id: 'e2',
+    settlementDate: '2026-12-15',
+    startedAt: buildPointIso('2026-12-15', '21:00', t2),
+    endedAt: buildPointIso('2026-12-15', '22:00', t2),
+    event: 'Reading',
+    categoryId: LEDGER_CAT_IDS.study,
+    source: 'point' as const,
+  };
+
+  const split = splitLedgerEntryIntoParts([original, unrelated], 'e1', [
+    { durationMin: 30, event: 'Dinner', categoryId: LEDGER_CAT_IDS.life, tagId: 'tag_dinner' },
+    { durationMin: 25, event: 'Gaming', categoryId: LEDGER_CAT_IDS.leisure },
+    { durationMin: 25, event: 'Walk', categoryId: LEDGER_CAT_IDS.leisure, tagId: 'tag_walk' },
+  ]);
+
+  assert.equal(split.length, 4);
+  const parts = split.filter((entry) => entry.id !== 'e2');
+  assert.equal(parts.length, 3);
+  assert.equal(parts[0].id, 'e1');
+  assert.equal(parts[0].event, 'Dinner');
+  assert.equal(parts[0].tagId, 'tag_dinner');
+  assert.equal(parts[0].goal, 'Keep the evening');
+  assert.equal(parts[0].note, 'Estimate the split');
+  assert.equal(parts[0].output, 'none');
+  assert.equal(parts[0].location, 'Home');
+  assert.equal(parts[1].event, 'Gaming');
+  assert.equal(parts[1].categoryId, LEDGER_CAT_IDS.leisure);
+  assert.equal(parts[1].output, undefined);
+  assert.equal(parts[1].location, 'Home');
+  assert.equal(parts[2].event, 'Walk');
+  assert.equal(parts[2].tagId, 'tag_walk');
+  assert.deepEqual(
+    parts.map((entry) => getEntryDurationMinutes(entry)),
+    [30, 25, 25]
+  );
+  assert.equal(parts[0].endedAt, parts[1].startedAt);
+  assert.equal(parts[1].endedAt, parts[2].startedAt);
+  assert.equal(parts[2].endedAt, t2);
+  assert.ok(parts.every((entry) => entry.estimated === true));
+  assert.ok(parts.every((entry) => entry.linkedSessionId === undefined));
+  assert.ok(split.some((entry) => entry.id === 'e2'));
+});
+
+test('splitLedgerEntryIntoParts rejects invalid cuts without changing the list', () => {
+  const t1 = buildPointIso('2026-12-15', '19:00');
+  const t2 = buildPointIso('2026-12-15', '20:00', t1);
+  const entries = [
+    {
+      id: 'e1',
+      settlementDate: '2026-12-15',
+      startedAt: t1,
+      endedAt: t2,
+      event: 'Mixed',
+      categoryId: LEDGER_CAT_IDS.life,
+      source: 'point' as const,
+    },
+  ];
+  assert.equal(
+    splitLedgerEntryIntoParts(entries, 'e1', [
+      { durationMin: 30, event: 'A', categoryId: null },
+      { durationMin: 0, event: 'B', categoryId: null },
+    ]),
+    entries
+  );
+  assert.equal(
+    splitLedgerEntryIntoParts(entries, 'e1', [
+      { durationMin: 40, event: 'A', categoryId: null },
+      { durationMin: 30, event: 'B', categoryId: null },
+    ]),
+    entries
+  );
+  assert.equal(
+    splitLedgerEntryIntoParts(entries, 'missing', [
+      { durationMin: 30, event: 'A', categoryId: null },
+      { durationMin: 30, event: 'B', categoryId: null },
+    ]),
+    entries
+  );
 });
 
 test('parseShorthandLedgerText parses inline notebook shorthand and closes trailing anchor', () => {
@@ -292,4 +395,143 @@ test('applyStartOfDaySleepEntry leaves entries untouched without sleep data', ()
     sleepCategoryId: 'cat_sleep',
   });
   assert.equal(out, existing);
+});
+
+test('past-day open entries clamp to their settlement day end in durations and stats', () => {
+  const startedAt = new Date(2026, 11, 10, 22, 0).toISOString();
+  const entry = {
+    id: 'open-1',
+    settlementDate: '2026-12-10',
+    startedAt,
+    event: 'Reading',
+    categoryId: 'cat_work',
+    source: 'point',
+  } as any;
+  const nowMs = new Date(2026, 11, 12, 13, 0).getTime();
+  // 22:00 -> next day 08:00 settlement boundary = 10h
+  assert.equal(getEntryDurationMinutes(entry, nowMs), 600);
+  const categories = buildInitialLedgerDefaults([]).ledgerCategories;
+  const stats = computeDayLedgerStats([entry], categories, '2026-12-10', nowMs);
+  assert.equal(stats.awakeMinutes, 600);
+  assert.equal(stats.productiveMinutes, 600);
+  const nextDayStats = computeDayLedgerStats([entry], categories, '2026-12-11', nowMs);
+  assert.equal(nextDayStats.awakeMinutes, 0);
+  const breakdown = computeCategoryTagBreakdown([entry], categories, [], nowMs);
+  assert.equal(breakdown.awakeTotal, 600);
+});
+
+test('pause entries do not count as unclassified in stats or breakdown', () => {
+  const day = '2026-12-10';
+  const entries = [
+    {
+      id: 'w1',
+      settlementDate: day,
+      startedAt: new Date(2026, 11, 10, 10, 0).toISOString(),
+      endedAt: new Date(2026, 11, 10, 11, 0).toISOString(),
+      event: 'Work',
+      categoryId: 'cat_work',
+      source: 'point',
+    },
+    {
+      id: 'p1',
+      settlementDate: day,
+      startedAt: new Date(2026, 11, 10, 11, 0).toISOString(),
+      endedAt: new Date(2026, 11, 10, 11, 30).toISOString(),
+      event: 'Paused',
+      categoryId: null,
+      isPause: true,
+      source: 'pause',
+    },
+  ] as any[];
+  const categories = buildInitialLedgerDefaults([]).ledgerCategories;
+  const stats = computeDayLedgerStats(entries, categories, day);
+  assert.equal(stats.awakeMinutes, 60);
+  assert.equal(stats.productiveMinutes, 60);
+  assert.equal(stats.unclassifiedCount, 0);
+  assert.equal(stats.byCategory.__unclassified__, undefined);
+  const breakdown = computeCategoryTagBreakdown(entries, categories, []);
+  assert.equal(breakdown.awakeTotal, 60);
+  assert.equal(
+    breakdown.items.some((i) => i.categoryId === null && i.minutes > 0),
+    false
+  );
+});
+
+test('getLeisureCategoryId falls back when the built-in Leisure category is unavailable', () => {
+  const defaults = buildInitialLedgerDefaults([]).ledgerCategories;
+  assert.equal(getLeisureCategoryId(defaults), LEDGER_CAT_IDS.leisure);
+  const archivedLeisure = defaults.map((c) =>
+    c.id === LEDGER_CAT_IDS.leisure ? { ...c, archived: true } : c
+  );
+  assert.equal(getLeisureCategoryId(archivedLeisure), LEDGER_CAT_IDS.work);
+  const noLeisure = defaults.filter((c) => c.id !== LEDGER_CAT_IDS.leisure);
+  assert.equal(getLeisureCategoryId(noLeisure), LEDGER_CAT_IDS.work);
+  assert.equal(getLeisureCategoryId([]), LEDGER_CAT_IDS.leisure);
+});
+
+test('closeOpenEntriesBeforeWake closes stale non-sleep entries at sleep start and caps old days', () => {
+  const cutoff = new Date(2026, 11, 10, 23, 0).toISOString();
+  const entries = [
+    {
+      id: 'recent',
+      settlementDate: '2026-12-10',
+      startedAt: new Date(2026, 11, 10, 22, 0).toISOString(),
+      event: 'Reading',
+      categoryId: 'cat_study',
+      source: 'point',
+    },
+    {
+      id: 'old',
+      settlementDate: '2026-12-09',
+      startedAt: new Date(2026, 11, 9, 22, 0).toISOString(),
+      event: 'Coding',
+      categoryId: 'cat_work',
+      source: 'point',
+    },
+    {
+      id: 'sleep',
+      settlementDate: '2026-12-10',
+      startedAt: new Date(2026, 11, 10, 23, 0).toISOString(),
+      event: 'Sleep',
+      categoryId: 'cat_sleep',
+      source: 'point',
+    },
+  ] as any[];
+  const out = closeOpenEntriesBeforeWake(entries, {
+    dateStr: '2026-12-11',
+    wakeTime: '07:00',
+    sleepTime: '23:00',
+    sleepDurationMin: 480,
+    dayStartHour: 8,
+    sleepCategoryId: 'cat_sleep',
+  });
+  assert.equal(out.find((e) => e.id === 'recent')!.endedAt, cutoff);
+  assert.equal(
+    out.find((e) => e.id === 'old')!.endedAt,
+    new Date(2026, 11, 10, 8, 0).toISOString()
+  );
+  assert.equal(out.find((e) => e.id === 'sleep')!.endedAt, undefined);
+});
+
+test('insertPointEntry closes an open entry from a previous settlement day at its day end', () => {
+  const entries = [
+    {
+      id: 'old-open',
+      settlementDate: '2026-12-10',
+      startedAt: new Date(2026, 11, 10, 22, 0).toISOString(),
+      event: 'Reading',
+      categoryId: 'cat_study',
+      source: 'point',
+    },
+  ] as any[];
+  const { entries: out } = insertPointEntry(entries, {
+    settlementDate: '2026-12-11',
+    startedAt: new Date(2026, 11, 11, 9, 0).toISOString(),
+    event: 'New Task',
+    categoryId: 'cat_work',
+    source: 'point',
+  });
+  const closed = out.find((e) => e.id === 'old-open')!;
+  assert.equal(closed.endedAt, new Date(2026, 11, 11, 8, 0).toISOString());
+  assert.equal(getEntryDurationMinutes(closed), 600);
 });

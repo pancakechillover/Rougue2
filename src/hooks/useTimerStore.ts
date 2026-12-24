@@ -36,6 +36,8 @@ export interface StopwatchDraft {
   event: string;
   categoryId: string | null;
   tagId?: string;
+  /** True while categoryId/tagId are owned by activity-name keyword auto-tagging. */
+  tagAutoAssigned?: boolean;
   /** Bound Expedition (Dungeon) ID; null means general/misc activity (0 coins). */
   expeditionId: string | null;
   accumulatedSec: number;
@@ -97,6 +99,7 @@ const DEFAULT_STOPWATCH: StopwatchDraft = {
   event: '',
   categoryId: null,
   tagId: undefined,
+  tagAutoAssigned: false,
   expeditionId: null,
   accumulatedSec: 0,
   accumulatedMs: 0,

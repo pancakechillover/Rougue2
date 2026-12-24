@@ -1,6 +1,6 @@
-export const APP_VERSION = 'v1.3.3';
-export const LAST_UPDATE_DATE = '2026-12-18';
-export const LAST_UPDATE_TIME = '18:44:46';
+export const APP_VERSION = 'v1.8.7';
+export const LAST_UPDATE_DATE = '2026-12-24';
+export const LAST_UPDATE_TIME = '20:14:53';
 
 export interface ReleaseLog {
   version: string;
@@ -11,6 +11,192 @@ export interface ReleaseLog {
 }
 
 export const RELEASE_HISTORY: ReleaseLog[] = [
+  {
+    version: 'v1.8.7',
+    date: '2026-12-24',
+    time: '20:14:53',
+    title: 'Version 1.8.7 - Ledger View State Memory',
+    items: [
+      { category: 'Ledger', description: 'The Ledger page now remembers its last view (Calendar, List or Analytics), selected date, calendar range, analytics range and list category filter, restoring them when you return, reload or reopen the app.' },
+      { category: 'Ledger', description: 'If the remembered date was Today when you left, it keeps following Today on later days; a specific past date you were reviewing is restored as that date. Removed category filters fall back to All automatically.' }
+    ]
+  },
+  {
+    version: 'v1.8.6',
+    date: '2026-12-24',
+    time: '19:49:05',
+    title: 'Version 1.8.6 - Unified Edit and New Time Block Popovers',
+    items: [
+      { category: 'Ledger', description: 'Edit Time Block and New Time Block now share one form: the wheel time pickers replace plain HH:mm text fields, the header previews the block duration or Live status, and the footer keeps the icon actions visible on touch screens.' },
+      { category: 'Ledger', description: 'New Time Block now supports Expedition binding and a Note field just like Edit, and the ghost preview follows the chosen start and end times. Edit stages Category, Tag and Expedition changes and commits them together with Save, so closing without saving discards everything.' }
+    ]
+  },
+  {
+    version: 'v1.8.5',
+    date: '2026-12-22',
+    time: '23:54:25',
+    title: 'Version 1.8.5 - Explore Header Timer Toggle and Ledger Routine Check-Ins',
+    items: [
+      { category: 'Settings', description: 'Added an Explore Header Timer toggle under Timer settings (default on). When enabled, the global timer bar stays visible on the left side of the top header on the Explore page; when turned off, Explore hides it again.' },
+      { category: 'Routine Tracker', description: 'Ledger entries bound to a routine Expedition now count as Routine Tracker check-ins on their settlement date across daily, weekly and monthly views, including sub-dungeons rolling up to their parent routine. Ledger-only rows appear read-only in the cell popover, while Record totals and the routine detail modal use the same unified focus history.' }
+    ]
+  },
+  {
+    version: 'v1.8.4',
+    date: '2026-12-22',
+    time: '23:42:01',
+    title: 'Version 1.8.4 - Ledger Expedition Binding and Focus Settlement',
+    items: [
+      { category: 'Ledger', description: 'Ledger editing now uses the same Expedition selector as Agenda in both list and calendar views, including completed expeditions and a Misc / No Expedition clear option. Quick-add also accepts an Expedition binding.' },
+      { category: 'Ledger', description: 'Only closed non-pause, non-rest, non-sleep time bound to an Expedition earns coins and XP. Binding an existing entry pays immediately; unbinding, rebinding, resizing, splitting or deleting reconciles the difference without double rewards.' },
+      { category: 'Record', description: 'Record focus time, charts, heatmap, gold and XP now count only Expedition-bound Ledger time, including manual, imported and split entries, while excluding unbound, pause, rest and sleep time.' }
+    ]
+  },
+  {
+    version: 'v1.8.3',
+    date: '2026-12-22',
+    time: '17:58:23',
+    title: 'Version 1.8.3 - 4-Hour Auto-Pause Prompt',
+    items: [
+      { category: 'Timer', description: 'Focus timers now pause automatically after 4 hours of elapsed timing and ask whether to continue. Choose Continue to keep timing from the 4-hour mark without immediately re-prompting, or Keep Paused to leave the timer paused.' },
+      { category: 'Timer', description: 'Removed the Stopwatch away/idle detection banner and its Keep All, Split Idle, and Discard actions.' }
+    ]
+  },
+  {
+    version: 'v1.8.2',
+    date: '2026-12-22',
+    time: '17:21:37',
+    title: 'Version 1.8.2 - Stopwatch Location Check-In Prompt',
+    items: [
+      { category: 'Timer', description: 'Starting a Stopwatch focus session now shows the same Check-in Location prompt as Pomodoro when no workstation check-in is active. Selecting a location aligns the check-in start to the Stopwatch start time, bound task locations still auto check-in, and an existing active check-in skips the prompt.' }
+    ]
+  },
+  {
+    version: 'v1.8.1',
+    date: '2026-12-22',
+    time: '16:55:29',
+    title: 'Version 1.8.1 - Routine Backfill Syncs to Ledger',
+    items: [
+      { category: 'Routine Tracker', description: 'Backfilling a routine cell now creates both the focus session and a linked Ledger entry on the selected date, inheriting the chosen goal or sub-task name, category and tag, location, note, and start–end times. Editing the session keeps the Ledger entry in sync, and deleting the session removes its linked Ledger entry too.' }
+    ]
+  },
+  {
+    version: 'v1.8.0',
+    date: '2026-12-22',
+    time: '16:40:48',
+    title: 'Version 1.8.0 - Faster Routine Tracker Backfill',
+    items: [
+      { category: 'Routine Tracker', description: 'Backfilling a routine cell now pre-fills focus, rest, location, and past-day end time from the most recent matching routine session, with quick duration presets, custom goal chips instead of a native dropdown, a live date and start–end time preview, and a guarded submit to prevent accidental duplicate logs.' },
+      { category: 'Routine Tracker', description: 'Weekly cells show seven quick day chips, monthly cells include a Today shortcut, and the tracker header gains a Today jump whenever you browse another month. Routine cells now describe whether they backfill or view an existing log, and editing or deleting existing logs stays in the same popover.' }
+    ]
+  },
+  {
+    version: 'v1.7.0',
+    date: '2026-12-22',
+    time: '16:30:07',
+    title: 'Version 1.7.0 - Calendar Ctrl+Wheel Zoom and Precision',
+    items: [
+      { category: 'Ledger', description: 'The calendar timeline now supports Ctrl/Cmd + mouse wheel zoom anchored at the pointer while preventing browser page zoom. The zoom range expands from 24 to 360 px/hr, day columns widen with zoom, and zoom buttons step smoothly with their percentage shown on hover.' },
+      { category: 'Ledger', description: 'Time axis precision now adapts to zoom: 30-minute and 15-minute labels, 15-minute and 5-minute minor gridlines, and drag/resize snapping down to 1 minute at high zoom. Dense tiny and simultaneous blocks stay lane-packed without visual overlap inside a day column at every zoom level.' }
+    ]
+  },
+  {
+    version: 'v1.6.0',
+    date: '2026-12-22',
+    time: '16:20:00',
+    title: 'Version 1.6.0 - Multi-Part Split Mixed Interval',
+    items: [
+      { category: 'Ledger', description: 'The Split Mixed Interval modal now shows a proportional color timeline and editable part cards instead of a single slider. Every part has its own activity name and Category & Tag picker, and any part can be split again to create as many estimated segments as needed.' },
+      { category: 'Ledger', description: 'Cut times are edited directly in HH:mm and only redistribute time between the two adjacent parts. Added parts can be removed with one click (time merges back into a neighbor), and the first part keeps the original id and ledger-only fields while all parts stay detached from any linked session.' }
+    ]
+  },
+  {
+    version: 'v1.5.0',
+    date: '2026-12-22',
+    time: '16:13:20',
+    title: 'Version 1.5.0 - Session & Ledger Edit/Delete Sync',
+    items: [
+      { category: 'Ledger', description: 'Editing a focus session (time, Location, note / Goal / Output, Activity or tag) now mirrors the changes to its linked Ledger entry, and deleting sessions removes their linked Ledger entries while leaving manual entries untouched.' },
+      { category: 'Ledger', description: 'Editing a linked Ledger entry (task name, note, Goal / Output, time, Location, Category & Tag or dungeon) now updates the matched session, and deleting a linked Ledger entry removes the session and rolls back its coins, XP and dungeon focus progress. Splitting an entry detaches the link so the original session is unchanged.' }
+    ]
+  },
+  {
+    version: 'v1.4.1',
+    date: '2026-12-22',
+    time: '15:58:21',
+    title: 'Version 1.4.1 - Remove Auto Badge',
+    items: [
+      { category: 'Timer', description: 'Removed the visible Auto badge and Auto-matched tooltip hint from free-task auto-tagging in Timer Settings and the header timer. Keyword matching, manual Category or Tag locking and clear-to-reapply behavior are unchanged.' }
+    ]
+  },
+  {
+    version: 'v1.4.0',
+    date: '2026-12-21',
+    time: '20:54:30',
+    title: 'Version 1.4.0 - Auto-Tag Free Tasks by Activity Name',
+    items: [
+      { category: 'Timer', description: 'Typing a free-task Activity name in Timer Settings or the header timer now auto-assigns Category & Tag from active tag names and keywords, preferring exact matches and longer keywords, and shows a small Auto badge while the selection is auto-managed. Manual Category or Tag picks stay locked and are never overwritten, while clearing to None allows auto-matching again for both free countdown and free stopwatch.' }
+    ]
+  },
+  {
+    version: 'v1.3.9',
+    date: '2026-12-21',
+    time: '20:33:40',
+    title: 'Version 1.3.9 - Remove Agenda Glow Effects',
+    items: [
+      { category: 'Agenda', description: 'Removed the soft indigo glow shadows from the active focus task row, task hover state, active focus indicator dot and Focus button while keeping the crisp borders and ring highlights.' }
+    ]
+  },
+  {
+    version: 'v1.3.8',
+    date: '2026-12-21',
+    time: '20:30:04',
+    title: 'Version 1.3.8 - Merge Locations by Drag in Time Breakdown',
+    items: [
+      { category: 'Time Breakdown', description: 'In the By Location list, dragging one location row onto another now merges the two locations after a confirmation dialog showing how many focus sessions, check-in intervals, interval edits and live references will be rewritten. The target keeps its name, icon and order, while the source is removed from configured locations.' }
+    ]
+  },
+  {
+    version: 'v1.3.7',
+    date: '2026-12-18',
+    time: '20:16:42',
+    title: 'Version 1.3.7 - Recording Audit Fixes',
+    items: [
+      { category: 'Timer', description: 'A countdown that expired while the app was closed now ends at its scheduled end time instead of counting the whole offline gap. Open-ended Stopwatch Rest and Flexible Rest overtime auto-end at a 2-hour cap and reset to idle so an abandoned rest can never become an overnight block.' },
+      { category: 'Timer', description: 'Free countdown sessions (no Expedition bound) now match free Stopwatch: no coins, XP, daily focus credit or reward chests are granted.' },
+      { category: 'Ledger', description: 'Unfinished open entries from a past settlement day are capped at that day\'s end in stats, analytics and the calendar, no longer show as live, and are auto-closed at Start of Day or when a new point is inserted on a later day.' },
+      { category: 'Ledger', description: 'Pause entries are excluded from unclassified prompts and from category/awake/productivity stats. Rest entries now resolve the active Leisure category and fall back to another active category if Leisure is unavailable.' },
+      { category: 'Ledger', description: 'Quick add now rejects invalid time/range text with a toast, resets the manual Category & Tag preset after each add so keyword inference works again, and blocks manual intervals that overlap existing ledger entries.' }
+    ]
+  },
+  {
+    version: 'v1.3.6',
+    date: '2026-12-18',
+    time: '19:45:21',
+    title: 'Version 1.3.6 - Category & Tag Cascader in Expedition Modal',
+    items: [
+      { category: 'Expedition', description: 'The CREATE / EDIT goal and tier modal now picks tags through the same dual-column Category / Tag cascader as Tag Registry and Timer Settings, instead of mixing level-1 categories and level-2 tags in one flat chip row. Single-tag rules, parent inheritance, clearing to inherited, and creating a new tag inside the active category are preserved.' }
+    ]
+  },
+  {
+    version: 'v1.3.5',
+    date: '2026-12-18',
+    time: '19:20:15',
+    title: 'Version 1.3.5 - Explore Status Wave and Header Cleanup',
+    items: [
+      { category: 'Explore', description: 'Restored the sequential hopping animation for the EXPLORING / RESTING status text and icon with a standalone CSS keyframe animation that runs reliably in Explore, Timer and PiP.' },
+      { category: 'Header', description: 'When the Explore page is open, the top-bar timer module and its divider are no longer rendered at all; timer controls remain unchanged on every other page.' }
+    ]
+  },
+  {
+    version: 'v1.3.4',
+    date: '2026-12-18',
+    time: '19:13:53',
+    title: 'Version 1.3.4 - Record Rest Intervals in Ledger Timeline',
+    items: [
+      { category: 'Ledger', description: 'Countdown Rest, Flexible Rest overtime and the open-ended Stopwatch Rest are now recorded as Rest entries under the Leisure category in the Ledger, so they appear in the 24h Calendar and List timelines. Rest shorter than 30 seconds is ignored, and the rest start timestamp persists across reloads.' }
+    ]
+  },
   {
     version: 'v1.3.3',
     date: '2026-12-18',

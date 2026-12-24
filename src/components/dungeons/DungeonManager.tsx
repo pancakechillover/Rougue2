@@ -426,11 +426,27 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
     return null;
   };
 
-  const handleCreateNewTag = (nameOrTag: string | Tag, color: TagColor = 'indigo'): Tag => {
-    const newTag: Tag =
-      typeof nameOrTag === 'string'
-        ? { id: generateTagId(), name: nameOrTag, color }
-        : nameOrTag;
+  const handleCreateNewTag = (
+    nameOrTag: string | Tag,
+    color: TagColor = 'indigo',
+    categoryId?: string | null
+  ): Tag | null => {
+    if (typeof nameOrTag !== 'string') {
+      onUpdateTags?.([...validTags, nameOrTag]);
+      return nameOrTag;
+    }
+    const trimmed = nameOrTag.trim().replace(/^#+/, '').trim();
+    if (!trimmed) return null;
+    const existing = tagNodes.find(
+      (t) => t.name.trim().toLowerCase() === trimmed.toLowerCase()
+    );
+    if (existing) return existing;
+    const newTag: Tag = {
+      id: generateTagId(),
+      name: trimmed,
+      color,
+      ...(categoryId ? { categoryId } : {}),
+    };
     onUpdateTags?.([...validTags, newTag]);
     return newTag;
   };
@@ -1538,10 +1554,9 @@ export const DungeonManager = React.memo<DungeonManagerProps>(({
                 {/* Row 4: Tags */}
                 <div className="pt-1">
                   <TagPicker
-                    compact
-                    single
-                    label="Tag"
-                    tags={tagNodes}
+                    label="Category & Tag"
+                    tags={validTags}
+                    categories={categories}
                     selectedTagIds={
                       isAddingMajor ? (newMajor.tags || []) :
                       isAddingSub ? (newSub.tags || []) :

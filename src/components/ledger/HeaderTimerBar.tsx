@@ -15,7 +15,7 @@ import {
 import type { Dungeon, LedgerCategory, MajorDungeon, Tag, TagColor } from '../../types';
 import { useTimerStore, type TimerMode } from '../../hooks/useTimerStore';
 import { TAG_COLOR_STYLES } from '../../lib/tags';
-import { resolveTagAndCategoryFromDungeon } from '../../lib/ledgerUtils';
+import { getFreeActivityAutoTagPatch, resolveTagAndCategoryFromDungeon } from '../../lib/ledgerUtils';
 import { getStopwatchElapsedMs, getStopwatchPauseMs } from '../../lib/timerMath';
 import { PopoverPortal } from '../common/PopoverPortal';
 import { ExpeditionSelect, type ExpeditionSelection } from '../common/ExpeditionSelect';
@@ -117,6 +117,7 @@ export const HeaderTimerBar: React.FC<HeaderTimerBarProps> = ({
 
   const tagBtnRef = useRef<HTMLButtonElement | null>(null);
   const mobileBtnRef = useRef<HTMLButtonElement | null>(null);
+  const isHeaderComposingRef = useRef(false);
 
   const isCountdown = timerMode === 'countdown';
   const isStopwatchResting = !isCountdown && isCountdownResting;
@@ -184,6 +185,13 @@ export const HeaderTimerBar: React.FC<HeaderTimerBarProps> = ({
 
   const catStyle = selectedCategory ? TAG_COLOR_STYLES[selectedCategory.color] : null;
   const tagStyle = selectedTag ? TAG_COLOR_STYLES[selectedTag.color] : null;
+  const tagButtonTitle = selectedTag
+    ? selectedCategory
+      ? `${selectedCategory.name} / ${selectedTag.name}`
+      : `Tag: ${selectedTag.name}`
+    : selectedCategory
+    ? `Category: ${selectedCategory.name}`
+    : 'Pick Category or Tag';
 
   const isCountdownPaused = isCountdown && !isCountdownActive && pausedAt !== null;
 
@@ -226,7 +234,7 @@ export const HeaderTimerBar: React.FC<HeaderTimerBarProps> = ({
       onSelectExpedition(null);
       patchStopwatch(
         boundId
-          ? { expeditionId: null, categoryId: null, tagId: undefined }
+          ? { expeditionId: null, categoryId: null, tagId: undefined, tagAutoAssigned: false }
           : { expeditionId: null }
       );
       return;
@@ -246,6 +254,7 @@ export const HeaderTimerBar: React.FC<HeaderTimerBarProps> = ({
       event: '',
       categoryId: resolved.categoryId,
       tagId: resolved.tagId,
+      tagAutoAssigned: false,
     });
   };
 
@@ -256,7 +265,7 @@ export const HeaderTimerBar: React.FC<HeaderTimerBarProps> = ({
     categoryId: string | null;
     tagId?: string;
   }) => {
-    patchStopwatch({ categoryId, tagId });
+    patchStopwatch({ categoryId, tagId, tagAutoAssigned: false });
     if (boundId) {
       // The task's single tag represents the selection: the chosen tag, the
       // level-1 category id when only a category is picked, or cleared for None.
@@ -275,7 +284,7 @@ export const HeaderTimerBar: React.FC<HeaderTimerBarProps> = ({
     ? sessionNotes.goal
     : manualActivityName;
 
-  const handleHeaderInputChange = (val: string) => {
+  const handleHeaderInputChange = (val: string, skipAutoTag = false) => {
     if (isStopwatchPausedInput) {
       setPauseReason(val);
       patchStopwatch({ pauseEvent: val });
@@ -283,8 +292,27 @@ export const HeaderTimerBar: React.FC<HeaderTimerBarProps> = ({
       patchSessionNotes({ goal: val });
     } else {
       setStudyNote(val);
-      patchStopwatch({ event: val });
+      const autoPatch = skipAutoTag
+        ? null
+        : getFreeActivityAutoTagPatch(val, categories, tags, stopwatch);
+      patchStopwatch({ event: val, ...(autoPatch ?? {}) });
     }
+  };
+
+  const handleHeaderCompositionStart = () => {
+    isHeaderComposingRef.current = true;
+  };
+
+  const handleHeaderCompositionEnd = (e: React.CompositionEvent<HTMLInputElement>) => {
+    isHeaderComposingRef.current = false;
+    handleHeaderInputChange(e.currentTarget.value);
+  };
+
+  const handleHeaderInputChangeEvent = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const composing =
+      isHeaderComposingRef.current ||
+      (e.nativeEvent as InputEvent).isComposing;
+    handleHeaderInputChange(e.target.value, composing);
   };
 
   const openTagPopover = () => {
@@ -465,7 +493,9 @@ export const HeaderTimerBar: React.FC<HeaderTimerBarProps> = ({
             value={headerInputValue}
             onFocus={() => setIsHeaderInputFocused(true)}
             onBlur={() => setIsHeaderInputFocused(false)}
-            onChange={(e) => handleHeaderInputChange(e.target.value)}
+            onCompositionStart={handleHeaderCompositionStart}
+            onCompositionEnd={handleHeaderCompositionEnd}
+            onChange={handleHeaderInputChangeEvent}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !isActiveModeRunning) {
                 handleTogglePlayPause();
@@ -579,15 +609,7 @@ export const HeaderTimerBar: React.FC<HeaderTimerBarProps> = ({
               ? cn('border font-semibold', catStyle.bg, catStyle.border, catStyle.text)
               : 'border border-dashed border-slate-700/80 hover:border-slate-500 bg-transparent text-slate-400 hover:text-slate-200 font-medium'
           )}
-          title={
-            selectedTag
-              ? selectedCategory
-                ? `${selectedCategory.name} / ${selectedTag.name}`
-                : `Tag: ${selectedTag.name}`
-              : selectedCategory
-              ? `Category: ${selectedCategory.name}`
-              : 'Pick Category or Tag'
-          }
+          title={tagButtonTitle}
         >
           {tagStyle || catStyle ? (
             <>
@@ -866,7 +888,9 @@ export const HeaderTimerBar: React.FC<HeaderTimerBarProps> = ({
                   <input
                     type="text"
                     value={headerInputValue}
-                    onChange={(e) => handleHeaderInputChange(e.target.value)}
+                    onCompositionStart={handleHeaderCompositionStart}
+                    onCompositionEnd={handleHeaderCompositionEnd}
+                    onChange={handleHeaderInputChangeEvent}
                     placeholder={
                       isStopwatchPausedInput
                         ? 'Pause reason...'

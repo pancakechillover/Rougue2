@@ -2,6 +2,7 @@ import type { StopwatchDraft } from '../hooks/useTimerStore';
 
 export const PAUSE_LOG_THRESHOLD_MS = 60_000;
 export const MIN_COMMIT_DURATION_MS = 30_000;
+export const LONG_TIMER_AUTO_PAUSE_MS = 4 * 60 * 60_000;
 
 export interface TimeSpan {
   startMs: number;
@@ -316,7 +317,9 @@ export function planCountdownComplete(params: {
   const safeFocusMins = Math.max(1, Math.round(focusDurationMinutes) || 1);
 
   if (kind === 'natural') {
-    const endMs = nowMs;
+    const hasStoredEnd =
+      endTime !== null && Number.isFinite(endTime) && endTime > 0 && endTime <= nowMs;
+    const endMs = hasStoredEnd ? endTime : nowMs;
     if (runStartTime !== null && Number.isFinite(runStartTime) && runStartTime < endMs) {
       const spanMs = endMs - runStartTime;
       if (spanMs < MIN_COMMIT_DURATION_MS) {

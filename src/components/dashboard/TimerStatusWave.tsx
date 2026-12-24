@@ -1,5 +1,4 @@
 import React from 'react';
-import { motion } from 'motion/react';
 import { Coffee, Pause, Sword } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
@@ -14,8 +13,17 @@ interface TimerStatusWaveProps {
 }
 
 const ANIMATION_DURATION = 0.6;
-const HOP_ANIMATE = { y: [0, -8, 0] };
-const IDLE_ANIMATE = { y: 0 };
+const WAVE_CYCLE_SEC = 9;
+
+const hopStyle = (delaySec: number): React.CSSProperties => ({
+  animationName: 'timer-status-hop',
+  animationDuration: `${WAVE_CYCLE_SEC}s`,
+  animationTimingFunction: 'ease-in-out',
+  animationDelay: `${delaySec}s`,
+  animationIterationCount: 'infinite',
+  animationFillMode: 'both',
+  willChange: 'transform',
+});
 
 export const TimerStatusWave: React.FC<TimerStatusWaveProps> = React.memo(
   ({
@@ -28,8 +36,6 @@ export const TimerStatusWave: React.FC<TimerStatusWaveProps> = React.memo(
     shortText,
   }) => {
     const chars = Array.from(text);
-    const totalItems = chars.length + 1; // +1 for the leading icon
-    const repeatDelay = (totalItems - 1) * ANIMATION_DURATION;
 
     const iconNode =
       icon === 'coffee' ? (
@@ -40,64 +46,30 @@ export const TimerStatusWave: React.FC<TimerStatusWaveProps> = React.memo(
         <Sword size={iconSize} />
       );
 
+    const iconClasses = cn(
+      'inline-flex items-center justify-center mr-1 shrink-0',
+      iconClassName
+    );
+
     return (
       <>
         {isActive ? (
-          <motion.span
-            key={`wave-icon-${text}-${icon}`}
-            initial={IDLE_ANIMATE}
-            animate={HOP_ANIMATE}
-            transition={{
-              duration: ANIMATION_DURATION,
-              repeat: Infinity,
-              ease: 'easeInOut',
-              delay: 0,
-              repeatDelay,
-            }}
-            className={cn(
-              'inline-flex items-center justify-center mr-1 shrink-0',
-              iconClassName
-            )}
-          >
-            {iconNode}
-          </motion.span>
-        ) : (
-          <span
-            className={cn(
-              'inline-flex items-center justify-center mr-1 shrink-0',
-              iconClassName
-            )}
-          >
+          <span style={hopStyle(0)} className={iconClasses}>
             {iconNode}
           </span>
+        ) : (
+          <span className={iconClasses}>{iconNode}</span>
         )}
         <span className={cn('inline-flex', longClassName)}>
-          {chars.map((char, i) =>
-            isActive ? (
-              <motion.span
-                key={`wave-char-${text}-${i}`}
-                initial={IDLE_ANIMATE}
-                animate={HOP_ANIMATE}
-                transition={{
-                  duration: ANIMATION_DURATION,
-                  repeat: Infinity,
-                  ease: 'easeInOut',
-                  delay: (i + 1) * ANIMATION_DURATION,
-                  repeatDelay,
-                }}
-                className="inline-block shrink-0 whitespace-pre"
-              >
-                {char}
-              </motion.span>
-            ) : (
-              <span
-                key={`idle-char-${i}`}
-                className="inline-block shrink-0 whitespace-pre"
-              >
-                {char}
-              </span>
-            )
-          )}
+          {chars.map((char, i) => (
+            <span
+              key={`wave-char-${i}`}
+              style={isActive ? hopStyle((i + 1) * ANIMATION_DURATION) : undefined}
+              className="inline-block shrink-0 whitespace-pre"
+            >
+              {char}
+            </span>
+          ))}
         </span>
         {shortText !== undefined && (
           <span className="pip-status-short">{shortText}</span>

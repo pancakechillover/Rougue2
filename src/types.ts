@@ -55,7 +55,8 @@ export type LedgerEntrySource =
   | 'paste'
   | 'excel_import'
   | 'legacy_session'
-  | 'pause';
+  | 'pause'
+  | 'rest';
 
 export interface LedgerEntry {
   id: string;
@@ -87,6 +88,11 @@ export interface LedgerEntry {
   isPause?: boolean;
   source?: LedgerEntrySource;
   linkedSessionId?: string;
+  /** Snapshot of the Expedition-bound duration and rewards already settled. */
+  settledDungeonId?: string;
+  settledMinutes?: number;
+  settledCoins?: number;
+  settledXp?: number;
 }
 
 export interface LedgerFavorite {
@@ -359,6 +365,8 @@ export interface AppState {
   soundVolume?: number;
   defaultMarkdownEnabled?: boolean;
   timerBannerCompactMode?: boolean;
+  /** Show the global left-side timer bar in the top header on the Explore page (default on). */
+  exploreHeaderTimerEnabled?: boolean;
   timerSkipVictoryMode?: 'none' | 'auto_pick_highest' | 'skip_rewards' | 'defer_to_chest';
   timerMobileAutoFullscreen?: boolean;
   timerDesktopAutoAction?: 'pip' | 'fullscreen' | 'none';
@@ -554,6 +562,11 @@ export interface StudySession {
   source?: 'countdown' | 'stopwatch';
   /** Optional custom activity label entered in Stopwatch mode. */
   activityName?: string;
+  /**
+   * Transient marker on Ledger-derived focus rows (no backing StudySession):
+   * holds the source Ledger entry id so UI treats the row as read-only.
+   */
+  ledgerEntryId?: string;
 }
 
 export interface TeamMember {
