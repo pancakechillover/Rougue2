@@ -19,6 +19,7 @@ import { useScrollLock } from '../../hooks/useScrollLock';
 import { PageHeader } from '../common/PageHeader';
 import { Timer } from '../dashboard/Timer';
 import { TimerSettings } from '../dashboard/TimerSettings';
+import { useShallow } from 'zustand/react/shallow';
 import { useTimerStore } from '../../hooks/useTimerStore';
 import { RecentSessions } from '../dashboard/RecentSessions';
 import { RewardChestModal } from '../modals/RewardChestModal';
@@ -33,6 +34,7 @@ import type { BulkCreatePayload } from '../../lib/bulkSessions';
 import { DurationText } from '../common/DurationText';
 import { StopwatchPanel } from '../ledger/StopwatchPanel';
 import { getActiveLedgerCategories } from '../../lib/ledgerUtils';
+import { planStopwatchRestEnd } from '../../lib/timerMath';
 import { TAG_COLOR_STYLES, buildTagNodes } from '../../lib/tags';
 import { SessionNotesCard } from './SessionNotesCard';
 
@@ -58,6 +60,10 @@ interface ExploreViewProps {
   setEnableRest: (enable: boolean) => void;
   flexibleRest: boolean;
   setFlexibleRest: (flexible: boolean) => void;
+  stopwatchRestReminderEnabled?: boolean;
+  setStopwatchRestReminderEnabled?: (enabled: boolean) => void;
+  stopwatchRestReminderMinutes?: number;
+  setStopwatchRestReminderMinutes?: (minutes: number) => void;
   isRestOvertime: boolean;
   restOvertimeStartMs?: number | null;
   onClearRestOvertime?: () => void;
@@ -141,6 +147,10 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   setEnableRest,
   flexibleRest,
   setFlexibleRest,
+  stopwatchRestReminderEnabled = false,
+  setStopwatchRestReminderEnabled,
+  stopwatchRestReminderMinutes = 5,
+  setStopwatchRestReminderMinutes,
   isRestOvertime,
   restOvertimeStartMs,
   onClearRestOvertime,
@@ -196,7 +206,14 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   onCreateTag,
   timePerRoom = 25,
 }) => {
-  const { timerMode, setTimerMode, stopwatch, pausedAt } = useTimerStore();
+  const { timerMode, setTimerMode, stopwatch, pausedAt } = useTimerStore(
+    useShallow((s) => ({
+      timerMode: s.timerMode,
+      setTimerMode: s.setTimerMode,
+      stopwatch: s.stopwatch,
+      pausedAt: s.pausedAt,
+    }))
+  );
   const ledgerCategories = React.useMemo(() => getActiveLedgerCategories(state), [state.ledgerCategories]);
   const [showChestModal, setShowChestModal] = React.useState(false);
 
@@ -584,6 +601,12 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
       isFullscreen={fullscreen}
       isResting={isResting}
       restStartMs={restOvertimeStartMs}
+      isLooping={isLooping}
+      loopTarget={loopTarget}
+      loopCount={loopCount}
+      willContinueAfterRest={
+        planStopwatchRestEnd({ isLooping, loopTarget, loopCount }).shouldStartNextStopwatch
+      }
       onEndRest={onStopwatchRestEnd}
       onResetRest={onResetStopwatchRest}
       onStart={() => {
@@ -901,6 +924,10 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                 setEnableRest={setEnableRest}
                 flexibleRest={flexibleRest}
                 setFlexibleRest={setFlexibleRest}
+                stopwatchRestReminderEnabled={stopwatchRestReminderEnabled}
+                setStopwatchRestReminderEnabled={setStopwatchRestReminderEnabled}
+                stopwatchRestReminderMinutes={stopwatchRestReminderMinutes}
+                setStopwatchRestReminderMinutes={setStopwatchRestReminderMinutes}
                 isLooping={isLooping}
                 setIsLooping={setIsLooping}
                 loopTarget={loopTarget}

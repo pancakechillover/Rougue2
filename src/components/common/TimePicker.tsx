@@ -374,8 +374,8 @@ export const TimePicker: React.FC<TimePickerProps> = ({
           inputRef.current?.focus();
         }}
         className={cn(
-          'w-full flex items-center justify-between gap-1.5 bg-slate-950 border border-slate-800 text-slate-200 rounded-lg p-2 transition-colors font-mono tabular-nums',
-          disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:border-indigo-500',
+          'w-full flex items-center justify-between gap-1.5 bg-slate-950/65 border border-slate-800 text-slate-100 rounded-lg px-2.5 py-1.5 transition-colors font-mono tabular-nums',
+          disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:border-slate-700',
           isOpen && !disabled && 'border-indigo-500',
           className
         )}
@@ -419,10 +419,10 @@ export const TimePicker: React.FC<TimePickerProps> = ({
             e.stopPropagation();
             if (!disabled) setIsOpen((prev) => !prev);
           }}
-          className="text-slate-400 hover:text-indigo-400 shrink-0 transition-colors cursor-pointer"
+          className="text-slate-500 hover:text-slate-200 shrink-0 transition-colors cursor-pointer"
           title="24-hour time picker"
         >
-          <Clock size={15} />
+          <Clock size={14} />
         </button>
       </div>
 
@@ -433,10 +433,10 @@ export const TimePicker: React.FC<TimePickerProps> = ({
             ref={popoverRef}
             data-floating-picker="true"
             style={popoverStyle}
-            className="fixed z-[10050] bg-slate-900 border border-slate-700 rounded-xl shadow-2xl animate-in fade-in zoom-in-95 duration-200 flex flex-col overflow-hidden p-3 select-none"
+            className="fixed z-[10050] bg-slate-900 border border-slate-800 rounded-xl shadow-2xl animate-in fade-in zoom-in-95 duration-150 flex flex-col overflow-hidden p-3 select-none"
           >
             {/* Section 1: Column Headings */}
-            <div className="grid grid-cols-2 text-center text-[10px] font-bold text-slate-500 uppercase tracking-widest pb-1 border-b border-slate-800">
+            <div className="grid grid-cols-2 text-center text-[10px] font-semibold text-slate-500 uppercase tracking-wider pb-1 border-b border-slate-800">
               <div>24H</div>
               <div>MIN</div>
             </div>
@@ -446,22 +446,22 @@ export const TimePicker: React.FC<TimePickerProps> = ({
               <button
                 type="button"
                 onClick={handlePrevHour}
-                className="flex items-center justify-center p-1 text-slate-400 hover:text-white hover:bg-slate-800/50 rounded transition-all"
+                className="flex items-center justify-center p-1 text-slate-400 hover:text-slate-100 hover:bg-slate-800/60 rounded-md transition-colors cursor-pointer"
               >
-                <ChevronUp size={16} />
+                <ChevronUp size={15} />
               </button>
               <button
                 type="button"
                 onClick={handlePrevMin}
-                className="flex items-center justify-center p-1 text-slate-400 hover:text-white hover:bg-slate-800/50 rounded transition-all"
+                className="flex items-center justify-center p-1 text-slate-400 hover:text-slate-100 hover:bg-slate-800/60 rounded-md transition-colors cursor-pointer"
               >
-                <ChevronUp size={16} />
+                <ChevronUp size={15} />
               </button>
             </div>
 
             {/* Section 3: Value Columns */}
-            <div className="flex h-[108px] overflow-hidden relative bg-slate-950/40 border border-slate-800 rounded-lg font-mono tabular-nums">
-              <div className="absolute top-[36px] left-0 right-0 h-[36px] bg-indigo-500/15 border-y border-indigo-500/35 pointer-events-none" />
+            <div className="flex h-[108px] overflow-hidden relative bg-slate-950/50 border border-slate-800 rounded-lg font-mono tabular-nums">
+              <div className="absolute top-[36px] left-0 right-0 h-[36px] bg-indigo-500/12 border-y border-indigo-500/30 pointer-events-none" />
 
               {/* Hours Scroll Column (00-23) */}
               <div
@@ -482,10 +482,10 @@ export const TimePicker: React.FC<TimePickerProps> = ({
                         scrollToActive(h, minutes, true);
                       }}
                       className={cn(
-                        'h-[36px] flex items-center justify-center cursor-pointer text-base transition-all select-none',
+                        'h-[36px] flex items-center justify-center cursor-pointer text-base transition-colors select-none',
                         isSelected
-                          ? 'active-h text-indigo-400 font-bold scale-110'
-                          : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/30'
+                          ? 'active-h ld-indigo font-bold'
+                          : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/40'
                       )}
                     >
                       {h}
@@ -515,10 +515,10 @@ export const TimePicker: React.FC<TimePickerProps> = ({
                         scrollToActive(hours, m, true);
                       }}
                       className={cn(
-                        'h-[36px] flex items-center justify-center cursor-pointer text-base transition-all select-none',
+                        'h-[36px] flex items-center justify-center cursor-pointer text-base transition-colors select-none',
                         isSelected
-                          ? 'active-m text-indigo-400 font-bold scale-110'
-                          : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/30'
+                          ? 'active-m ld-indigo font-bold'
+                          : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/40'
                       )}
                     >
                       {m}
@@ -533,25 +533,25 @@ export const TimePicker: React.FC<TimePickerProps> = ({
               <button
                 type="button"
                 onClick={handleNextHour}
-                className="flex items-center justify-center p-1 text-slate-400 hover:text-white hover:bg-slate-800/50 rounded transition-all"
+                className="flex items-center justify-center p-1 text-slate-400 hover:text-slate-100 hover:bg-slate-800/60 rounded-md transition-colors cursor-pointer"
               >
-                <ChevronDown size={16} />
+                <ChevronDown size={15} />
               </button>
               <button
                 type="button"
                 onClick={handleNextMin}
-                className="flex items-center justify-center p-1 text-slate-400 hover:text-white hover:bg-slate-800/50 rounded transition-all"
+                className="flex items-center justify-center p-1 text-slate-400 hover:text-slate-100 hover:bg-slate-800/60 rounded-md transition-colors cursor-pointer"
               >
-                <ChevronDown size={16} />
+                <ChevronDown size={15} />
               </button>
             </div>
 
             {/* Section 5: Direct Now & Favorite Actions */}
-            <div className="grid grid-cols-2 gap-2 mt-2 pt-2 border-t border-slate-800">
+            <div className="grid grid-cols-2 gap-1.5 mt-1.5 pt-2 border-t border-slate-800">
               <button
                 type="button"
                 onClick={useCurrentTime}
-                className="flex items-center justify-center gap-1 py-1 px-2 bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 hover:bg-indigo-600 hover:text-white rounded-lg text-xs font-bold transition-all cursor-pointer shadow-sm"
+                className="flex items-center justify-center gap-1 h-7 px-2 bg-indigo-500/12 ld-indigo border border-indigo-500/25 hover:bg-indigo-600 hover:text-white hover:border-indigo-600 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
               >
                 <Clock size={12} />
                 Now
@@ -559,7 +559,7 @@ export const TimePicker: React.FC<TimePickerProps> = ({
               <button
                 type="button"
                 onClick={saveCurrentAsFavorite}
-                className="flex items-center justify-center gap-1 py-1 px-2 bg-slate-800 text-slate-300 hover:bg-slate-700 rounded-lg text-xs font-bold transition-all cursor-pointer border border-slate-700 shadow-sm"
+                className="flex items-center justify-center gap-1 h-7 px-2 bg-slate-800/70 text-slate-300 hover:text-slate-100 hover:bg-slate-800 rounded-lg text-xs font-semibold transition-colors cursor-pointer border border-slate-800"
               >
                 <Plus size={12} />
                 Save
@@ -567,9 +567,9 @@ export const TimePicker: React.FC<TimePickerProps> = ({
             </div>
 
             {/* Section 6: Presets / Fast Choice List */}
-            <div className="mt-3 flex-1 flex flex-col min-h-0">
-              <div className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1.5 flex justify-between items-center">
-                <span>Favorite Presets</span>
+            <div className="mt-2.5 flex-1 flex flex-col min-h-0">
+              <div className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider mb-1.5 flex justify-between items-center">
+                <span>Presets</span>
               </div>
               <div className="flex flex-wrap gap-1.5 overflow-y-auto max-h-[85px] py-0.5 no-scrollbar font-mono tabular-nums">
                 {favoriteTimes.map((time) => (
@@ -577,10 +577,10 @@ export const TimePicker: React.FC<TimePickerProps> = ({
                     key={time}
                     onClick={(e) => selectPreset(e, time)}
                     className={cn(
-                      'px-2 py-1 bg-slate-950/60 border rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 hover:scale-102 hover:-translate-y-0.5',
+                      'px-2 py-1 border rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1',
                       normalizedValue === time
-                        ? 'border-indigo-500 bg-indigo-500/10 text-indigo-300'
-                        : 'border-slate-800 text-slate-400 hover:border-slate-600 hover:text-slate-200 hover:bg-slate-800'
+                        ? 'border-indigo-500/60 bg-indigo-500/12 ld-indigo'
+                        : 'border-slate-800 bg-slate-950/50 text-slate-400 hover:border-slate-700 hover:text-slate-100 hover:bg-slate-800/60'
                     )}
                   >
                     <span>{time}</span>
@@ -588,7 +588,7 @@ export const TimePicker: React.FC<TimePickerProps> = ({
                       <button
                         type="button"
                         onClick={(e) => removeFavorite(e, time)}
-                        className="text-slate-600 hover:text-rose-400 transition-colors p-0.5 rounded-full hover:bg-slate-800"
+                        className="text-slate-500 hover:text-rose-500 transition-colors p-0.5 rounded hover:bg-slate-800/70 cursor-pointer"
                         title="Remove preset"
                       >
                         <Trash2 size={10} />

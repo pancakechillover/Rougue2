@@ -48,6 +48,7 @@ interface LedgerAnalyticsPanelProps {
   range: AnalyticsRangeKey;
   timeSettings?: TimeSettings;
   onSelectDate: (dateStr: string) => void;
+  onSelectEntry?: (dateStr: string, entryId: string) => void;
 }
 
 const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
@@ -105,6 +106,7 @@ export const LedgerAnalyticsPanel: React.FC<LedgerAnalyticsPanelProps> = ({
   range,
   timeSettings,
   onSelectDate,
+  onSelectEntry,
 }) => {
   const [expandedCatId, setExpandedCatId] = useState<string | null>(null);
   const [hoveredDonutKey, setHoveredDonutKey] = useState<string | null>(null);
@@ -927,12 +929,20 @@ export const LedgerAnalyticsPanel: React.FC<LedgerAnalyticsPanelProps> = ({
                 </button>
                 <div className="flex-1 space-y-1">
                   {day.outputs.map((o) => (
-                    <div key={o.id} className="flex items-baseline gap-2.5">
+                    <button
+                      key={o.id}
+                      type="button"
+                      onClick={() =>
+                        onSelectEntry ? onSelectEntry(day.date, o.id) : onSelectDate(day.date)
+                      }
+                      className="w-full text-left flex items-baseline gap-2.5 rounded-md px-1.5 py-0.5 -mx-1.5 hover:bg-slate-800/60 transition-colors cursor-pointer"
+                      title="Open in List view"
+                    >
                       <span className="font-mono text-[11px] text-slate-500 shrink-0 tabular-nums">
                         {o.time}
                       </span>
                       <span className="text-slate-200 font-medium">{o.output}</span>
-                    </div>
+                    </button>
                   ))}
                 </div>
               </div>

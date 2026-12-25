@@ -2,6 +2,11 @@ import { addDays, format, parseISO, startOfWeek, subDays } from 'date-fns';
 import type { LedgerCategory, LedgerEntry, TagColor, TimeSettings } from '../types';
 import { getSettlementDay } from './utils';
 import { generateLedgerId, getOpenLedgerEntryCutoffMs, LEDGER_CAT_IDS, sortLedgerEntries } from './ledgerUtils';
+import {
+  buildLedgerEntryKindPatch,
+  getLedgerEntryKind,
+  type LedgerEntryKind,
+} from './ledgerRewards';
 
 export type CalendarRangeMode = '1d' | '3d' | '7d';
 
@@ -257,6 +262,55 @@ export function layoutOverlapBlocks(
 }
 
 /**
+ * Pre-filters ledger entries to only those overlapping the visible calendar window
+ * (`[days[0] @ axisStartHour, days[last] + 24h]`), plus any pinned IDs currently
+ * being dragged/resized so active previews are never dropped.
+ */
+export function filterEntriesForCalendarWindow(
+  entries: LedgerEntry[],
+  days: string[],
+  axisStartHour = 0,
+  todayStr?: string,
+  pinnedEntryIds?: ReadonlySet<string>
+): LedgerEntry[] {
+  if (days.length === 0 || entries.length === 0) return [];
+  const safeAxisHour = Math.max(0, Math.min(12, Math.floor(axisStartHour)));
+  const [y0, m0, d0] = days[0].split('-').map(Number);
+  const [y1, m1, d1] = days[days.length - 1].split('-').map(Number);
+  const windowStartMs = new Date(y0, m0 - 1, d0, safeAxisHour, 0, 0, 0).getTime();
+  const windowEndMs = new Date(y1, m1 - 1, d1, safeAxisHour, 0, 0, 0).getTime() + 24 * 60 * 60_000;
+  if (!Number.isFinite(windowStartMs) || !Number.isFinite(windowEndMs)) return entries;
+
+  const result: LedgerEntry[] = [];
+  for (const entry of entries) {
+    if (pinnedEntryIds?.has(entry.id)) {
+      result.push(entry);
+      continue;
+    }
+    const sMs = new Date(entry.startedAt).getTime();
+    if (!Number.isFinite(sMs) || sMs >= windowEndMs) continue;
+
+    if (entry.endedAt) {
+      const rawEndMs = new Date(entry.endedAt).getTime();
+      if (!Number.isFinite(rawEndMs)) continue;
+      const effectiveEndMs = rawEndMs <= sMs ? sMs + 60_000 : rawEndMs;
+      if (effectiveEndMs <= windowStartMs) continue;
+      result.push(entry);
+      continue;
+    }
+
+    // Open entry: if it belongs to a past settlement day, bound by that day's end.
+    if (todayStr && entry.settlementDate && entry.settlementDate < todayStr) {
+      const [ey, em, ed] = entry.settlementDate.split('-').map(Number);
+      const dayEndMs = new Date(ey, em - 1, ed, safeAxisHour, 0, 0, 0).getTime() + 24 * 60 * 60_000;
+      if (Number.isFinite(dayEndMs) && dayEndMs <= windowStartMs) continue;
+    }
+    result.push(entry);
+  }
+  return result;
+}
+
+/**
  * Slices ledger entries across visible calendar day columns, supporting either
  * standard midnight boundaries (`axisStartHour = 0`) or night-owl settlement
  * boundaries (e.g. `axisStartHour = 4` -> 04:00 to 04:00 next day).
@@ -311,16 +365,22 @@ export function buildCalendarColumnsAndSummary(
       const dayEndMs = new Date(y, m - 1, d, safeAxisHour, 0, 0, 0).getTime() + 24 * 60 * 60_000;
       if (Number.isFinite(dayEndMs)) rawEndMs = Math.min(nowMs, dayEndMs);
     }
-    if (!Number.isFinite(rawEndMs) || rawEndMs <= sMs) continue;
-    if (rawEndMs <= windowStartMs || sMs >= windowEndMs) continue;
+    if (!Number.isFinite(rawEndMs)) continue;
+    const isZeroOrFuture = rawEndMs <= sMs;
+    const effectiveEndMs = isZeroOrFuture ? sMs + 60_000 : rawEndMs;
+    if (effectiveEndMs <= windowStartMs || sMs >= windowEndMs) continue;
 
-    const totalEntryMin = Math.max(1, Math.round((rawEndMs - sMs) / 60_000));
+    const totalEntryMin = isZeroOrFuture
+      ? 0
+      : Math.max(1, Math.round((effectiveEndMs - sMs) / 60_000));
 
     for (const day of dayBounds) {
-      if (rawEndMs <= day.startMs || sMs >= day.endMs) continue;
+      if (effectiveEndMs <= day.startMs || sMs >= day.endMs) continue;
       const clampedStart = Math.max(sMs, day.startMs);
-      const clampedEnd = Math.min(rawEndMs, day.endMs);
-      const durationMin = Math.max(1, Math.round((clampedEnd - clampedStart) / 60_000));
+      const clampedEnd = Math.min(effectiveEndMs, day.endMs);
+      const durationMin = isZeroOrFuture
+        ? 0
+        : Math.max(1, Math.round((clampedEnd - clampedStart) / 60_000));
       const startMin = (clampedStart - day.startMs) / 60_000;
       const endMin = (clampedEnd - day.startMs) / 60_000;
 
@@ -334,12 +394,14 @@ export function buildCalendarColumnsAndSummary(
         totalEntryMin,
         isLive,
         continuesBefore: sMs < day.startMs,
-        continuesAfter: rawEndMs > day.endMs,
+        continuesAfter: !isZeroOrFuture && effectiveEndMs > day.endMs,
       });
-      day.totalMinutes += durationMin;
+      if (durationMin > 0) {
+        day.totalMinutes += durationMin;
 
-      const catKey = entry.categoryId ?? null;
-      catTotals.set(catKey, (catTotals.get(catKey) || 0) + durationMin);
+        const catKey = entry.categoryId ?? null;
+        catTotals.set(catKey, (catTotals.get(catKey) || 0) + durationMin);
+      }
     }
   }
 
@@ -451,11 +513,17 @@ export function createCalendarIntervalEntry(
     dungeonId?: string;
     output?: string;
     note?: string;
+    entryKind?: LedgerEntryKind;
     timeSettings?: TimeSettings;
   }
 ): { entries: LedgerEntry[]; created: LedgerEntry } {
   const safeStart = Math.round(draft.startMs / 60_000) * 60_000;
   const safeEnd = Math.max(safeStart + 60_000, Math.round(draft.endMs / 60_000) * 60_000);
+  const entryKind: LedgerEntryKind = draft.entryKind ?? 'focus';
+  const kindPatch = buildLedgerEntryKindPatch(
+    { source: 'point', isPause: undefined, dungeonId: draft.dungeonId },
+    entryKind
+  );
   const created: LedgerEntry = {
     id: generateLedgerId('cal'),
     settlementDate: getSettlementDay(new Date(safeStart), draft.timeSettings),
@@ -464,10 +532,11 @@ export function createCalendarIntervalEntry(
     event: draft.event.trim(),
     categoryId: draft.categoryId,
     tagId: draft.tagId,
-    dungeonId: draft.dungeonId,
+    dungeonId: entryKind === 'focus' ? draft.dungeonId : undefined,
     output: draft.output?.trim() || undefined,
     note: draft.note?.trim() || undefined,
     source: 'point',
+    ...kindPatch,
   };
 
   return {
@@ -562,3 +631,231 @@ export function minutesToHHMM(totalMinutes: number): string {
   const m = mod % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
+
+function joinUniqueText(values: Array<string | undefined>, separator: string): string | undefined {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of values) {
+    const trimmed = raw?.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+  }
+  return out.length > 0 ? out.join(separator) : undefined;
+}
+
+/**
+ * Merges two or more ledger entries into a single continuous interval spanning
+ * the earliest start to the latest end (preserving an open live end if the last
+ * merged entry is still live) and deduplicating combined notes/outputs.
+ */
+export function mergeLedgerEntries(
+  entries: LedgerEntry[],
+  targetIds: string[],
+  timeSettings?: TimeSettings
+): { entries: LedgerEntry[]; merged: LedgerEntry | null } {
+  const idSet = new Set(targetIds);
+  if (idSet.size < 2) return { entries, merged: null };
+
+  const targets = entries
+    .filter((e) => idSet.has(e.id))
+    .sort((a, b) => new Date(a.startedAt).getTime() - new Date(b.startedAt).getTime());
+  if (targets.length < 2) return { entries, merged: null };
+
+  const primary =
+    targets.find((e) => getLedgerEntryKind(e) === 'focus' && Boolean(e.linkedSessionId)) ||
+    targets.find((e) => getLedgerEntryKind(e) === 'focus') ||
+    targets.find((e) => !e.isPause) ||
+    targets[0];
+  const first = targets[0];
+  const last = targets[targets.length - 1];
+
+  let latestEndMs = -Infinity;
+  for (const t of targets) {
+    if (t.endedAt) {
+      const ms = new Date(t.endedAt).getTime();
+      if (Number.isFinite(ms) && ms > latestEndMs) latestEndMs = ms;
+    }
+  }
+  const keepOpenEnd = !last.endedAt;
+  const startedAt = first.startedAt;
+  const startMs = new Date(startedAt).getTime();
+  const endedAt = keepOpenEnd
+    ? undefined
+    : Number.isFinite(latestEndMs) && latestEndMs > startMs
+      ? new Date(latestEndMs).toISOString()
+      : new Date(startMs + 60_000).toISOString();
+
+  const mergedEvent =
+    primary.event.trim() ||
+    targets.find((t) => t.event.trim())?.event.trim() ||
+    'Merged block';
+
+  const resolvedKind: LedgerEntryKind = targets.every((t) => getLedgerEntryKind(t) === 'pause')
+    ? 'pause'
+    : targets.every((t) => getLedgerEntryKind(t) === 'rest')
+      ? 'rest'
+      : getLedgerEntryKind(primary);
+  const kindPatch = buildLedgerEntryKindPatch(primary, resolvedKind);
+
+  const merged: LedgerEntry = {
+    ...primary,
+    settlementDate: getSettlementDay(new Date(startedAt), timeSettings),
+    startedAt,
+    endedAt,
+    event: mergedEvent,
+    categoryId: primary.categoryId ?? targets.find((t) => t.categoryId)?.categoryId ?? null,
+    tagId: primary.tagId ?? targets.find((t) => t.tagId)?.tagId,
+    dungeonId:
+      resolvedKind === 'focus'
+        ? (primary.dungeonId ?? targets.find((t) => t.dungeonId)?.dungeonId)
+        : undefined,
+    note: joinUniqueText(
+      targets.map((t) => t.note),
+      ' · '
+    ),
+    output: joinUniqueText(
+      targets.map((t) => t.output),
+      '; '
+    ),
+    ...kindPatch,
+  };
+
+  const remaining = entries.filter((e) => !idSet.has(e.id));
+  return {
+    entries: sortLedgerEntries([...remaining, merged]),
+    merged,
+  };
+}
+
+/**
+ * Duplicates a ledger entry immediately after its end time with the same duration.
+ */
+export function duplicateCalendarEntry(
+  entries: LedgerEntry[],
+  entryId: string,
+  nowMs = Date.now(),
+  timeSettings?: TimeSettings
+): { entries: LedgerEntry[]; created: LedgerEntry | null } {
+  const target = entries.find((e) => e.id === entryId);
+  if (!target) return { entries, created: null };
+
+  const startMs = new Date(target.startedAt).getTime();
+  if (!Number.isFinite(startMs)) return { entries, created: null };
+  const endMs = target.endedAt ? new Date(target.endedAt).getTime() : Math.max(startMs + 30 * 60_000, nowMs);
+  const durMs = Math.max(60_000, endMs - startMs);
+  const nextStartMs = Math.round(endMs / 60_000) * 60_000;
+  const nextEndMs = nextStartMs + Math.round(durMs / 60_000) * 60_000;
+
+  const { entries: nextEntries, created } = createCalendarIntervalEntry(entries, {
+    startMs: nextStartMs,
+    endMs: nextEndMs,
+    event: target.event,
+    categoryId: target.categoryId,
+    tagId: target.tagId,
+    dungeonId: target.dungeonId,
+    note: target.note,
+    entryKind: getLedgerEntryKind(target),
+    timeSettings,
+  });
+  return { entries: nextEntries, created };
+}
+
+export interface CalendarGapMatch {
+  startMin: number;
+  endMin: number;
+  boundedBoth: boolean;
+}
+
+/**
+ * Detects the empty gap containing `minuteOffset` (0..1440) within a day column.
+ * When flanked on both sides by blocks, returns the exact [prevEnd, nextStart] span.
+ * When open on one or both ends, returns a snapped default block clamped to neighbors.
+ */
+export function findCalendarGapAtMinute(
+  blocks: Array<{ startMin: number; endMin: number }>,
+  minuteOffset: number,
+  options?: { snapStepMin?: number; fallbackDurationMin?: number }
+): CalendarGapMatch | null {
+  const clampedMin = Math.max(0, Math.min(1440, minuteOffset));
+  const snapStep = Math.max(1, options?.snapStepMin ?? 15);
+  const fallbackDur = Math.max(15, options?.fallbackDurationMin ?? 60);
+
+  for (const b of blocks) {
+    if (b.startMin < clampedMin && clampedMin < b.endMin) {
+      return null;
+    }
+  }
+
+  let prevEnd: number | null = null;
+  let nextStart: number | null = null;
+  for (const b of blocks) {
+    if (b.endMin <= clampedMin) {
+      if (prevEnd === null || b.endMin > prevEnd) prevEnd = b.endMin;
+    }
+    if (b.startMin >= clampedMin) {
+      if (nextStart === null || b.startMin < nextStart) nextStart = b.startMin;
+    }
+  }
+
+  if (prevEnd !== null && nextStart !== null) {
+    const startMin = Math.max(0, Math.round(prevEnd));
+    const endMin = Math.min(1440, Math.round(nextStart));
+    if (endMin - startMin < 1) return null;
+    return { startMin, endMin, boundedBoth: true };
+  }
+
+  if (prevEnd !== null && nextStart === null) {
+    const startMin = Math.max(0, Math.round(prevEnd));
+    const endMin = Math.min(1440, startMin + fallbackDur);
+    if (endMin - startMin < 1) return null;
+    return { startMin, endMin, boundedBoth: false };
+  }
+
+  if (prevEnd === null && nextStart !== null) {
+    const endMin = Math.min(1440, Math.round(nextStart));
+    const startMin = Math.max(0, endMin - fallbackDur);
+    if (endMin - startMin < 1) return null;
+    return { startMin, endMin, boundedBoth: false };
+  }
+
+  const snapped = Math.floor(clampedMin / snapStep) * snapStep;
+  const startMin = Math.max(0, Math.min(1440 - 15, snapped));
+  const endMin = Math.min(1440, startMin + fallbackDur);
+  return { startMin, endMin, boundedBoth: false };
+}
+
+/**
+ * Finds the immediately previous and next blocks on the same day column
+ * within `maxGapMin` minutes for quick 1-click merging from the Calendar menu.
+ */
+export function findAdjacentCalendarBlocks(
+  blocks: PositionedCalendarBlock[],
+  entryId: string,
+  maxGapMin = 15
+): { prev: PositionedCalendarBlock | null; next: PositionedCalendarBlock | null } {
+  const target = blocks.find((b) => b.entry.id === entryId);
+  if (!target) return { prev: null, next: null };
+
+  let prev: PositionedCalendarBlock | null = null;
+  let next: PositionedCalendarBlock | null = null;
+
+  for (const b of blocks) {
+    if (b.entry.id === entryId) continue;
+    // Immediately preceding (ending at or near target.startMin)
+    const gapBefore = target.startMin - b.endMin;
+    if (b.startMin < target.startMin && gapBefore >= -5 && gapBefore <= maxGapMin) {
+      if (!prev || b.endMin > prev.endMin) prev = b;
+    }
+    // Immediately following (starting at or near target.endMin)
+    const gapAfter = b.startMin - target.endMin;
+    if (b.endMin > target.endMin && gapAfter >= -5 && gapAfter <= maxGapMin) {
+      if (!next || b.startMin < next.startMin) next = b;
+    }
+  }
+
+  return { prev, next };
+}
+

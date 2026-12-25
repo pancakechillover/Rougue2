@@ -1,21 +1,25 @@
 {
-  "version": "v1.8.7",
-  "date": "2026-12-24",
+  "version": "v1.9.6",
+  "date": "2026-12-25",
   "latestRelease": {
-    "version": "v1.8.7",
-    "date": "2026-12-24",
-    "time": "20:14:53",
-    "title": "Version 1.8.7 - Ledger View State Memory",
+    "version": "v1.9.6",
+    "date": "2026-12-25",
+    "time": "20:45:00",
+    "title": "Version 1.9.6 - Performance Boost & Ledger/Timer Workflow Polish",
     "items": [
       {
-        "category": "Ledger",
-        "description": "The Ledger page now remembers its last view (Calendar, List or Analytics), selected date, calendar range, analytics range and list category filter, restoring them when you return, reload or reopen the app."
+        "category": "Performance",
+        "description": "Debounced full-state cloud dirty-checks with safe unload flush, switched Ledger List inline text editing to local drafts with Undo support, narrowed timer store subscriptions, eliminated per-second localStorage writes and redundant 4x/sec header renders, and pre-filtered Ledger Calendar entries to the visible date window."
       },
       {
-        "category": "Ledger",
-        "description": "If the remembered date was Today when you left, it keeps following Today on later days; a specific past date you were reviewing is restored as that date. Removed category filters fall back to All automatically."
+        "category": "Ledger Live Control",
+        "description": "Clicking any live timer entry in Ledger Calendar, List, or the 24h ribbon now opens a quick-control popover to edit live Goal / Think / Output notes or pause/resume/finish the timer in place."
+      },
+      {
+        "category": "Stopwatch Rest & Locate",
+        "description": "Added an optional Stopwatch Rest soft reminder (chime & notification at target minutes without stopping Rest) in Explore Timer Settings, plus a Locate in List action on Calendar blocks with smooth auto-scroll highlight."
       }
     ]
   },
-  "timestamp": 1798114571791
+  "timestamp": 1798199513077
 }

@@ -2,7 +2,11 @@ import type { StopwatchDraft } from '../hooks/useTimerStore';
 
 export const PAUSE_LOG_THRESHOLD_MS = 60_000;
 export const MIN_COMMIT_DURATION_MS = 30_000;
-export const LONG_TIMER_AUTO_PAUSE_MS = 4 * 60 * 60_000;
+export const DEFAULT_LONG_TIMER_AUTO_PAUSE_MINUTES = 120;
+export const MIN_LONG_TIMER_AUTO_PAUSE_MINUTES = 15;
+export const MAX_LONG_TIMER_AUTO_PAUSE_MINUTES = 480;
+export const LONG_TIMER_WARNING_LEAD_MS = 10 * 60_000;
+export const LONG_TIMER_AUTO_PAUSE_MS = DEFAULT_LONG_TIMER_AUTO_PAUSE_MINUTES * 60_000;
 
 export interface TimeSpan {
   startMs: number;
@@ -710,3 +714,160 @@ export function planStopwatchToCountdown(params: {
     endTimeMs: wasRunning ? nowMs + nextRemainingMs : null,
   };
 }
+
+/**
+ * Resolve the configured auto-pause safety limit in milliseconds.
+ * `0` disables auto-pause (`null`); `undefined` uses the 120-minute default.
+ */
+export function resolveLongTimerAutoPauseMs(minutes?: number): number | null {
+  if (minutes === 0) return null;
+  if (minutes === undefined || !Number.isFinite(minutes)) {
+    return DEFAULT_LONG_TIMER_AUTO_PAUSE_MINUTES * 60_000;
+  }
+  const clamped = Math.min(
+    MAX_LONG_TIMER_AUTO_PAUSE_MINUTES,
+    Math.max(MIN_LONG_TIMER_AUTO_PAUSE_MINUTES, Math.round(minutes))
+  );
+  return clamped * 60_000;
+}
+
+/**
+ * Returns true when an active timer is inside the 10-minute pre-pause reminder
+ * window (only applies when the safety limit is >= 30 minutes and before the
+ * limit itself is exceeded).
+ */
+export function shouldTriggerLongTimerWarning(params: {
+  sinceBaselineMs: number;
+  limitMs: number | null;
+}): boolean {
+  const { sinceBaselineMs, limitMs } = params;
+  if (limitMs === null || limitMs < 30 * 60_000) return false;
+  const remainingBeforePauseMs = limitMs - sinceBaselineMs;
+  return remainingBeforePauseMs > 0 && remainingBeforePauseMs <= LONG_TIMER_WARNING_LEAD_MS;
+}
+
+export type LongTimerTailMode = 'none' | 'rest' | 'pause';
+
+export interface TrimmedLongTimerStopPlan {
+  focusSpan: FocusSpan | null;
+  tailSpan: TimeSpan | null;
+  tailMode: LongTimerTailMode;
+  effectiveEndMs: number;
+}
+
+/**
+ * Plan finishing an auto-paused timer at a trimmed end timestamp, optionally
+ * logging the discarded tail `[effectiveEndMs, pausedAtMs]` as Rest or Pause.
+ */
+export function planTrimmedLongTimerStop(params: {
+  startMs: number;
+  pausedAtMs: number;
+  trimmedEndMs: number;
+  tailMode: LongTimerTailMode;
+}): TrimmedLongTimerStopPlan {
+  const { startMs, pausedAtMs, trimmedEndMs, tailMode } = params;
+  if (!Number.isFinite(startMs) || !Number.isFinite(pausedAtMs) || pausedAtMs <= startMs) {
+    return {
+      focusSpan: null,
+      tailSpan: null,
+      tailMode,
+      effectiveEndMs: startMs,
+    };
+  }
+
+  const effectiveEndMs = Math.max(startMs, Math.min(pausedAtMs, trimmedEndMs));
+  const focusDurationMs = effectiveEndMs - startMs;
+  const focusSpan: FocusSpan | null =
+    focusDurationMs >= MIN_COMMIT_DURATION_MS
+      ? {
+          startMs,
+          endMs: effectiveEndMs,
+          focusMinutes: computeSpanFocusMinutes(startMs, effectiveEndMs, 1),
+        }
+      : null;
+
+  const tailDurationMs = pausedAtMs - effectiveEndMs;
+  const minTailMs = tailMode === 'pause' ? PAUSE_LOG_THRESHOLD_MS : MIN_COMMIT_DURATION_MS;
+  const tailSpan: TimeSpan | null =
+    tailMode !== 'none' && tailDurationMs >= minTailMs
+      ? {
+          startMs: effectiveEndMs,
+          endMs: pausedAtMs,
+        }
+      : null;
+
+  return {
+    focusSpan,
+    tailSpan,
+    tailMode,
+    effectiveEndMs,
+  };
+}
+
+export interface StopwatchRestEndPlan {
+  nextLoopCount: number;
+  shouldStartNextStopwatch: boolean;
+}
+
+/**
+ * Plan what happens when a Stopwatch Rest phase finishes.
+ * - Without Loop (`isLooping === false`): finishes the single Stopwatch -> Rest cycle and stops.
+ * - With Loop (`isLooping === true`): increments `loopCount` (wrapping from `>= loopTarget` back to 1)
+ *   and starts the next Stopwatch while `loopTarget === 0` (infinite) or `nextLoopCount < loopTarget`;
+ *   reaching `loopTarget` stops cleanly with `loopCount === loopTarget`.
+ */
+export function planStopwatchRestEnd(params: {
+  isLooping: boolean;
+  loopTarget: number;
+  loopCount: number;
+}): StopwatchRestEndPlan {
+  const { isLooping, loopTarget, loopCount } = params;
+  if (!isLooping) {
+    return {
+      nextLoopCount: 0,
+      shouldStartNextStopwatch: false,
+    };
+  }
+  const safeTarget = Number.isFinite(loopTarget) && loopTarget > 0 ? Math.floor(loopTarget) : 0;
+  let safeLoopCount = Number.isFinite(loopCount) && loopCount > 0 ? Math.floor(loopCount) : 0;
+  if (safeTarget > 0 && safeLoopCount >= safeTarget) {
+    safeLoopCount = 0;
+  }
+  const nextLoopCount = safeLoopCount + 1;
+  const shouldStartNextStopwatch = safeTarget === 0 || nextLoopCount < safeTarget;
+  return {
+    nextLoopCount,
+    shouldStartNextStopwatch,
+  };
+}
+
+/**
+ * Returns true once a Stopwatch Rest phase reaches the user's soft reminder target
+ * minutes without interrupting Rest itself.
+ */
+export function shouldTriggerStopwatchRestReminder(params: {
+  isStopwatchRest: boolean;
+  reminderEnabled: boolean;
+  reminderMinutes: number;
+  restStartMs: number | null;
+  nowMs: number;
+  alreadyNotified: boolean;
+}): boolean {
+  const {
+    isStopwatchRest,
+    reminderEnabled,
+    reminderMinutes,
+    restStartMs,
+    nowMs,
+    alreadyNotified,
+  } = params;
+  if (!isStopwatchRest || !reminderEnabled || alreadyNotified) return false;
+  if (restStartMs === null || !Number.isFinite(restStartMs)) return false;
+  const safeMins = Number.isFinite(reminderMinutes)
+    ? Math.max(1, Math.min(120, Math.round(reminderMinutes)))
+    : 5;
+  return nowMs - restStartMs >= safeMins * 60_000;
+}
+
+
+

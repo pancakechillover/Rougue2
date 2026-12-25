@@ -96,7 +96,7 @@ export function useDistractionButton(
   soundType: 'click' | 'pop' | 'error' = 'click',
   disabled = false
 ) {
-  const { _setDistractions } = useTimerStore();
+  const _setDistractions = useTimerStore((s) => s._setDistractions);
 
   return useLongPress({
     onShortPress: () => {

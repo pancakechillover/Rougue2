@@ -1,14 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildLedgerEntryFromSession,
   buildSessionNoteFromLedgerEntry,
   getSessionUpdatesFromLedgerChange,
   parseSessionNoteToLedgerFields,
+  planLedgerToSessionSync,
   removeLinkedLedgerEntries,
   syncLedgerEntryFromSessionChange,
   type SessionLedgerSyncContext,
 } from '../src/lib/sessionLedgerSync';
 import { splitLedgerEntry } from '../src/lib/ledgerUtils';
+import { buildLedgerEntryKindPatch } from '../src/lib/ledgerRewards';
+import { mergeLedgerEntries } from '../src/lib/ledgerCalendar';
 import type { LedgerEntry, StudySession } from '../src/types';
 
 const ctx: SessionLedgerSyncContext = {
@@ -257,4 +261,88 @@ test('splitLedgerEntry detaches both halves from the linked session', () => {
   assert.equal(split.length, 2);
   assert.equal(split[0].linkedSessionId, undefined);
   assert.equal(split[1].linkedSessionId, undefined);
+});
+
+test('planLedgerToSessionSync handles edit, hard delete, Focus->Rest/Pause detach, split detach, and merge', () => {
+  const s1 = makeSession({ id: 's1', dungeonId: 'd_thesis' });
+  const s2 = makeSession({
+    id: 's2',
+    dungeonId: 'd_coding',
+    startTime: '2026-12-21T09:00:00.000Z',
+    endTime: '2026-12-21T10:00:00.000Z',
+    timestamp: '2026-12-21T10:00:00.000Z',
+  });
+  const e1 = makeEntry({ id: 'led1', linkedSessionId: 's1', dungeonId: 'd_thesis' });
+  const e2 = makeEntry({
+    id: 'led2',
+    linkedSessionId: 's2',
+    dungeonId: 'd_coding',
+    startedAt: '2026-12-21T09:00:00.000Z',
+    endedAt: '2026-12-21T10:00:00.000Z',
+  });
+
+  // 1. Hard deletion of e1
+  const delPlan = planLedgerToSessionSync([e1, e2], [e2], [s1, s2], ctx);
+  assert.deepEqual(delPlan.hardDeleteSessionIds, ['s1']);
+  assert.deepEqual(delPlan.detachReverseDungeonSessionIds, []);
+  assert.deepEqual(delPlan.detachKeepDungeonSessionIds, []);
+
+  // 2. Focus -> Rest / Pause switches detach session and reverse dungeon time without double reward clawback
+  const e1AsRest: LedgerEntry = { ...e1, ...buildLedgerEntryKindPatch(e1, 'rest') };
+  assert.equal(e1AsRest.linkedSessionId, undefined);
+  const restPlan = planLedgerToSessionSync([e1], [e1AsRest], [s1], ctx);
+  assert.deepEqual(restPlan.hardDeleteSessionIds, []);
+  assert.deepEqual(restPlan.detachReverseDungeonSessionIds, ['s1']);
+  assert.deepEqual(restPlan.detachKeepDungeonSessionIds, []);
+
+  // 3. Split detaches obsolete monolithic session without reversing rewards or dungeon time
+  const splitParts = splitLedgerEntry([e1], e1.id, '2026-12-21T08:30:00.000Z', {
+    event: 'Second half',
+    categoryId: 'cat_work',
+  });
+  const splitPlan = planLedgerToSessionSync([e1], splitParts, [s1], ctx);
+  assert.deepEqual(splitPlan.hardDeleteSessionIds, []);
+  assert.deepEqual(splitPlan.detachReverseDungeonSessionIds, []);
+  assert.deepEqual(splitPlan.detachKeepDungeonSessionIds, ['s1']);
+
+  // 4. Merge expands primary linked session s1 and hard-deletes secondary merged session s2
+  const merged = mergeLedgerEntries([e1, e2], ['led1', 'led2']);
+  const mergePlan = planLedgerToSessionSync([e1, e2], merged.entries, [s1, s2], ctx);
+  assert.deepEqual(mergePlan.hardDeleteSessionIds, ['s2']);
+  assert.equal(mergePlan.updatesBySession.get('s1')?.endTime, e2.endedAt);
+
+  // 5. Settlement date change mirrors back to session.assignedDateStr
+  const movedNext = {
+    ...e1,
+    settlementDate: '2026-12-22',
+    startedAt: '2026-12-22T08:00:00.000Z',
+    endedAt: '2026-12-22T09:00:00.000Z',
+  };
+  const movePlan = planLedgerToSessionSync([e1], [movedNext], [s1], ctx);
+  assert.equal(movePlan.updatesBySession.get('s1')?.assignedDateStr, '2026-12-22');
+});
+
+test('buildLedgerEntryFromSession creates a properly linked Ledger entry for backfilled sessions', () => {
+  const backfilled = makeSession({
+    id: 'bf_s1',
+    dungeonId: 'd_thesis',
+    coinsEarned: 60,
+    xpEarned: 60,
+    tags: ['tag_thesis'],
+    note: 'Goal: chapter 1 · drafted outline · Output: 2 pages',
+  });
+  const created = buildLedgerEntryFromSession(backfilled, ctx, () => 'bf_entry_1');
+  assert.ok(created);
+  assert.equal(created.id, 'bf_entry_1');
+  assert.equal(created.linkedSessionId, 'bf_s1');
+  assert.equal(created.dungeonId, 'd_thesis');
+  assert.equal(created.event, 'Thesis Draft');
+  assert.equal(created.categoryId, 'cat_work');
+  assert.equal(created.tagId, 'tag_thesis');
+  assert.equal(created.goal, 'chapter 1');
+  assert.equal(created.note, 'drafted outline');
+  assert.equal(created.output, '2 pages');
+  assert.equal(created.settledCoins, 60);
+  assert.equal(created.settledXp, 60);
+  assert.equal(created.settledMinutes, 60);
 });

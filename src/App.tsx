@@ -20,6 +20,7 @@ import { HeaderTimerBar } from './components/ledger/HeaderTimerBar';
 import {
   applyStartOfDaySleepEntry,
   closeOpenEntriesBeforeWake,
+  formatMinutesCompact,
   generateLedgerId,
   getActiveLedgerCategories,
   getLeisureCategoryId,
@@ -50,16 +51,23 @@ import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { useTimerStore, type TimerMode } from './hooks/useTimerStore';
 import {
   computeSpanFocusMinutes,
+  DEFAULT_LONG_TIMER_AUTO_PAUSE_MINUTES,
   getStopwatchElapsedMs,
-  LONG_TIMER_AUTO_PAUSE_MS,
+  getStopwatchUncommittedMs,
   planCountdownPause,
   planCountdownResume,
   planCountdownToStopwatch,
   planStopwatchPause,
+  planStopwatchRestEnd,
   planStopwatchResume,
   planStopwatchStop,
   planStopwatchToCountdown,
+  planTrimmedLongTimerStop,
   remainingMsToDisplaySeconds,
+  resolveLongTimerAutoPauseMs,
+  shouldTriggerLongTimerWarning,
+  shouldTriggerStopwatchRestReminder,
+  type LongTimerTailMode,
 } from './lib/timerMath';
 import { resolveAutoSyncMode } from './utils/syncMode';
 import { renderAvatar } from './components/guild/avatarUtils';
@@ -255,6 +263,14 @@ function App() {
   const [restDuration, setRestDuration] = useState(() => parseInt(localStorage.getItem('timer_restDuration') || '5', 10));
   const [enableRest, setEnableRest] = useState(() => localStorage.getItem('timer_enableRest') === 'true');
   const [flexibleRest, setFlexibleRest] = useState(() => localStorage.getItem('timer_flexibleRest') === 'true');
+  const [stopwatchRestReminderEnabled, setStopwatchRestReminderEnabled] = useState(
+    () => localStorage.getItem('timer_stopwatchRestReminderEnabled') === 'true'
+  );
+  const [stopwatchRestReminderMinutes, setStopwatchRestReminderMinutes] = useState(() => {
+    const parsed = parseInt(localStorage.getItem('timer_stopwatchRestReminderMinutes') || '5', 10);
+    return Number.isFinite(parsed) && parsed >= 1 && parsed <= 120 ? parsed : 5;
+  });
+  const stopwatchRestReminderFiredRef = useRef<number | null>(null);
   const [isRestOvertime, setIsRestOvertime] = useState(
     () => localStorage.getItem('timer_isRestOvertime') === 'true' && localStorage.getItem('timer_isResting') === 'true'
   );
@@ -286,6 +302,7 @@ function App() {
   const flexibleRestActionLockRef = useRef(false);
   const prevRestOvertimeRef = useRef(isRestOvertime);
   const restStartedAtRef = useRef<number | null>(readStoredRestStartedAt());
+  const [restStartedAtMs, setRestStartedAtMs] = useState<number | null>(() => readStoredRestStartedAt());
   const prevIsRestingRef = useRef(isResting);
 
   const [pipVictorySummary, setPipVictorySummary] = useState<{ xp: number, coins: number, ts: number } | null>(null);
@@ -314,6 +331,8 @@ function App() {
     localStorage.setItem('timer_loopCount', loopCount.toString());
     localStorage.setItem('timer_isResting', isResting.toString());
     localStorage.setItem('timer_flexibleRest', flexibleRest.toString());
+    localStorage.setItem('timer_stopwatchRestReminderEnabled', stopwatchRestReminderEnabled.toString());
+    localStorage.setItem('timer_stopwatchRestReminderMinutes', stopwatchRestReminderMinutes.toString());
     localStorage.setItem('timer_duration', duration.toString());
     localStorage.setItem('timer_isActive', isTimerActive.toString());
     const overtimePersisted = isRestOvertime && isResting;
@@ -329,7 +348,7 @@ function App() {
       localStorage.removeItem('timer_endTime');
     }
     localStorage.setItem('timer_presets', JSON.stringify(timerPresets));
-  }, [focusDuration, restDuration, enableRest, flexibleRest, isLooping, loopTarget, loopCount, isResting, isRestOvertime, restOvertimeStartMs, duration, isTimerActive, timerEndTime, timerPresets]);
+  }, [focusDuration, restDuration, enableRest, flexibleRest, stopwatchRestReminderEnabled, stopwatchRestReminderMinutes, isLooping, loopTarget, loopCount, isResting, isRestOvertime, restOvertimeStartMs, duration, isTimerActive, timerEndTime, timerPresets]);
 
   const addTimerPreset = (focus: number, rest: number) => {
     if (!timerPresets.find(p => p.focus === focus && p.rest === rest)) {
@@ -611,6 +630,8 @@ function App() {
     bulkCreateSessions,
     bulkDeleteSessions,
     bulkUpdateSessions,
+    replaceLedgerEntriesWithoutSessionSync,
+    restoreLedgerUndoSnapshot,
     repairStreak,
     selectReward,
     resetLootPool,
@@ -765,11 +786,16 @@ function App() {
   const prevTimerRunStartRef = useRef<number | null>(timerRunStartTime);
   const [longTimerPausePrompt, setLongTimerPausePrompt] = useState<{
     mode: 'stopwatch' | 'countdown';
+    activityLabel?: string;
+    limitMinutes: number;
+    segmentStartMs: number;
+    pausedAtMs: number;
     elapsedMs: number;
   } | null>(null);
   const longTimerBaselineRef = useRef(0);
   const longTimerModeRef = useRef<'stopwatch' | 'countdown' | null>(null);
   const longTimerPromptOpenRef = useRef(false);
+  const longTimerWarningBaselineRef = useRef<number | null>(null);
 
   const { punchIn, switchLocation, closeTimedOutSession, updateIntervalEndTime } = useWorkstation({
     state,
@@ -1011,19 +1037,46 @@ function App() {
   const lastSyncTimeRef = React.useRef<number>(Date.now());
   const prevSyncDataRef = React.useRef<string>("");
 
-  React.useEffect(() => {
-    const stripVolatile = (s: typeof state) => {
+  const dirtyCheckTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestDirtyInputsRef = React.useRef({
+    state,
+    dungeons,
+    majorDungeons,
+    syncToCloud,
+    isInitialSyncCheckDone,
+    autoSyncMode,
+  });
+  latestDirtyInputsRef.current = {
+    state,
+    dungeons,
+    majorDungeons,
+    syncToCloud,
+    isInitialSyncCheckDone,
+    autoSyncMode,
+  };
+
+  const evaluateDirtyCheck = React.useCallback((flushOnly = false) => {
+    const {
+      state: curState,
+      dungeons: curDungeons,
+      majorDungeons: curMajorDungeons,
+      syncToCloud: curSyncToCloud,
+      isInitialSyncCheckDone: curInitialDone,
+      autoSyncMode: curAutoSyncMode,
+    } = latestDirtyInputsRef.current;
+
+    const stripVolatile = (s: typeof curState) => {
       // Model keys are stripped for the same reason the session token is: they
       // are credentials for an outside account and never get uploaded, so a
       // change to one must not read as "the save is out of date".
       const { lastUpdated, syncHistory, pushSubscription, account, sageApiKey, sageModels, ...rest } = s as any;
       return rest;
     };
-    
+
     const currentData = JSON.stringify({
-      state: stripVolatile(state),
-      dungeons,
-      majorDungeons
+      state: stripVolatile(curState),
+      dungeons: curDungeons,
+      majorDungeons: curMajorDungeons,
     });
 
     if (isInitialMount.current) {
@@ -1035,12 +1088,21 @@ function App() {
     if (prevSyncDataRef.current !== currentData) {
       prevSyncDataRef.current = currentData;
       localDirtyAtRef.current = Date.now();
-      
+
+      try {
+        localStorage.setItem('scholars_dungeon_unsynced', 'true');
+      } catch {}
+      if (flushOnly) return;
+
       setHasUnsyncedChanges(true);
 
-      const isCloudSyncConfigured = !!state.account?.token || !!state.secretCode || state.syncProvider === 'WebDAV' || state.syncProvider === 'Google Drive';
+      const isCloudSyncConfigured =
+        !!curState.account?.token ||
+        !!curState.secretCode ||
+        curState.syncProvider === 'WebDAV' ||
+        curState.syncProvider === 'Google Drive';
 
-      if (!isCloudSyncConfigured || autoSyncMode === 'manual' || !isInitialSyncCheckDone) {
+      if (!isCloudSyncConfigured || curAutoSyncMode === 'manual' || !curInitialDone) {
         return; // Don't auto-upload yet, but dirty state is saved
       }
 
@@ -1049,32 +1111,68 @@ function App() {
         syncTimeoutRef.current = null;
       }
 
-      const syncOptions = { 
+      const syncOptions = {
         localDirtyAt: localDirtyAtRef.current,
         onSuccess: () => {
           setHasUnsyncedChanges(false);
           localDirtyAtRef.current = 0;
-        }
+        },
       };
 
-      if (autoSyncMode === 'debounce') {
-        const delay = (state.autoSyncDebounceSeconds || 10) * 1000;
+      if (curAutoSyncMode === 'debounce') {
+        const delay = (curState.autoSyncDebounceSeconds || 10) * 1000;
         syncTimeoutRef.current = setTimeout(() => {
-          syncToCloud(false, undefined, 'Immediate', syncOptions);
+          curSyncToCloud(false, undefined, 'Immediate', syncOptions);
           lastSyncTimeRef.current = Date.now();
         }, delay);
-      } else if (autoSyncMode === 'interval') {
-        const interval = (state.autoSyncIntervalMinutes || 1) * 60 * 1000;
+      } else if (curAutoSyncMode === 'interval') {
+        const interval = (curState.autoSyncIntervalMinutes || 1) * 60 * 1000;
         const timeSinceLastSync = Date.now() - lastSyncTimeRef.current;
         const timeToNextSync = Math.max(0, interval - timeSinceLastSync);
-        
+
         syncTimeoutRef.current = setTimeout(() => {
-          syncToCloud(false, undefined, 'Interval polling', syncOptions);
+          curSyncToCloud(false, undefined, 'Interval polling', syncOptions);
           lastSyncTimeRef.current = Date.now();
         }, timeToNextSync);
       }
     }
-  }, [state, dungeons, majorDungeons, syncToCloud, isInitialSyncCheckDone]);
+  }, []);
+
+  React.useEffect(() => {
+    if (isInitialMount.current) {
+      evaluateDirtyCheck(false);
+      return;
+    }
+    if (dirtyCheckTimerRef.current) {
+      clearTimeout(dirtyCheckTimerRef.current);
+    }
+    dirtyCheckTimerRef.current = setTimeout(() => {
+      dirtyCheckTimerRef.current = null;
+      evaluateDirtyCheck(false);
+    }, 600);
+    return () => {
+      if (dirtyCheckTimerRef.current) {
+        clearTimeout(dirtyCheckTimerRef.current);
+        dirtyCheckTimerRef.current = null;
+      }
+    };
+  }, [state, dungeons, majorDungeons, syncToCloud, isInitialSyncCheckDone, evaluateDirtyCheck]);
+
+  React.useEffect(() => {
+    const flushDirtyOnExit = () => {
+      if (dirtyCheckTimerRef.current) {
+        clearTimeout(dirtyCheckTimerRef.current);
+        dirtyCheckTimerRef.current = null;
+        evaluateDirtyCheck(true);
+      }
+    };
+    window.addEventListener('pagehide', flushDirtyOnExit);
+    window.addEventListener('beforeunload', flushDirtyOnExit);
+    return () => {
+      window.removeEventListener('pagehide', flushDirtyOnExit);
+      window.removeEventListener('beforeunload', flushDirtyOnExit);
+    };
+  }, [evaluateDirtyCheck]);
 
   // If initial check completes and we have unsynced changes, run auto-sync
   React.useEffect(() => {
@@ -1967,12 +2065,14 @@ function App() {
   useEffect(() => {
     const persistStart = (ms: number) => {
       restStartedAtRef.current = ms;
+      setRestStartedAtMs(ms);
       try {
         localStorage.setItem(REST_STARTED_AT_KEY, String(ms));
       } catch {}
     };
     const clearStart = () => {
       restStartedAtRef.current = null;
+      setRestStartedAtMs(null);
       try {
         localStorage.removeItem(REST_STARTED_AT_KEY);
       } catch {}
@@ -2023,6 +2123,7 @@ function App() {
     const fire = () => {
       if (restStartedAtRef.current === null) return;
       restStartedAtRef.current = null;
+      setRestStartedAtMs(null);
       try {
         localStorage.removeItem(REST_STARTED_AT_KEY);
       } catch {}
@@ -2186,6 +2287,8 @@ function App() {
       setIsResting(false);
       setIsRestOvertime(false);
       setRestOvertimeStartMs(null);
+    } else if (isLooping && loopTarget > 0 && loopCount >= loopTarget) {
+      setLoopCount(0);
     }
     // Ensure Countdown is never left running concurrently
     if (countdownActiveRef.current || store.pausedAt !== null) {
@@ -2213,7 +2316,7 @@ function App() {
       uncommittedMs: 0,
     });
     store.setRunStartTime(nowMs);
-  }, [focusDuration, isResting, isRestOvertime]);
+  }, [focusDuration, isResting, isRestOvertime, isLooping, loopTarget, loopCount]);
 
   const handlePauseStopwatch = useCallback(() => {
     const store = useTimerStore.getState();
@@ -2455,7 +2558,7 @@ function App() {
       const notes = store.sessionNotes;
       const focusMins = computeSpanFocusMinutes(startMs, endMs, 1);
       const dungeonId = state.currentDungeonId || null;
-      const settlementDate = getSettlementDay(new Date(endMs), state.timeSettings);
+      const settlementDate = getSettlementDay(new Date(startMs), state.timeSettings);
       const sessionDistractions = {
         internal: store.distractions.internal || 0,
         external: store.distractions.external || 0,
@@ -2850,6 +2953,7 @@ function App() {
     store.setPauseReason('');
     store.setRunStartTime(null);
     store._setDistractions({ internal: 0, external: 0, unavoidable: 0 });
+    setLoopCount(0);
   }, []);
 
   const handleStopwatchRestEnd = useCallback(() => {
@@ -2859,6 +2963,13 @@ function App() {
     stopwatchRestTransitionLockRef.current = true;
     flexibleRestActionLockRef.current = false;
     const nowMs = Date.now();
+    const restPlan = planStopwatchRestEnd({
+      isLooping,
+      loopTarget,
+      loopCount,
+    });
+    setLoopCount(restPlan.nextLoopCount);
+
     countdownActiveRef.current = false;
     countdownEndTimeRef.current = null;
     setIsTimerActive(false);
@@ -2869,46 +2980,186 @@ function App() {
     setDuration(focusDuration);
     store.setTimeLeft(focusDuration * 60);
     store.setRemainingMs(null);
-    store.setRunStartTime(null);
     store.setPausedAt(null);
     store.setStudyNote('');
     store.setPauseReason('');
     store.setTimerMode('stopwatch');
-    store.patchStopwatch({
-      isRunning: true,
-      isPaused: false,
-      segmentStartMs: nowMs,
-      pauseStartMs: null,
-      pauseEvent: '',
-      accumulatedSec: 0,
-      accumulatedMs: 0,
-      uncommittedMs: 0,
-    });
-    store.setRunStartTime(nowMs);
-  }, [focusDuration]);
 
-  // Pause a focused timer once it reaches 4 active hours and ask whether to continue.
+    if (restPlan.shouldStartNextStopwatch) {
+      store.patchStopwatch({
+        isRunning: true,
+        isPaused: false,
+        segmentStartMs: nowMs,
+        pauseStartMs: null,
+        pauseEvent: '',
+        accumulatedSec: 0,
+        accumulatedMs: 0,
+        uncommittedMs: 0,
+      });
+      store.setRunStartTime(nowMs);
+    } else {
+      store.patchStopwatch({
+        isRunning: false,
+        isPaused: false,
+        segmentStartMs: null,
+        pauseStartMs: null,
+        pauseEvent: '',
+        accumulatedSec: 0,
+        accumulatedMs: 0,
+        uncommittedMs: 0,
+      });
+      store.setRunStartTime(null);
+    }
+  }, [focusDuration, isLooping, loopTarget, loopCount]);
+
+  const longTimerAutoPauseMs = resolveLongTimerAutoPauseMs(state.longTimerAutoPauseMinutes);
+  const longTimerAutoPauseMinutes =
+    longTimerAutoPauseMs !== null
+      ? Math.round(longTimerAutoPauseMs / 60_000)
+      : DEFAULT_LONG_TIMER_AUTO_PAUSE_MINUTES;
+  const longTimerCheckInAlert = state.longTimerCheckInAlert !== false;
+
+  const notifyLongTimerEvent = useCallback(
+    (title: string, body: string, tag: string) => {
+      if (!longTimerCheckInAlert) return;
+      playSound('calculate', state.soundVolume ?? 0.5, state.soundEnabled !== false);
+      try {
+        if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+        const options = {
+          body,
+          icon: '/pwa-icon.svg',
+          tag,
+          renotify: true,
+        };
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.ready
+            .then((reg) => reg.showNotification(title, options))
+            .catch(() => {
+              try {
+                new Notification(title, options);
+              } catch {}
+            });
+        } else {
+          new Notification(title, options);
+        }
+      } catch {}
+    },
+    [longTimerCheckInAlert, state.soundEnabled, state.soundVolume]
+  );
+
+  // Soft reminder during Stopwatch Rest: plays a gentle alert once target minutes are reached
+  // while keeping Stopwatch Rest counting up uninterrupted.
   useEffect(() => {
+    if (!isResting || !isRestOvertime || restOvertimeStartMs === null) {
+      stopwatchRestReminderFiredRef.current = null;
+      return;
+    }
+    if (!stopwatchRestReminderEnabled) return;
+
+    const checkReminder = () => {
+      const isStopwatchRest = useTimerStore.getState().timerMode === 'stopwatch' && isResting && isRestOvertime;
+      if (
+        !shouldTriggerStopwatchRestReminder({
+          isStopwatchRest,
+          reminderEnabled: stopwatchRestReminderEnabled,
+          reminderMinutes: stopwatchRestReminderMinutes,
+          restStartMs: restOvertimeStartMs,
+          nowMs: Date.now(),
+          alreadyNotified: stopwatchRestReminderFiredRef.current === restOvertimeStartMs,
+        })
+      ) {
+        return;
+      }
+      stopwatchRestReminderFiredRef.current = restOvertimeStartMs;
+      playSound('success', state.soundVolume ?? 0.5, state.soundEnabled !== false);
+      try {
+        if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+        const willContinue = planStopwatchRestEnd({ isLooping, loopTarget, loopCount }).shouldStartNextStopwatch;
+        const title = `Rest Reminder (${stopwatchRestReminderMinutes}m)`;
+        const body = willContinue
+          ? 'Time to start your next task whenever you are ready. Rest keeps counting.'
+          : 'Rest target reached. Finish Rest whenever you are ready.';
+        const options = {
+          body,
+          icon: '/pwa-icon.svg',
+          tag: 'stopwatch_rest_reminder',
+          renotify: true,
+        };
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.ready
+            .then((reg) => reg.showNotification(title, options))
+            .catch(() => {
+              try {
+                new Notification(title, options);
+              } catch {}
+            });
+        } else {
+          new Notification(title, options);
+        }
+      } catch {}
+    };
+
+    checkReminder();
+    const id = window.setInterval(checkReminder, 1000);
+    return () => window.clearInterval(id);
+  }, [
+    isResting,
+    isRestOvertime,
+    restOvertimeStartMs,
+    stopwatchRestReminderEnabled,
+    stopwatchRestReminderMinutes,
+    state.soundEnabled,
+    state.soundVolume,
+    isLooping,
+    loopTarget,
+    loopCount,
+  ]);
+
+  // Pause a focused timer once it reaches the configured safety limit,
+  // fire a gentle 10-minute pre-pause reminder when enabled, and offer trim recovery.
+  useEffect(() => {
+    if (longTimerAutoPauseMs === null) return;
     const stopwatchActive = isStopwatchRunning && !isStopwatchPaused && !isResting;
     const countdownActive =
-      isTimerActive && !isResting && focusDuration * 60_000 > LONG_TIMER_AUTO_PAUSE_MS;
+      isTimerActive && !isResting && focusDuration * 60_000 > longTimerAutoPauseMs;
     if (!stopwatchActive && !countdownActive) return;
 
     const mode: 'stopwatch' | 'countdown' = stopwatchActive ? 'stopwatch' : 'countdown';
     if (longTimerModeRef.current !== mode) {
       longTimerModeRef.current = mode;
       longTimerBaselineRef.current = 0;
+      longTimerWarningBaselineRef.current = null;
     }
+
+    const resolveActivityLabel = (): string => {
+      const store = useTimerStore.getState();
+      if (mode === 'stopwatch') {
+        const expId = store.stopwatch.expeditionId;
+        const bound =
+          (expId && (dungeons.find((d) => d.id === expId) || majorDungeons.find((m) => m.id === expId))) ||
+          null;
+        return bound?.name || store.stopwatch.event.trim() || 'Stopwatch';
+      }
+      const expId = state.currentDungeonId;
+      const bound =
+        (expId && (dungeons.find((d) => d.id === expId) || majorDungeons.find((m) => m.id === expId))) ||
+        null;
+      return bound?.name || store.studyNote.trim() || 'Focus timer';
+    };
 
     const checkLongTimer = () => {
       if (longTimerPromptOpenRef.current) return;
       const now = Date.now();
       let elapsedMs = 0;
+      let segmentStartMs = now;
 
       if (mode === 'stopwatch') {
         const sw = useTimerStore.getState().stopwatch;
         if (!sw.isRunning || sw.isPaused) return;
         elapsedMs = getStopwatchElapsedMs(sw, now);
+        const uncommittedMs = getStopwatchUncommittedMs(sw, now);
+        segmentStartMs =
+          uncommittedMs > 0 ? now - uncommittedMs : (sw.segmentStartMs ?? now - elapsedMs);
       } else {
         const store = useTimerStore.getState();
         const targetMs = Math.max(1, focusDuration) * 60_000;
@@ -2917,34 +3168,87 @@ function App() {
             ? Math.max(0, timerEndTime - now)
             : Math.max(0, store.timeLeft * 1000);
         elapsedMs = Math.max(0, targetMs - remainingMs);
+        segmentStartMs =
+          store.runStartTime !== null && Number.isFinite(store.runStartTime)
+            ? store.runStartTime
+            : now - elapsedMs;
       }
 
       if (elapsedMs + 1500 < longTimerBaselineRef.current) {
         longTimerBaselineRef.current = 0;
+        longTimerWarningBaselineRef.current = null;
       }
-      if (elapsedMs - longTimerBaselineRef.current < LONG_TIMER_AUTO_PAUSE_MS) return;
 
+      const sinceBaselineMs = elapsedMs - longTimerBaselineRef.current;
+
+      // 10-minute pre-pause check-in nudge (strictly before auto-pause triggers)
+      if (
+        shouldTriggerLongTimerWarning({ sinceBaselineMs, limitMs: longTimerAutoPauseMs }) &&
+        longTimerWarningBaselineRef.current !== longTimerBaselineRef.current
+      ) {
+        longTimerWarningBaselineRef.current = longTimerBaselineRef.current;
+        const remainingMin = Math.max(1, Math.ceil((longTimerAutoPauseMs - sinceBaselineMs) / 60_000));
+        const elapsedMin = Math.max(1, Math.round(elapsedMs / 60_000));
+        const label = resolveActivityLabel();
+        notifyLongTimerEvent(
+          'Still focusing?',
+          `${label} has been running for ${formatMinutesCompact(elapsedMin)} — auto-pauses in ${remainingMin}m.`,
+          'long_timer_warning'
+        );
+      }
+
+      if (sinceBaselineMs < longTimerAutoPauseMs) return;
+
+      const label = resolveActivityLabel();
       longTimerPromptOpenRef.current = true;
-      setLongTimerPausePrompt({ mode, elapsedMs });
+      setLongTimerPausePrompt({
+        mode,
+        activityLabel: label,
+        limitMinutes: longTimerAutoPauseMinutes,
+        segmentStartMs,
+        pausedAtMs: now,
+        elapsedMs,
+      });
       if (mode === 'stopwatch') {
         handlePauseStopwatch();
       } else {
         toggleTimerPip();
       }
+      notifyLongTimerEvent(
+        'Timer Auto-Paused',
+        `${label} reached your ${formatMinutesCompact(longTimerAutoPauseMinutes)} safety limit and paused. Open the app to continue or trim.`,
+        'long_timer_paused'
+      );
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        checkLongTimer();
+      }
     };
 
     checkLongTimer();
     const interval = window.setInterval(checkLongTimer, 500);
-    return () => window.clearInterval(interval);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, [
+    longTimerAutoPauseMs,
+    longTimerAutoPauseMinutes,
     isTimerActive,
     isResting,
     isStopwatchRunning,
     isStopwatchPaused,
     timerEndTime,
     focusDuration,
+    dungeons,
+    majorDungeons,
+    state.currentDungeonId,
     handlePauseStopwatch,
     toggleTimerPip,
+    notifyLongTimerEvent,
   ]);
 
   useEffect(() => {
@@ -2970,6 +3274,7 @@ function App() {
     const prompt = longTimerPausePrompt;
     if (!prompt) return;
     longTimerPromptOpenRef.current = false;
+    longTimerWarningBaselineRef.current = null;
     const now = Date.now();
 
     if (prompt.mode === 'stopwatch') {
@@ -2997,6 +3302,7 @@ function App() {
     const prompt = longTimerPausePrompt;
     if (!prompt) return;
     longTimerPromptOpenRef.current = false;
+    longTimerWarningBaselineRef.current = null;
     const now = Date.now();
 
     if (prompt.mode === 'stopwatch') {
@@ -3016,6 +3322,134 @@ function App() {
 
     setLongTimerPausePrompt(null);
   }, [longTimerPausePrompt, focusDuration]);
+
+  const handleLongTimerTrimAndFinish = useCallback(
+    (trimmedEndMs: number, tailMode: LongTimerTailMode) => {
+      const prompt = longTimerPausePrompt;
+      if (!prompt) return;
+      longTimerPromptOpenRef.current = false;
+      longTimerBaselineRef.current = 0;
+      longTimerWarningBaselineRef.current = null;
+      setLongTimerPausePrompt(null);
+
+      const plan = planTrimmedLongTimerStop({
+        startMs: prompt.segmentStartMs,
+        pausedAtMs: prompt.pausedAtMs,
+        trimmedEndMs,
+        tailMode,
+      });
+
+      const store = useTimerStore.getState();
+
+      if (prompt.mode === 'stopwatch') {
+        // Mark stopwatch idle first so nothing can double-commit.
+        store.patchStopwatch({
+          isRunning: false,
+          isPaused: false,
+          segmentStartMs: null,
+          pauseStartMs: null,
+          pauseEvent: '',
+          accumulatedSec: 0,
+          accumulatedMs: 0,
+          uncommittedMs: 0,
+        });
+        store.setRunStartTime(null);
+        store.setPauseReason('');
+
+        if (plan.focusSpan) {
+          commitStopwatchSpan(plan.focusSpan.startMs, plan.focusSpan.endMs);
+        } else {
+          store._setDistractions({ internal: 0, external: 0, unavoidable: 0 });
+        }
+        store.clearSessionNotes();
+      } else {
+        if (plan.focusSpan) {
+          const settlementDate = getSettlementDay(
+            new Date(plan.focusSpan.startMs),
+            state.timeSettings
+          );
+          const sessionDistractions = {
+            internal: store.distractions.internal || 0,
+            external: store.distractions.external || 0,
+            unavoidable: store.distractions.unavoidable || 0,
+          };
+          store._setDistractions({ internal: 0, external: 0, unavoidable: 0 });
+          const taskBoundLocation = getEffectiveDungeonLocation(
+            state.currentDungeonId,
+            dungeons,
+            majorDungeons
+          );
+          const resolvedLocation =
+            state.activeWorkstationSession?.location?.trim() ||
+            taskBoundLocation ||
+            getEffectiveTimerLocation(state, taskBoundLocation, new Date(plan.focusSpan.endMs)) ||
+            undefined;
+          const noteText = store.studyNote.trim() || undefined;
+          const sess = completeSession(
+            state.currentDungeonId,
+            plan.focusSpan.focusMinutes,
+            plan.focusSpan.focusMinutes,
+            0,
+            plan.focusSpan.endMs,
+            sessionDistractions,
+            settlementDate,
+            plan.focusSpan.startMs,
+            resolvedLocation,
+            noteText
+          );
+          if (sess) {
+            logCountdownSessionToLedger(sess);
+          }
+        }
+        resetTimerPip();
+        store.clearSessionNotes();
+      }
+
+      if (plan.tailSpan) {
+        if (plan.tailMode === 'rest') {
+          appendLedgerSegment({
+            startMs: plan.tailSpan.startMs,
+            endMs: plan.tailSpan.endMs,
+            event: 'Rest',
+            categoryId: getLeisureCategoryId(ledgerCategories),
+            source: 'rest',
+          });
+        } else if (plan.tailMode === 'pause') {
+          logLedgerPauseSegment(plan.tailSpan.startMs, plan.tailSpan.endMs, 'Unattended');
+        }
+      }
+    },
+    [
+      longTimerPausePrompt,
+      commitStopwatchSpan,
+      state,
+      dungeons,
+      majorDungeons,
+      completeSession,
+      logCountdownSessionToLedger,
+      resetTimerPip,
+      appendLedgerSegment,
+      ledgerCategories,
+      logLedgerPauseSegment,
+    ]
+  );
+
+  const handleLongTimerDiscard = useCallback(() => {
+    const prompt = longTimerPausePrompt;
+    if (!prompt) return;
+    longTimerPromptOpenRef.current = false;
+    longTimerBaselineRef.current = 0;
+    longTimerWarningBaselineRef.current = null;
+    setLongTimerPausePrompt(null);
+
+    const store = useTimerStore.getState();
+    if (prompt.mode === 'stopwatch') {
+      handleResetStopwatch();
+    } else {
+      resetTimerPip();
+    }
+    store.clearSessionNotes();
+  }, [longTimerPausePrompt, handleResetStopwatch, resetTimerPip]);
 
   const handleCreateTag = useCallback(
     (name: string, color: TagColor, categoryId?: string | null): Tag | null => {
@@ -3303,6 +3737,10 @@ function App() {
                   onResumeStopwatch={handleResumeStopwatch}
                   onStopStopwatch={handleStopStopwatch}
                   onStopwatchRestEnd={handleStopwatchRestEnd}
+                  willStopwatchRestContinue={
+                    planStopwatchRestEnd({ isLooping, loopTarget, loopCount })
+                      .shouldStartNextStopwatch
+                  }
                   onToggleCountdown={toggleTimerPip}
                   onResetCountdown={resetTimerPip}
                   onSwitchTimerMode={handleSwitchTimerMode}
@@ -3470,7 +3908,7 @@ function App() {
         </header>
         )}
 
-        <div className={cn("relative max-w-[1600px] mx-auto w-full flex-grow flex flex-col min-h-0 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]", isFullscreenExplore ? "h-[100dvh] justify-center"
+        <div className={cn("relative mx-auto w-full flex-grow flex flex-col min-h-0 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]", activeTab === 'ledger' ? "max-w-none" : "max-w-[1600px]", isFullscreenExplore ? "h-[100dvh] justify-center"
           : isFullPageTab ? "h-[100dvh] pb-0 md:pb-0"
           : "pb-[calc(7.5rem+env(safe-area-inset-bottom))] md:pb-8")}>
           <ErrorBoundary key={activeTab} label="This page" onReset={() => setActiveTab('dashboard')}>
@@ -3576,6 +4014,10 @@ function App() {
                  setEnableRest={setEnableRest}
                  flexibleRest={flexibleRest}
                  setFlexibleRest={setFlexibleRest}
+                 stopwatchRestReminderEnabled={stopwatchRestReminderEnabled}
+                 setStopwatchRestReminderEnabled={setStopwatchRestReminderEnabled}
+                 stopwatchRestReminderMinutes={stopwatchRestReminderMinutes}
+                 setStopwatchRestReminderMinutes={setStopwatchRestReminderMinutes}
                  isRestOvertime={isRestOvertime}
                  restOvertimeStartMs={restOvertimeStartMs}
                  onClearRestOvertime={clearRestOvertime}
@@ -3644,8 +4086,20 @@ function App() {
                 majorDungeons={majorDungeons}
                 setDungeons={setDungeons}
                 setMajorDungeons={setMajorDungeons}
-                onUpdateSession={updateSession}
-                onDeleteSessions={(sessionIds) => bulkDeleteSessions({ sessionIds })}
+                isTimerActive={isTimerActive}
+                isResting={isResting}
+                isRestOvertime={isRestOvertime}
+                activeRestStartMs={restStartedAtMs}
+                willStopwatchRestContinue={
+                  planStopwatchRestEnd({ isLooping, loopTarget, loopCount }).shouldStartNextStopwatch
+                }
+                onPauseStopwatch={handlePauseStopwatch}
+                onResumeStopwatch={handleResumeStopwatch}
+                onStopStopwatch={handleStopStopwatch}
+                onStopwatchRestEnd={handleStopwatchRestEnd}
+                onToggleCountdown={toggleTimerPip}
+                onImportLedgerEntries={replaceLedgerEntriesWithoutSessionSync}
+                onRestoreUndoSnapshot={restoreLedgerUndoSnapshot}
                 onResumeEntry={(entry) => {
                   handleSwitchStopwatch({
                     event: entry.event,
@@ -4100,8 +4554,15 @@ function App() {
       {longTimerPausePrompt && (
         <LongTimerPauseModal
           mode={longTimerPausePrompt.mode}
+          activityLabel={longTimerPausePrompt.activityLabel}
+          limitMinutes={longTimerPausePrompt.limitMinutes}
+          segmentStartMs={longTimerPausePrompt.segmentStartMs}
+          pausedAtMs={longTimerPausePrompt.pausedAtMs}
+          elapsedMs={longTimerPausePrompt.elapsedMs}
           onContinue={handleLongTimerContinue}
           onKeepPaused={handleLongTimerKeepPaused}
+          onTrimAndFinish={handleLongTimerTrimAndFinish}
+          onDiscard={handleLongTimerDiscard}
         />
       )}
 

@@ -22,9 +22,11 @@ import {
   sanitizeInventory,
 } from '../lib/migrations';
 import { getEffectiveDungeonTagIds, canMoveSubDungeonToParent } from '../lib/tags';
-import { buildInitialLedgerDefaults, getActiveLedgerCategories } from '../lib/ledgerUtils';
+import { buildInitialLedgerDefaults, generateLedgerId, getActiveLedgerCategories, sortLedgerEntries } from '../lib/ledgerUtils';
 import { migrateLedgerSettlement, reconcileLedgerSettlement } from '../lib/ledgerRewards';
 import {
+  buildLedgerEntryFromSession,
+  planLedgerToSessionSync,
   removeLinkedLedgerEntries,
   syncLedgerEntryFromSessionChange,
   type SessionLedgerSyncContext,
@@ -1074,7 +1076,13 @@ export function useGameState() {
 
   const stateRef = useRef(state);
   stateRef.current = state;
+  const dungeonsRef = useRef(dungeons);
+  dungeonsRef.current = dungeons;
+  const majorDungeonsRef = useRef(majorDungeons);
+  majorDungeonsRef.current = majorDungeons;
   const prevLedgerEntriesForSettlementRef = useRef<LedgerEntry[] | null>(null);
+  const prevLedgerEntriesForSessionSyncRef = useRef<LedgerEntry[] | null>(null);
+  const suppressLedgerSessionSyncForRef = useRef<LedgerEntry[] | null>(null);
 
   // Keep Expedition-bound Ledger rewards in sync whenever an entry is bound,
   // unbound, resized, split or deleted. Unrelated edits keep the settled
@@ -1998,7 +2006,8 @@ export function useGameState() {
     const updatedSession: StudySession = { ...session, ...normalizedUpdates };
     if (
       normalizedUpdates.dungeonId !== undefined &&
-      normalizedUpdates.dungeonId !== session.dungeonId
+      normalizedUpdates.dungeonId !== session.dungeonId &&
+      normalizedUpdates.tags === undefined
     ) {
       updatedSession.tags = getEffectiveDungeonTagIds(
         updatedSession.dungeonId || 'free_study',
@@ -2020,7 +2029,11 @@ export function useGameState() {
     const newEndTime = getSessionEndTime(updatedSession);
     const oldSessionDay = getSettlementDay(new Date(oldEndTime), state.timeSettings);
     const newSessionDay = getSettlementDay(new Date(newEndTime), state.timeSettings);
-    if ((normalizedUpdates.endTime !== undefined || normalizedUpdates.timestamp !== undefined) && oldSessionDay !== newSessionDay) {
+    if (
+      normalizedUpdates.assignedDateStr === undefined &&
+      (normalizedUpdates.endTime !== undefined || normalizedUpdates.timestamp !== undefined) &&
+      oldSessionDay !== newSessionDay
+    ) {
       updatedSession.assignedDateStr = newSessionDay;
     }
 
@@ -2736,13 +2749,15 @@ export function useGameState() {
         ? startDate.toISOString()
         : inferSessionStartTime(endIso, focus, duration);
 
-      let localEnd = new Date(safeEndDate);
+      let settlementAnchor = hasValidSpan ? new Date(startDate) : new Date(safeEndDate);
       if (state.timezone) {
         try {
-          localEnd = new Date(safeEndDate.toLocaleString('en-US', { timeZone: state.timezone }));
+          settlementAnchor = new Date(
+            settlementAnchor.toLocaleString('en-US', { timeZone: state.timezone })
+          );
         } catch {}
       }
-      const assignedDateStr = getSettlementDay(localEnd, state.timeSettings);
+      const assignedDateStr = getSettlementDay(settlementAnchor, state.timeSettings);
       const addedProgress = Math.max(1, focus || duration);
 
       let coinsEarned = 0;
@@ -2849,9 +2864,31 @@ export function useGameState() {
       const mergedHistory = [...prev.history, ...newSessions].sort(
         (a, b) => new Date(getSessionEndTime(b)).getTime() - new Date(getSessionEndTime(a)).getTime()
       );
+      const existingEntries = prev.ledgerEntries || [];
+      const existingLinkedIds = new Set(
+        existingEntries.map((e) => e.linkedSessionId).filter(Boolean)
+      );
+      const syncCtx: SessionLedgerSyncContext = {
+        dungeons,
+        majorDungeons,
+        categories: getActiveLedgerCategories(prev),
+        tags: prev.tags || [],
+        timeSettings: prev.timeSettings,
+      };
+      const addedLedgerEntries: LedgerEntry[] = [];
+      for (const session of newSessions) {
+        if (existingLinkedIds.has(session.id)) continue;
+        const entry = buildLedgerEntryFromSession(session, syncCtx, generateLedgerId);
+        if (entry) addedLedgerEntries.push(entry);
+      }
+      const nextLedgerEntries =
+        addedLedgerEntries.length > 0
+          ? sortLedgerEntries([...existingEntries, ...addedLedgerEntries])
+          : prev.ledgerEntries;
       let newState: AppState = {
         ...prev,
         history: mergedHistory,
+        ledgerEntries: nextLedgerEntries,
       };
 
       if (todayProgressToAdd > 0) {
@@ -2900,7 +2937,13 @@ export function useGameState() {
     }
   }, [state, dungeons, majorDungeons, setDungeons, getNow, addXP]);
 
-  const bulkDeleteSessions = useCallback((data: { startTime?: string; endTime?: string; sessionIds?: string[] }) => {
+  const bulkDeleteSessions = useCallback((data: {
+    startTime?: string;
+    endTime?: string;
+    sessionIds?: string[];
+    skipRewardReversal?: boolean;
+    skipDungeonTimeReversal?: boolean;
+  }) => {
     /**
      * All the arithmetic happens here, before any setter is called, and the
      * dungeon side is handed over as absolute values.
@@ -2911,14 +2954,18 @@ export function useGameState() {
      * state half had been computed — so a dungeon that had been completed by
      * one of the deleted sessions never gave its completion reward back.
      */
+    const currentState = stateRef.current;
+    const currentDungeons = dungeonsRef.current;
+    const currentMajorDungeons = majorDungeonsRef.current;
+
     let sessionsToDelete: StudySession[] = [];
     if (data.sessionIds && data.sessionIds.length > 0) {
       const idSet = new Set(data.sessionIds);
-      sessionsToDelete = state.history.filter((s) => idSet.has(s.id));
+      sessionsToDelete = currentState.history.filter((s) => idSet.has(s.id));
     } else if (data.startTime && data.endTime) {
       const start = new Date(data.startTime).getTime();
       const end = new Date(data.endTime).getTime();
-      sessionsToDelete = state.history.filter((s) => {
+      sessionsToDelete = currentState.history.filter((s) => {
         const ts = new Date(getSessionEndTime(s)).getTime();
         return ts >= start && ts <= end;
       });
@@ -2927,21 +2974,29 @@ export function useGameState() {
     if (sessionsToDelete.length === 0) return;
 
     const sessionIdsToDelete = new Set(sessionsToDelete.map((s) => s.id));
+    const skipRewardReversal = Boolean(data.skipRewardReversal);
+    const skipDungeonTimeReversal = Boolean(data.skipDungeonTimeReversal);
 
     let totalXpToReverse = 0;
     let totalCoinsToReverse = 0;
     let totalTalentPointsToReverse = 0;
 
-    const resetHour = getRoutineResetHour(state.timeSettings);
+    const resetHour = getRoutineResetHour(currentState.timeSettings);
     const dungeonTimeToReverse: Record<string, number> = {};
 
     sessionsToDelete.forEach((session) => {
-      if (session.xpEarned > 0) totalXpToReverse += session.xpEarned;
-      if (session.coinsEarned > 0) totalCoinsToReverse += session.coinsEarned;
+      if (!skipRewardReversal) {
+        if (session.xpEarned > 0) totalXpToReverse += session.xpEarned;
+        if (session.coinsEarned > 0) totalCoinsToReverse += session.coinsEarned;
+      }
 
-      if (session.dungeonId && session.dungeonId !== 'free_study') {
-        const targetDungeon = dungeons.find((d) => d.id === session.dungeonId);
-        const routineSchedule = getEffectiveRoutineSchedule(targetDungeon, dungeons, majorDungeons);
+      if (!skipDungeonTimeReversal && session.dungeonId && session.dungeonId !== 'free_study') {
+        const targetDungeon = currentDungeons.find((d) => d.id === session.dungeonId);
+        const routineSchedule = getEffectiveRoutineSchedule(
+          targetDungeon,
+          currentDungeons,
+          currentMajorDungeons
+        );
         const inPeriod = !routineSchedule || isInCurrentRoutinePeriod(routineSchedule, getSessionEndTime(session), resetHour);
         if (inPeriod) {
           const actualDuration = getSessionEffectiveMinutes(session);
@@ -2953,28 +3008,32 @@ export function useGameState() {
     const timePerRoom = getSessionUnitMinutes();
 
     const dungeonTargets = new Map<string, Dungeon>();
-    dungeons.forEach((d) => {
-      const progress = dungeonTimeToReverse[d.id];
-      if (!progress) return;
+    if (!skipDungeonTimeReversal) {
+      currentDungeons.forEach((d) => {
+        const progress = dungeonTimeToReverse[d.id];
+        if (!progress) return;
 
-      const newTotalFocusTime = Math.max(0, (d.totalFocusTime || 0) - progress);
-      let newStatus = d.status;
-      const targetMinutes = getDungeonTargetMinutes(d, timePerRoom);
+        const newTotalFocusTime = Math.max(0, (d.totalFocusTime || 0) - progress);
+        let newStatus = d.status;
+        const targetMinutes = getDungeonTargetMinutes(d, timePerRoom);
 
-      if (d.status === 'completed' && !d.isOpenEnded && newTotalFocusTime < targetMinutes) {
-        newStatus = 'active';
-        if (d.rewardXP > 0) totalXpToReverse += d.rewardXP;
-        if (d.rewardCoins > 0) totalCoinsToReverse += d.rewardCoins;
-        (d.rewards || []).forEach(r => {
-          if (!r) return; // a blank row left behind by the dungeon editor
-          if (r.type === 'xp') totalXpToReverse += (r.amount || 0);
-          if (r.type === 'coins') totalCoinsToReverse += (r.amount || 0);
-          if (r.type === 'talentPoint') totalTalentPointsToReverse += (r.amount || 0);
-        });
-      }
+        if (d.status === 'completed' && !d.isOpenEnded && newTotalFocusTime < targetMinutes) {
+          newStatus = 'active';
+          if (!skipRewardReversal) {
+            if (d.rewardXP > 0) totalXpToReverse += d.rewardXP;
+            if (d.rewardCoins > 0) totalCoinsToReverse += d.rewardCoins;
+            (d.rewards || []).forEach(r => {
+              if (!r) return; // a blank row left behind by the dungeon editor
+              if (r.type === 'xp') totalXpToReverse += (r.amount || 0);
+              if (r.type === 'coins') totalCoinsToReverse += (r.amount || 0);
+              if (r.type === 'talentPoint') totalTalentPointsToReverse += (r.amount || 0);
+            });
+          }
+        }
 
-      dungeonTargets.set(d.id, { ...d, totalFocusTime: newTotalFocusTime, status: newStatus });
-    });
+        dungeonTargets.set(d.id, { ...d, totalFocusTime: newTotalFocusTime, status: newStatus });
+      });
+    }
 
     if (dungeonTargets.size > 0) {
       setDungeons(prevDungeons => prevDungeons.map(d => dungeonTargets.get(d.id) || d));
@@ -3302,6 +3361,219 @@ export function useGameState() {
     });
   }, [state, dungeons, majorDungeons, setDungeons, getNow]);
 
+  const updateSessionRef = useRef(updateSession);
+  updateSessionRef.current = updateSession;
+  const bulkDeleteSessionsRef = useRef(bulkDeleteSessions);
+  bulkDeleteSessionsRef.current = bulkDeleteSessions;
+
+  // Global Ledger -> Session synchronization: mirrors edits, deletions,
+  // Focus->Rest/Pause mode switches, merges, and splits back to state.history
+  // regardless of which view modified state.ledgerEntries.
+  useEffect(() => {
+    const entries = state.ledgerEntries || [];
+    const prevEntries = prevLedgerEntriesForSessionSyncRef.current;
+    prevLedgerEntriesForSessionSyncRef.current = entries;
+    if (prevEntries === null) return;
+    if (suppressLedgerSessionSyncForRef.current === entries) {
+      suppressLedgerSessionSyncForRef.current = null;
+      return;
+    }
+    if (prevEntries === entries) return;
+
+    const current = stateRef.current;
+    const plan = planLedgerToSessionSync(prevEntries, entries, current.history || [], {
+      dungeons: dungeonsRef.current,
+      majorDungeons: majorDungeonsRef.current,
+      categories: getActiveLedgerCategories(current),
+      tags: current.tags || [],
+      timeSettings: current.timeSettings,
+    });
+
+    if (plan.hardDeleteSessionIds.length > 0) {
+      bulkDeleteSessionsRef.current({ sessionIds: plan.hardDeleteSessionIds });
+    }
+    if (plan.detachReverseDungeonSessionIds.length > 0) {
+      bulkDeleteSessionsRef.current({
+        sessionIds: plan.detachReverseDungeonSessionIds,
+        skipRewardReversal: true,
+      });
+    }
+    if (plan.detachKeepDungeonSessionIds.length > 0) {
+      bulkDeleteSessionsRef.current({
+        sessionIds: plan.detachKeepDungeonSessionIds,
+        skipRewardReversal: true,
+        skipDungeonTimeReversal: true,
+      });
+    }
+    plan.updatesBySession.forEach((updates, sessionId) => {
+      updateSessionRef.current(sessionId, updates);
+    });
+  }, [state.ledgerEntries]);
+
+  const replaceLedgerEntriesWithoutSessionSync = useCallback((nextEntries: LedgerEntry[]) => {
+    suppressLedgerSessionSyncForRef.current = nextEntries;
+    setState((prev) => ({
+      ...prev,
+      ledgerEntries: nextEntries,
+      lastUpdated: new Date().toISOString(),
+    }));
+  }, []);
+
+  const restoreLedgerUndoSnapshot = useCallback(
+    (prevEntries: LedgerEntry[], prevHistorySnapshot?: StudySession[]) => {
+      const current = stateRef.current;
+      const currentEntries = current.ledgerEntries || [];
+      const currentHistory = current.history || [];
+
+      const sumSettled = (list: LedgerEntry[], field: 'settledCoins' | 'settledXp') =>
+        list.reduce((sum, entry) => sum + (entry[field] || 0), 0);
+
+      const coinsDelta = sumSettled(prevEntries, 'settledCoins') - sumSettled(currentEntries, 'settledCoins');
+      const xpDelta = sumSettled(prevEntries, 'settledXp') - sumSettled(currentEntries, 'settledXp');
+
+      // Reconcile restored linked sessions and dungeon focus time if any linked sessions changed
+      const prevLinkedIds = new Set(
+        prevEntries.map((e) => e.linkedSessionId).filter((id): id is string => Boolean(id))
+      );
+      const currentById = new Map(currentHistory.map((s) => [s.id, s]));
+      const snapById = new Map((prevHistorySnapshot || []).map((s) => [s.id, s]));
+
+      const sessionsToRestore: StudySession[] = [];
+      const dungeonDeltaMinutes: Record<string, number> = {};
+      const resetHour = getRoutineResetHour(current.timeSettings);
+      const currentDungeons = dungeonsRef.current;
+      const currentMajorDungeons = majorDungeonsRef.current;
+
+      for (const linkedId of prevLinkedIds) {
+        const snapSess = snapById.get(linkedId);
+        if (!snapSess) continue;
+        const curSess = currentById.get(linkedId);
+        if (!curSess || curSess !== snapSess) {
+          sessionsToRestore.push(snapSess);
+          const oldDungeonId =
+            curSess?.dungeonId && curSess.dungeonId !== 'free_study' ? curSess.dungeonId : null;
+          const newDungeonId =
+            snapSess.dungeonId && snapSess.dungeonId !== 'free_study' ? snapSess.dungeonId : null;
+          if (oldDungeonId && curSess) {
+            const d = currentDungeons.find((x) => x.id === oldDungeonId);
+            const sched = getEffectiveRoutineSchedule(d, currentDungeons, currentMajorDungeons);
+            if (!sched || isInCurrentRoutinePeriod(sched, getSessionEndTime(curSess), resetHour)) {
+              dungeonDeltaMinutes[oldDungeonId] =
+                (dungeonDeltaMinutes[oldDungeonId] || 0) - getSessionEffectiveMinutes(curSess);
+            }
+          }
+          if (newDungeonId) {
+            const d = currentDungeons.find((x) => x.id === newDungeonId);
+            const sched = getEffectiveRoutineSchedule(d, currentDungeons, currentMajorDungeons);
+            if (!sched || isInCurrentRoutinePeriod(sched, getSessionEndTime(snapSess), resetHour)) {
+              dungeonDeltaMinutes[newDungeonId] =
+                (dungeonDeltaMinutes[newDungeonId] || 0) + getSessionEffectiveMinutes(snapSess);
+            }
+          }
+        }
+      }
+
+      if (Object.keys(dungeonDeltaMinutes).length > 0) {
+        const now = getNow();
+        const timePerRoom = getSessionUnitMinutes();
+        setDungeons((prevDungeons) =>
+          prevDungeons.map((d) => {
+            const delta = dungeonDeltaMinutes[d.id];
+            if (!delta) return d;
+            const nextTotal = Math.max(0, (d.totalFocusTime || 0) + delta);
+            const targetMinutes = getDungeonTargetMinutes(d, timePerRoom);
+            const isCompleted = !d.isOpenEnded && targetMinutes > 0 && nextTotal >= targetMinutes;
+            const nextStatus: Dungeon['status'] = isCompleted
+              ? 'completed'
+              : d.status === 'completed' && !d.isOpenEnded && nextTotal < targetMinutes
+                ? 'active'
+                : d.status;
+            return {
+              ...d,
+              totalFocusTime: nextTotal,
+              status: nextStatus,
+              completedAt: isCompleted && d.status !== 'completed' ? now.toISOString() : d.completedAt,
+            };
+          })
+        );
+      }
+
+      // Suppress both automatic effects for this exact snapshot reference so nothing double-adjusts
+      prevLedgerEntriesForSettlementRef.current = prevEntries;
+      suppressLedgerSessionSyncForRef.current = prevEntries;
+
+      setState((prev) => {
+        let nextHistory = prev.history;
+        if (sessionsToRestore.length > 0) {
+          const restoredById = new Map(sessionsToRestore.map((s) => [s.id, s]));
+          const existingIds = new Set(prev.history.map((s) => s.id));
+          const updatedExisting = prev.history.map((s) => restoredById.get(s.id) || s);
+          const reInserted = sessionsToRestore.filter((s) => !existingIds.has(s.id));
+          nextHistory = [...updatedExisting, ...reInserted].sort(
+            (a, b) => new Date(getSessionEndTime(b)).getTime() - new Date(getSessionEndTime(a)).getTime()
+          );
+        }
+
+        let newState: AppState = {
+          ...prev,
+          ledgerEntries: prevEntries,
+          history: nextHistory,
+          lastUpdated: new Date().toISOString(),
+        };
+
+        if (sessionsToRestore.length > 0) {
+          const todayStr = getSettlementDay(getNow(), prev.timeSettings);
+          const prevTodayMins = prev.history
+            .filter(
+              (s) =>
+                (s.assignedDateStr ||
+                  getSettlementDay(new Date(getSessionEndTime(s)), prev.timeSettings)) === todayStr
+            )
+            .reduce((sum, s) => sum + getFocusMinutes(s), 0);
+          const nextTodayMins = nextHistory
+            .filter(
+              (s) =>
+                (s.assignedDateStr ||
+                  getSettlementDay(new Date(getSessionEndTime(s)), prev.timeSettings)) === todayStr
+            )
+            .reduce((sum, s) => sum + getFocusMinutes(s), 0);
+          if (nextTodayMins !== prevTodayMins) {
+            newState.dailyFocusMinutes = Math.max(
+              0,
+              (prev.dailyFocusMinutes || 0) + (nextTodayMins - prevTodayMins)
+            );
+          }
+          const { streak, lastStudyDate } = recalculateStreakAndLastStudyDate(
+            nextHistory,
+            prev.timeSettings
+          );
+          newState.streak = streak;
+          newState.lastStudyDate = lastStudyDate;
+        }
+
+        if (coinsDelta !== 0) {
+          newState = processTransaction(newState, 'coins', coinsDelta, 'Ledger Undo');
+          newState = {
+            ...newState,
+            coins: Math.max(0, (newState.coins || 0) + coinsDelta),
+          };
+        }
+        if (xpDelta > 0) {
+          newState = processXP(newState, xpDelta, 'Ledger Undo');
+        } else if (xpDelta < 0) {
+          newState = processTransaction(newState, 'xp', xpDelta, 'Ledger Undo');
+          newState = {
+            ...newState,
+            xp: Math.max(0, (newState.xp || 0) + xpDelta),
+          };
+        }
+
+        return newState;
+      });
+    },
+    [setDungeons, getNow]
+  );
+
   return {
     state,
     dungeons,
@@ -3336,6 +3608,8 @@ export function useGameState() {
     bulkCreateSessions,
     bulkDeleteSessions,
     bulkUpdateSessions,
+    replaceLedgerEntriesWithoutSessionSync,
+    restoreLedgerUndoSnapshot,
     getNow
   };
 }

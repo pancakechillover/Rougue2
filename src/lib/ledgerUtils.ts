@@ -715,10 +715,16 @@ export function insertPointEntry(
 export function updatePointStartTime(
   entries: LedgerEntry[],
   entryId: string,
-  newStartedAtIso: string
+  newStartedAtIso: string,
+  timeSettings?: TimeSettings
 ): LedgerEntry[] {
   const target = entries.find((e) => e.id === entryId);
   if (!target) return entries;
+
+  const newStartDate = new Date(newStartedAtIso);
+  const nextSettlementDate = Number.isFinite(newStartDate.getTime())
+    ? getSettlementDay(newStartDate, timeSettings)
+    : target.settlementDate;
 
   const sameDay = sortLedgerEntries(
     entries.filter((e) => e.settlementDate === target.settlementDate)
@@ -728,29 +734,38 @@ export function updatePointStartTime(
 
   const updatedDay = sameDay.map((e, i) => {
     if (e.id === entryId) {
-      return { ...e, startedAt: newStartedAtIso };
+      return { ...e, startedAt: newStartedAtIso, settlementDate: nextSettlementDate };
     }
     if (oldIdx > 0 && i === oldIdx - 1 && e.endedAt === target.startedAt) {
       // Ripple boundary seamlessly if prev ended exactly at old start
       const prevStart = new Date(e.startedAt).getTime();
-      if (new Date(newStartedAtIso).getTime() >= prevStart) {
+      if (newStartDate.getTime() >= prevStart) {
         return { ...e, endedAt: newStartedAtIso };
       }
     }
     return e;
   });
 
-  // Re-sort and ensure no inverted endedAt after reorder
-  const resorted = sortLedgerEntries(updatedDay);
-  for (let i = 0; i < resorted.length; i++) {
-    const cur = resorted[i];
-    const next = resorted[i + 1];
+  // Re-sort entries on the original day and ensure no inverted endedAt after reorder
+  const stillSameDay = sortLedgerEntries(
+    updatedDay.filter((e) => e.settlementDate === target.settlementDate)
+  );
+  const movedOut = updatedDay.filter((e) => e.settlementDate !== target.settlementDate);
+  for (let i = 0; i < stillSameDay.length; i++) {
+    const cur = stillSameDay[i];
+    const next = stillSameDay[i + 1];
     if (cur.endedAt && new Date(cur.endedAt).getTime() < new Date(cur.startedAt).getTime()) {
-      resorted[i] = { ...cur, endedAt: next ? next.startedAt : undefined };
+      stillSameDay[i] = { ...cur, endedAt: next ? next.startedAt : undefined };
     }
   }
+  const normalizedMovedOut = movedOut.map((cur) => {
+    if (cur.endedAt && new Date(cur.endedAt).getTime() < new Date(cur.startedAt).getTime()) {
+      return { ...cur, endedAt: undefined };
+    }
+    return cur;
+  });
 
-  return sortLedgerEntries([...others, ...resorted]);
+  return sortLedgerEntries([...others, ...stillSameDay, ...normalizedMovedOut]);
 }
 
 /**
@@ -1372,3 +1387,270 @@ export function computeCategoryTagBreakdown(
 export function getSettlementDayStartHour(timeSettings?: TimeSettings): number {
   return getDayStartHour(timeSettings);
 }
+
+export const LIVE_TIMER_ENTRY_PREFIX = '__live_timer_';
+
+/**
+ * Returns true if the given LedgerEntry (or entry ID) is an ephemeral live
+ * preview generated from an actively running/paused/resting timer.
+ */
+export function isLiveTimerLedgerEntry(
+  entryOrId: Pick<LedgerEntry, 'id'> | string | null | undefined
+): boolean {
+  if (!entryOrId) return false;
+  const id = typeof entryOrId === 'string' ? entryOrId : entryOrId.id;
+  return typeof id === 'string' && id.startsWith(LIVE_TIMER_ENTRY_PREFIX);
+}
+
+export interface LiveTimerLedgerParams {
+  timerMode: 'stopwatch' | 'countdown';
+  isTimerActive: boolean;
+  isResting: boolean;
+  isRestOvertime: boolean;
+  activeRestStartMs: number | null;
+  stopwatch: {
+    isRunning: boolean;
+    isPaused: boolean;
+    segmentStartMs: number | null;
+    pauseStartMs: number | null;
+    pauseEvent: string;
+    event: string;
+    categoryId: string | null;
+    tagId?: string;
+    expeditionId: string | null;
+    uncommittedMs: number;
+  };
+  runStartTime: number | null;
+  pausedAt: number | null;
+  currentDungeonId?: string | null;
+  studyNote?: string;
+  pauseReason?: string;
+  sessionNotes?: {
+    goal: string;
+    think: string;
+    output: string;
+  };
+  dungeons: Dungeon[];
+  majorDungeons: MajorDungeon[];
+  tags: Tag[];
+  categories: LedgerCategory[];
+  timeSettings?: TimeSettings;
+  nowMs?: number;
+}
+
+/**
+ * Builds ephemeral virtual LedgerEntry items representing the currently active
+ * timer (Rest, Stopwatch running/paused, Countdown running/paused) so both
+ * Calendar (View 1) and List (View 2) show live progress in real time without
+ * mutating persisted state or risking duplicate commits on Stop.
+ */
+export function buildLiveTimerLedgerEntries(params: LiveTimerLedgerParams): LedgerEntry[] {
+  const {
+    timerMode,
+    isTimerActive,
+    isResting,
+    isRestOvertime,
+    activeRestStartMs,
+    stopwatch,
+    runStartTime,
+    pausedAt,
+    currentDungeonId,
+    studyNote,
+    pauseReason,
+    sessionNotes,
+    dungeons,
+    majorDungeons,
+    tags,
+    categories,
+    timeSettings,
+  } = params;
+
+  const nowMs = params.nowMs ?? Date.now();
+  const cleanGoal = sessionNotes?.goal?.trim() || undefined;
+  const cleanNote = sessionNotes?.think?.trim() || undefined;
+  const cleanOutput = sessionNotes?.output?.trim() || undefined;
+
+  const findExpeditionName = (id: string | null | undefined): string | undefined => {
+    if (!id) return undefined;
+    return (
+      dungeons.find((d) => d.id === id)?.name ||
+      majorDungeons.find((m) => m.id === id)?.name
+    );
+  };
+
+  // 1. Active Rest (fixed countdown rest, flexible rest overtime, or open stopwatch rest)
+  if (isResting || isRestOvertime) {
+    const rawStart =
+      activeRestStartMs !== null && Number.isFinite(activeRestStartMs) && activeRestStartMs > 0
+        ? activeRestStartMs
+        : nowMs;
+    const startMs = Math.min(nowMs, rawStart);
+    return [
+      {
+        id: `${LIVE_TIMER_ENTRY_PREFIX}rest__`,
+        settlementDate: getSettlementDay(new Date(startMs), timeSettings),
+        startedAt: new Date(startMs).toISOString(),
+        endedAt: undefined,
+        event: 'Rest',
+        categoryId: getLeisureCategoryId(categories),
+        source: 'rest',
+      },
+    ];
+  }
+
+  // 2. Active Stopwatch (running or paused)
+  if (timerMode === 'stopwatch' && stopwatch.isRunning) {
+    const expId = stopwatch.expeditionId || null;
+    const boundName = findExpeditionName(expId);
+    const boundResolved = expId
+      ? resolveTagAndCategoryFromDungeon(expId, dungeons, majorDungeons, tags, categories)
+      : null;
+    const categoryId = expId
+      ? (boundResolved?.categoryId ?? stopwatch.categoryId ?? null)
+      : (stopwatch.categoryId ?? null);
+    const tagId = expId ? boundResolved?.tagId : stopwatch.tagId;
+    const eventLabel = boundName || stopwatch.event.trim() || 'Untitled Activity';
+
+    if (stopwatch.isPaused && stopwatch.pauseStartMs !== null && Number.isFinite(stopwatch.pauseStartMs)) {
+      const pauseStartMs = Math.min(nowMs, stopwatch.pauseStartMs);
+      const uncommittedMs = Math.max(0, stopwatch.uncommittedMs || 0);
+      const entries: LedgerEntry[] = [];
+
+      if (uncommittedMs >= 1000) {
+        const focusStartMs = Math.max(0, pauseStartMs - uncommittedMs);
+        entries.push({
+          id: `${LIVE_TIMER_ENTRY_PREFIX}stopwatch_focus__`,
+          settlementDate: getSettlementDay(new Date(focusStartMs), timeSettings),
+          startedAt: new Date(focusStartMs).toISOString(),
+          endedAt: new Date(pauseStartMs).toISOString(),
+          event: eventLabel,
+          categoryId,
+          tagId,
+          dungeonId: expId || undefined,
+          goal: cleanGoal,
+          note: cleanNote,
+          output: cleanOutput,
+          source: 'stopwatch',
+        });
+      }
+
+      const pauseLabel = pauseReason?.trim() || stopwatch.pauseEvent?.trim() || 'Paused';
+      entries.push({
+        id: `${LIVE_TIMER_ENTRY_PREFIX}stopwatch_pause__`,
+        settlementDate: getSettlementDay(new Date(pauseStartMs), timeSettings),
+        startedAt: new Date(pauseStartMs).toISOString(),
+        endedAt: undefined,
+        event: pauseLabel,
+        categoryId: null,
+        isPause: true,
+        source: 'pause',
+      });
+      return entries;
+    }
+
+    const uncommittedMs = Math.max(0, stopwatch.uncommittedMs || 0);
+    const segStart =
+      stopwatch.segmentStartMs !== null && Number.isFinite(stopwatch.segmentStartMs)
+        ? stopwatch.segmentStartMs
+        : nowMs;
+    const startMs = Math.min(nowMs, Math.max(0, segStart - uncommittedMs));
+    return [
+      {
+        id: `${LIVE_TIMER_ENTRY_PREFIX}stopwatch__`,
+        settlementDate: getSettlementDay(new Date(startMs), timeSettings),
+        startedAt: new Date(startMs).toISOString(),
+        endedAt: undefined,
+        event: eventLabel,
+        categoryId,
+        tagId,
+        dungeonId: expId || undefined,
+        goal: cleanGoal,
+        note: cleanNote,
+        output: cleanOutput,
+        source: 'stopwatch',
+      },
+    ];
+  }
+
+  // 3. Active Countdown (Pomodoro running or paused mid-focus)
+  if (
+    timerMode === 'countdown' &&
+    (isTimerActive || pausedAt !== null) &&
+    runStartTime !== null &&
+    Number.isFinite(runStartTime)
+  ) {
+    const expId = currentDungeonId || null;
+    const boundName = findExpeditionName(expId);
+    const resolved = resolveTagAndCategoryFromDungeon(
+      expId,
+      dungeons,
+      majorDungeons,
+      tags,
+      categories
+    );
+    const isBound = Boolean(expId);
+    const categoryId = isBound
+      ? resolved.categoryId
+      : (stopwatch.categoryId ?? resolved.categoryId ?? null);
+    const tagId = isBound ? resolved.tagId : (stopwatch.tagId ?? resolved.tagId);
+    const customLabel = (studyNote || '').trim() || stopwatch.event.trim();
+    const eventLabel = boundName || customLabel || 'Focus Session';
+
+    if (!isTimerActive && pausedAt !== null && Number.isFinite(pausedAt)) {
+      const pauseStartMs = Math.min(nowMs, pausedAt);
+      const focusStartMs = Math.min(pauseStartMs, runStartTime);
+      const entries: LedgerEntry[] = [];
+
+      if (pauseStartMs - focusStartMs >= 1000) {
+        entries.push({
+          id: `${LIVE_TIMER_ENTRY_PREFIX}countdown_focus__`,
+          settlementDate: getSettlementDay(new Date(focusStartMs), timeSettings),
+          startedAt: new Date(focusStartMs).toISOString(),
+          endedAt: new Date(pauseStartMs).toISOString(),
+          event: eventLabel,
+          categoryId,
+          tagId,
+          dungeonId: expId || undefined,
+          goal: cleanGoal,
+          note: cleanNote,
+          output: cleanOutput,
+          source: 'countdown',
+        });
+      }
+
+      const pauseLabel = pauseReason?.trim() || 'Paused';
+      entries.push({
+        id: `${LIVE_TIMER_ENTRY_PREFIX}countdown_pause__`,
+        settlementDate: getSettlementDay(new Date(pauseStartMs), timeSettings),
+        startedAt: new Date(pauseStartMs).toISOString(),
+        endedAt: undefined,
+        event: pauseLabel,
+        categoryId: null,
+        isPause: true,
+        source: 'pause',
+      });
+      return entries;
+    }
+
+    const startMs = Math.min(nowMs, runStartTime);
+    return [
+      {
+        id: `${LIVE_TIMER_ENTRY_PREFIX}countdown__`,
+        settlementDate: getSettlementDay(new Date(startMs), timeSettings),
+        startedAt: new Date(startMs).toISOString(),
+        endedAt: undefined,
+        event: eventLabel,
+        categoryId,
+        tagId,
+        dungeonId: expId || undefined,
+        goal: cleanGoal,
+        note: cleanNote,
+        output: cleanOutput,
+        source: 'countdown',
+      },
+    ];
+  }
+
+  return [];
+}
+

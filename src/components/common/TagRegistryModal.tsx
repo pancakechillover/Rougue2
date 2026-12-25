@@ -6,22 +6,25 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
-  Edit2,
-  Folder,
+  ChevronRight,
   FolderInput,
   FolderOpen,
   GripVertical,
   Layers,
+  Moon,
+  MoreHorizontal,
+  Pencil,
   Plus,
   RotateCcw,
   Search,
-  Tag as TagIcon,
   Trash2,
   X,
+  Zap,
 } from 'lucide-react';
 import { Tag, TagColor, LedgerCategory } from '../../types';
 import { TAG_COLORS, TAG_COLOR_STYLES } from '../../lib/tags';
 import type { TagUsageMap } from '../../lib/tagRegistry';
+import { PopoverPortal } from './PopoverPortal';
 import { cn } from '../../lib/utils';
 
 const UNCATEGORIZED = '__uncategorized__';
@@ -35,13 +38,29 @@ interface TagRegistryModalProps {
   onSave: (nextTags: Tag[], nextCategories: LedgerCategory[]) => void;
 }
 
+interface RowActionMenuState {
+  kind: 'category' | 'tag';
+  id: string;
+  anchor: HTMLElement;
+}
+
 const makeCategoryId = () => `cat_${Math.random().toString(36).slice(2, 9)}`;
 
 const isTagLike = (t: unknown): t is Tag =>
-  Boolean(t && typeof t === 'object' && typeof (t as Tag).id === 'string' && typeof (t as Tag).name === 'string');
+  Boolean(
+    t &&
+      typeof t === 'object' &&
+      typeof (t as Tag).id === 'string' &&
+      typeof (t as Tag).name === 'string'
+  );
 
 const isCategoryLike = (c: unknown): c is LedgerCategory =>
-  Boolean(c && typeof c === 'object' && typeof (c as LedgerCategory).id === 'string' && typeof (c as LedgerCategory).name === 'string');
+  Boolean(
+    c &&
+      typeof c === 'object' &&
+      typeof (c as LedgerCategory).id === 'string' &&
+      typeof (c as LedgerCategory).name === 'string'
+  );
 
 const ColorSwatches: React.FC<{
   value: TagColor;
@@ -50,22 +69,22 @@ const ColorSwatches: React.FC<{
   <div className="flex items-center gap-1.5 flex-wrap">
     {TAG_COLORS.map((color) => {
       const style = TAG_COLOR_STYLES[color] || TAG_COLOR_STYLES.indigo;
+      const active = value === color;
       return (
         <button
           key={color}
           type="button"
           onClick={() => onChange(color)}
+          style={{ backgroundColor: style.hex }}
           className={cn(
-            'w-6 h-6 rounded-full flex items-center justify-center border transition-transform',
-            style.bg,
-            style.border,
-            value === color ? 'scale-110 ring-2 ring-white/60' : 'opacity-70 hover:opacity-100'
+            'w-4 h-4 rounded-full transition-transform cursor-pointer',
+            active
+              ? 'scale-110 ring-2 ring-offset-2 ring-offset-slate-900 ring-indigo-500'
+              : 'opacity-70 hover:opacity-100'
           )}
           title={style.label}
           aria-label={style.label}
-        >
-          <span className={cn('w-2.5 h-2.5 rounded-full', style.dot)} />
-        </button>
+        />
       );
     })}
   </div>
@@ -82,45 +101,46 @@ const FlagToggle: React.FC<{
     aria-checked={active}
     onClick={onClick}
     className={cn(
-      'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-colors',
+      'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer',
       active
-        ? 'bg-indigo-500/20 border-indigo-500/50 text-indigo-200'
-        : 'bg-slate-900/60 border-slate-700 text-slate-400 hover:text-slate-200'
+        ? 'bg-indigo-500/12 border-indigo-500/40 ld-indigo'
+        : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:text-slate-100 hover:border-slate-700'
     )}
   >
-    <span className={cn(
-      'w-3 h-3 rounded flex items-center justify-center border',
-      active ? 'bg-indigo-500 border-indigo-400 text-white' : 'border-slate-600'
-    )}>
-      {active && <Check size={9} />}
+    <span
+      className={cn(
+        'w-3 h-3 rounded flex items-center justify-center border transition-colors',
+        active ? 'bg-indigo-600 border-indigo-600 text-white' : 'border-slate-600'
+      )}
+    >
+      {active && <Check size={8.5} strokeWidth={3} />}
     </span>
     {label}
   </button>
 );
 
-const IconButton: React.FC<{
-  title: string;
+const MenuItem: React.FC<{
+  icon: React.ReactNode;
+  label: string;
   onClick: () => void;
   disabled?: boolean;
   danger?: boolean;
-  children: React.ReactNode;
-}> = ({ title, onClick, disabled, danger, children }) => (
+}> = ({ icon, label, onClick, disabled, danger }) => (
   <button
     type="button"
-    title={title}
-    aria-label={title}
     disabled={disabled}
     onClick={onClick}
     className={cn(
-      'p-1.5 min-w-[26px] min-h-[26px] flex items-center justify-center rounded-lg border transition-colors',
+      'w-full flex items-center gap-2 px-3 py-1.5 text-left text-xs font-medium transition-colors cursor-pointer',
       disabled
-        ? 'bg-slate-900/30 border-slate-800/60 text-slate-700 cursor-not-allowed'
+        ? 'opacity-35 cursor-not-allowed text-slate-500'
         : danger
-          ? 'bg-rose-500/10 border-rose-500/30 text-rose-400 hover:bg-rose-500/20'
-          : 'bg-slate-800/70 border-slate-700 text-slate-400 hover:text-white hover:border-slate-600'
+          ? 'ld-rose hover:bg-rose-500/10'
+          : 'text-slate-200 hover:text-slate-100 hover:bg-slate-800/70'
     )}
   >
-    {children}
+    <span className="shrink-0 opacity-80">{icon}</span>
+    <span className="truncate">{label}</span>
   </button>
 );
 
@@ -134,9 +154,11 @@ export const TagRegistryModal: React.FC<TagRegistryModalProps> = ({
 }) => {
   const [draftTags, setDraftTags] = useState<Tag[]>([]);
   const [draftCategories, setDraftCategories] = useState<LedgerCategory[]>([]);
+  const [initialSnapshot, setInitialSnapshot] = useState<string>('');
   const [selectedBucket, setSelectedBucket] = useState<string>(UNCATEGORIZED);
   const [search, setSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [showArchivedCats, setShowArchivedCats] = useState(false);
 
   const [addingCategory, setAddingCategory] = useState(false);
   const [newCatName, setNewCatName] = useState('');
@@ -166,6 +188,7 @@ export const TagRegistryModal: React.FC<TagRegistryModalProps> = ({
   const [confirmDeleteCatId, setConfirmDeleteCatId] = useState<string | null>(null);
   const [draggingTagId, setDraggingTagId] = useState<string | null>(null);
   const [dragOverBucket, setDragOverBucket] = useState<string | null>(null);
+  const [openMenu, setOpenMenu] = useState<RowActionMenuState | null>(null);
 
   const wasOpenRef = useRef(false);
 
@@ -186,11 +209,13 @@ export const TagRegistryModal: React.FC<TagRegistryModalProps> = ({
 
     setDraftCategories(safeCategories);
     setDraftTags(safeTags);
+    setInitialSnapshot(JSON.stringify({ categories: safeCategories, tags: safeTags }));
     setSelectedBucket(
       safeCategories.find((c) => !c.archived)?.id || safeCategories[0]?.id || UNCATEGORIZED
     );
     setSearch('');
     setError(null);
+    setShowArchivedCats(false);
     setAddingCategory(false);
     setNewCatName('');
     setNewCatColor('indigo');
@@ -207,7 +232,61 @@ export const TagRegistryModal: React.FC<TagRegistryModalProps> = ({
     setConfirmDeleteCatId(null);
     setDraggingTagId(null);
     setDragOverBucket(null);
+    setOpenMenu(null);
   }, [isOpen, tags, categories]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (openMenu) {
+        setOpenMenu(null);
+        return;
+      }
+      if (
+        addingCategory ||
+        editingCatId ||
+        demotingCatId ||
+        confirmDeleteCatId ||
+        addingTag ||
+        editingTagId ||
+        movingTagId ||
+        confirmDeleteTagId
+      ) {
+        setAddingCategory(false);
+        setEditingCatId(null);
+        setDemotingCatId(null);
+        setConfirmDeleteCatId(null);
+        setAddingTag(false);
+        setEditingTagId(null);
+        setMovingTagId(null);
+        setConfirmDeleteTagId(null);
+        return;
+      }
+      onClose();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [
+    isOpen,
+    openMenu,
+    addingCategory,
+    editingCatId,
+    demotingCatId,
+    confirmDeleteCatId,
+    addingTag,
+    editingTagId,
+    movingTagId,
+    confirmDeleteTagId,
+    onClose,
+  ]);
+
+  const hasChanges = useMemo(
+    () =>
+      Boolean(initialSnapshot) &&
+      JSON.stringify({ categories: draftCategories, tags: draftTags }) !== initialSnapshot,
+    [draftCategories, draftTags, initialSnapshot]
+  );
 
   const searchQuery = search.trim().toLowerCase();
 
@@ -241,6 +320,8 @@ export const TagRegistryModal: React.FC<TagRegistryModalProps> = ({
   };
 
   const visibleCategories = draftCategories.filter(categoryMatchesSearch);
+  const activeVisibleCategories = visibleCategories.filter((c) => !c.archived);
+  const archivedVisibleCategories = visibleCategories.filter((c) => c.archived);
 
   const visibleTags = useMemo(() => {
     if (searchQuery) return draftTags.filter(tagMatchesSearch);
@@ -250,8 +331,11 @@ export const TagRegistryModal: React.FC<TagRegistryModalProps> = ({
   }, [draftTags, draftCategories, selectedBucket, searchQuery]);
 
   const selectedCategory = draftCategories.find((c) => c.id === selectedBucket) || null;
-  const selectedLabel = selectedBucket === UNCATEGORIZED ? 'Uncategorized' : selectedCategory?.name || 'Tags';
-  const hasUncategorizedTags = draftTags.some(isUncategorizedTag);
+  const selectedLabel =
+    selectedBucket === UNCATEGORIZED ? 'Uncategorized' : selectedCategory?.name || 'Tags';
+  const uncategorizedCount = draftTags.filter(isUncategorizedTag).length;
+  const activeCategoryCount = draftCategories.filter((c) => !c.archived).length;
+  const activeTagCount = draftTags.filter((t) => !t.archived).length;
 
   const nameTaken = (name: string, excludeId?: string): boolean => {
     const lower = name.trim().toLowerCase();
@@ -278,6 +362,7 @@ export const TagRegistryModal: React.FC<TagRegistryModalProps> = ({
     list.map((c, index) => ({ ...c, order: index }));
 
   const startAddCategory = () => {
+    setOpenMenu(null);
     setAddingCategory(true);
     setNewCatName('');
     setNewCatColor(TAG_COLORS[draftCategories.length % TAG_COLORS.length]);
@@ -312,6 +397,7 @@ export const TagRegistryModal: React.FC<TagRegistryModalProps> = ({
   };
 
   const startEditCategory = (cat: LedgerCategory) => {
+    setOpenMenu(null);
     setEditingCatId(cat.id);
     setEditCatName(cat.name);
     setEditCatColor(cat.color);
@@ -369,6 +455,9 @@ export const TagRegistryModal: React.FC<TagRegistryModalProps> = ({
     setDraftCategories((prev) =>
       prev.map((c) => (c.id === catId ? { ...c, archived: c.archived ? undefined : true } : c))
     );
+    if (!cat.archived) {
+      setShowArchivedCats(true);
+    }
   };
 
   const moveCategory = (catId: string, direction: -1 | 1) => {
@@ -453,9 +542,10 @@ export const TagRegistryModal: React.FC<TagRegistryModalProps> = ({
   };
 
   const startAddTag = () => {
+    setOpenMenu(null);
     setAddingTag(true);
     setNewTagName('');
-    setNewTagColor(TAG_COLORS[(draftTags.length + 1) % TAG_COLORS.length]);
+    setNewTagColor(selectedCategory?.color || TAG_COLORS[(draftTags.length + 1) % TAG_COLORS.length]);
     setError(null);
   };
 
@@ -486,6 +576,7 @@ export const TagRegistryModal: React.FC<TagRegistryModalProps> = ({
   };
 
   const startEditTag = (tag: Tag) => {
+    setOpenMenu(null);
     setEditingTagId(tag.id);
     setEditTagName(tag.name);
     setEditTagColor(tag.color);
@@ -554,8 +645,7 @@ export const TagRegistryModal: React.FC<TagRegistryModalProps> = ({
   };
 
   const handleMoveTag = (tagId: string, targetBucket: string) => {
-    const targetCategoryId =
-      targetBucket === UNCATEGORIZED ? undefined : targetBucket;
+    const targetCategoryId = targetBucket === UNCATEGORIZED ? undefined : targetBucket;
     setDraftTags((prev) =>
       prev.map((t) => (t.id === tagId ? { ...t, categoryId: targetCategoryId } : t))
     );
@@ -565,7 +655,11 @@ export const TagRegistryModal: React.FC<TagRegistryModalProps> = ({
   };
 
   const promoteTag = (tag: Tag) => {
-    if (draftCategories.some((c) => c.id !== tag.id && c.name.trim().toLowerCase() === tag.name.trim().toLowerCase())) {
+    if (
+      draftCategories.some(
+        (c) => c.id !== tag.id && c.name.trim().toLowerCase() === tag.name.trim().toLowerCase()
+      )
+    ) {
       setError(`"${tag.name}" already exists in categories.`);
       return;
     }
@@ -641,94 +735,365 @@ export const TagRegistryModal: React.FC<TagRegistryModalProps> = ({
     return fallback?.name || '';
   };
 
-  return createPortal(
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-2 sm:p-4 bg-slate-950/85 backdrop-blur-md">
-      <div className="fixed inset-0" onClick={onClose} />
-      <div data-registry-modal="true" className="relative z-10 w-full max-w-4xl max-h-[92dvh] md:h-[680px] bg-slate-900 border border-slate-700/70 rounded-3xl shadow-2xl overflow-hidden flex flex-col">
-        {/* Header */}
-        <div className="flex items-start justify-between gap-3 p-4 sm:px-6 sm:py-4 border-b border-slate-800 bg-slate-900/80 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-2xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400 shrink-0">
-              <TagIcon size={20} />
-            </div>
-            <div className="min-w-0">
-              <h3 className="text-lg font-black text-white uppercase tracking-tight italic pr-1">
-                Tag Registry
-              </h3>
-              <p className="text-[11px] text-slate-400 leading-snug">
-                Level 1 categories · Level 2 tags. Drag tags onto a category, or use Move, Promote and Demote.
-              </p>
+  const renderCategoryRow = (cat: LedgerCategory) => {
+    const style = TAG_COLOR_STYLES[cat.color] || TAG_COLOR_STYLES.indigo;
+    const childCount = draftTags.filter((t) => t.categoryId === cat.id).length;
+    const isSelected = selectedBucket === cat.id;
+    const isEditing = editingCatId === cat.id;
+    const isDemoting = demotingCatId === cat.id;
+    const isConfirmingDelete = confirmDeleteCatId === cat.id;
+    const isDropOver = dragOverBucket === cat.id;
+    const isMenuOpen = openMenu?.kind === 'category' && openMenu.id === cat.id;
+
+    return (
+      <div
+        key={cat.id}
+        data-registry-cat-id={cat.id}
+        onClick={() => {
+          if (draggingTagId) return;
+          setSelectedBucket(cat.id);
+        }}
+        onDragOver={(e) => {
+          if (!draggingTagId) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          if (dragOverBucket !== cat.id) setDragOverBucket(cat.id);
+        }}
+        onDragLeave={() => {
+          if (dragOverBucket === cat.id) setDragOverBucket(null);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          handleDropOnBucket(cat.id, e.dataTransfer.getData('text/plain'));
+        }}
+        className={cn(
+          'group border-l-2 transition-colors select-none',
+          isDropOver
+            ? 'border-l-indigo-500 bg-indigo-500/15'
+            : isSelected
+              ? 'border-l-indigo-500 bg-indigo-500/10'
+              : 'border-l-transparent hover:bg-slate-800/45',
+          cat.archived && 'opacity-70'
+        )}
+      >
+        <div className="px-3.5 py-2.5 flex items-center justify-between gap-2 cursor-pointer">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <span className={cn('w-2.5 h-2.5 rounded-full shrink-0', style.dot)} />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span
+                  className={cn(
+                    'text-[13px] truncate leading-snug',
+                    isSelected ? 'font-semibold text-slate-100' : 'font-medium text-slate-200'
+                  )}
+                >
+                  {cat.name}
+                </span>
+                {cat.isSleep && (
+                  <span title="Sleep category" className="ld-sky shrink-0">
+                    <Moon size={11} />
+                  </span>
+                )}
+                {cat.countsAsProductive && (
+                  <span title="Counts as productive" className="ld-emerald shrink-0">
+                    <Zap size={11} />
+                  </span>
+                )}
+                {cat.archived && (
+                  <span className="text-[10.5px] font-medium text-slate-500 italic shrink-0">
+                    Archived
+                  </span>
+                )}
+              </div>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors shrink-0"
-            title="Close"
-            aria-label="Close"
+
+          <div
+            className="flex items-center gap-1 shrink-0"
+            onClick={(e) => e.stopPropagation()}
           >
-            <X size={18} />
-          </button>
+            <span
+              className="text-[11px] font-medium text-slate-500 tabular-nums pr-1"
+              title={`${childCount} tag${childCount === 1 ? '' : 's'} · ${usageTooltip(cat.id)}`}
+            >
+              {childCount}
+            </span>
+            <button
+              type="button"
+              onClick={() => (isEditing ? setEditingCatId(null) : startEditCategory(cat))}
+              title="Edit category"
+              aria-label={`Edit ${cat.name}`}
+              className={cn(
+                'w-6 h-6 rounded-md flex items-center justify-center transition-colors cursor-pointer',
+                isEditing
+                  ? 'bg-indigo-500/15 ld-indigo'
+                  : 'text-slate-500 hover:text-slate-100 hover:bg-slate-800/80'
+              )}
+            >
+              <Pencil size={12} />
+            </button>
+            <button
+              type="button"
+              onClick={(e) =>
+                setOpenMenu(
+                  isMenuOpen ? null : { kind: 'category', id: cat.id, anchor: e.currentTarget }
+                )
+              }
+              title="More actions"
+              aria-label={`More actions for ${cat.name}`}
+              aria-expanded={isMenuOpen}
+              className={cn(
+                'w-6 h-6 rounded-md flex items-center justify-center transition-colors cursor-pointer',
+                isMenuOpen
+                  ? 'bg-slate-800 text-slate-100'
+                  : 'text-slate-500 hover:text-slate-100 hover:bg-slate-800/80'
+              )}
+            >
+              <MoreHorizontal size={13.5} />
+            </button>
+          </div>
         </div>
 
-        {/* Search */}
-        <div className="px-4 sm:px-6 pt-3 pb-1 shrink-0">
-          <div className="relative">
-            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+        {isEditing && (
+          <div
+            className="px-3.5 pb-3 pt-2.5 border-t border-slate-800/70 bg-slate-950/45 space-y-2.5"
+            onClick={(e) => e.stopPropagation()}
+          >
             <input
               type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search categories and tags..."
-              className="w-full pl-9 pr-8 py-2 rounded-xl bg-slate-800/70 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500"
+              value={editCatName}
+              onChange={(e) => setEditCatName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleSaveCategoryEdit(cat.id);
+                } else if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  setEditingCatId(null);
+                }
+              }}
+              placeholder="Category name"
+              autoFocus
+              className="w-full h-8 bg-slate-900 border border-slate-800 rounded-lg px-2.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 theme-caret"
             />
-            {search && (
+            <ColorSwatches value={editCatColor} onChange={setEditCatColor} />
+            <div className="flex flex-wrap items-center gap-1.5">
+              <FlagToggle
+                active={editCatProductive}
+                onClick={() => {
+                  setEditCatProductive((v) => {
+                    if (!v) setEditCatSleep(false);
+                    return !v;
+                  });
+                }}
+                label="Productive"
+              />
+              <FlagToggle
+                active={editCatSleep}
+                onClick={() => {
+                  setEditCatSleep((v) => {
+                    if (!v) setEditCatProductive(false);
+                    return !v;
+                  });
+                }}
+                label="Sleep"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-1.5">
               <button
                 type="button"
-                onClick={() => setSearch('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-500 hover:text-white"
-                title="Clear search"
+                onClick={() => setEditingCatId(null)}
+                className="h-7 px-2.5 rounded-lg text-[11px] font-semibold text-slate-400 hover:text-slate-100 hover:bg-slate-800/70 transition-colors cursor-pointer"
               >
-                <X size={13} />
+                Cancel
               </button>
-            )}
-          </div>
-          {error && (
-            <div className="mt-2 flex items-start justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11px] font-bold text-rose-300">
-              <span className="min-w-0">{error}</span>
               <button
                 type="button"
-                onClick={() => setError(null)}
-                className="shrink-0 p-0.5 rounded text-rose-300/80 hover:text-white"
-                title="Dismiss"
+                onClick={() => handleSaveCategoryEdit(cat.id)}
+                disabled={!editCatName.trim()}
+                className="h-7 px-3 rounded-lg text-[11px] font-semibold bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white transition-colors cursor-pointer"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        )}
+
+        {isDemoting && (
+          <div
+            className="px-3.5 pb-3 pt-2.5 border-t border-slate-800/70 bg-slate-950/45 space-y-2"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-slate-400">
+                Demote to tag under
+              </span>
+              <button
+                type="button"
+                onClick={() => setDemotingCatId(null)}
+                className="text-slate-500 hover:text-slate-100 p-0.5 rounded cursor-pointer"
+                aria-label="Cancel demote"
               >
                 <X size={12} />
               </button>
             </div>
-          )}
+            <div className="flex flex-wrap gap-1.5">
+              {draftCategories
+                .filter((c) => c.id !== cat.id)
+                .map((target) => (
+                  <button
+                    key={target.id}
+                    type="button"
+                    onClick={() => handleDemoteCategory(cat, target.id)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-800 bg-slate-900 text-[11px] font-medium text-slate-200 hover:border-indigo-500/60 hover:text-slate-100 transition-colors cursor-pointer"
+                  >
+                    <span
+                      className={cn(
+                        'w-2 h-2 rounded-full',
+                        (TAG_COLOR_STYLES[target.color] || TAG_COLOR_STYLES.indigo).dot
+                      )}
+                    />
+                    {target.name}
+                  </button>
+                ))}
+            </div>
+          </div>
+        )}
+
+        {isConfirmingDelete && (
+          <div
+            className="px-3.5 pb-3 pt-2.5 border-t border-slate-800/70 bg-rose-500/[0.06] space-y-2"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <p className="text-[11px] ld-rose leading-relaxed">
+              Delete "{cat.name}"? Its {childCount} tag{childCount === 1 ? '' : 's'} will move to "
+              {fallbackNameForDelete(cat.id)}" and category references will be cleared.
+            </p>
+            <div className="flex items-center justify-end gap-1.5">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteCatId(null)}
+                className="h-7 px-2.5 rounded-lg text-[11px] font-semibold text-slate-400 hover:text-slate-100 hover:bg-slate-800/70 transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDeleteCategory(cat.id)}
+                disabled={draftCategories.length <= 1}
+                className="h-7 px-3 rounded-lg text-[11px] font-semibold bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white transition-colors cursor-pointer"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const menuCat =
+    openMenu?.kind === 'category'
+      ? draftCategories.find((c) => c.id === openMenu.id) || null
+      : null;
+  const menuCatIdx = menuCat ? draftCategories.findIndex((c) => c.id === menuCat.id) : -1;
+
+  const menuTag =
+    openMenu?.kind === 'tag' ? draftTags.find((t) => t.id === openMenu.id) || null : null;
+  const menuTagVisibleIdx = menuTag ? visibleTags.findIndex((t) => t.id === menuTag.id) : -1;
+
+  return createPortal(
+    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-2 sm:p-4 bg-slate-950/65 backdrop-blur-sm">
+      <div className="fixed inset-0" onClick={onClose} />
+      <div
+        data-registry-modal="true"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Tag Registry"
+        className="relative z-10 w-full max-w-[780px] max-h-[88dvh] md:h-[620px] bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col"
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-slate-800 shrink-0">
+          <div className="flex items-baseline gap-2.5 min-w-0">
+            <h3 className="text-[15px] font-bold text-slate-100 tracking-tight truncate">
+              Tag Registry
+            </h3>
+            <span className="hidden sm:inline text-xs font-medium text-slate-500 tabular-nums shrink-0">
+              {activeCategoryCount} categories · {activeTagCount} tags
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="w-40 sm:w-56 h-8 flex items-center gap-2 px-2.5 rounded-lg bg-slate-950/65 border border-slate-800 focus-within:border-indigo-500 transition-colors">
+              <Search size={13} className="text-slate-500 shrink-0" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search..."
+                aria-label="Search categories and tags"
+                className="w-full min-w-0 bg-transparent text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none theme-caret"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  className="text-slate-500 hover:text-slate-100 cursor-pointer shrink-0 transition-colors"
+                  title="Clear search"
+                  aria-label="Clear search"
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-100 hover:bg-slate-800/70 transition-colors cursor-pointer shrink-0"
+              title="Close"
+              aria-label="Close"
+            >
+              <X size={16} />
+            </button>
+          </div>
         </div>
 
-        {/* Dual-column body */}
-        <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[minmax(230px,280px)_1fr] overflow-y-auto md:overflow-hidden">
-          {/* Left: categories */}
-          <div className="flex flex-col min-h-0 border-b md:border-b-0 md:border-r border-slate-800 max-h-[42vh] md:max-h-none">
-            <div className="px-3.5 py-2.5 border-b border-slate-800/70 flex items-center justify-between gap-2 shrink-0">
-              <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 flex items-center gap-1.5">
-                <Folder size={12} className="text-indigo-400" />
+        {/* Inline error strip */}
+        {error && (
+          <div className="px-5 py-2 border-b border-rose-500/20 bg-rose-500/10 flex items-center justify-between gap-2 shrink-0">
+            <span className="text-xs font-medium ld-rose min-w-0">{error}</span>
+            <button
+              type="button"
+              onClick={() => setError(null)}
+              className="shrink-0 p-0.5 rounded ld-rose hover:bg-rose-500/15 cursor-pointer"
+              title="Dismiss"
+              aria-label="Dismiss error"
+            >
+              <X size={13} />
+            </button>
+          </div>
+        )}
+
+        {/* Dual-column master-detail body */}
+        <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[268px_minmax(0,1fr)] overflow-y-auto md:overflow-hidden">
+          {/* Left pane: Categories */}
+          <div className="flex flex-col min-h-0 border-b md:border-b-0 md:border-r border-slate-800 max-h-[40vh] md:max-h-none">
+            <div className="px-4 h-10 border-b border-slate-800/70 flex items-center justify-between gap-2 shrink-0">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                 Categories
               </span>
               <button
                 type="button"
                 onClick={startAddCategory}
-                className="flex items-center gap-1 text-[11px] font-bold text-indigo-400 hover:text-indigo-300 transition-colors px-1.5 py-1 rounded-lg hover:bg-indigo-500/10"
+                className="inline-flex items-center gap-1 text-xs font-semibold ld-indigo hover:bg-indigo-500/10 px-2 py-1 rounded-md transition-colors cursor-pointer"
               >
-                <Plus size={12} />
+                <Plus size={12.5} strokeWidth={2.25} />
                 New
               </button>
             </div>
-            <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-1.5">
+
+            <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar">
               {addingCategory && (
-                <div className="rounded-xl border border-indigo-500/40 bg-slate-800/80 p-2.5 space-y-2">
+                <div className="px-3.5 py-3 border-b border-slate-800 bg-slate-950/50 space-y-2.5">
                   <input
                     type="text"
                     value={newCatName}
@@ -738,12 +1103,13 @@ export const TagRegistryModal: React.FC<TagRegistryModalProps> = ({
                         e.preventDefault();
                         handleAddCategory();
                       } else if (e.key === 'Escape') {
+                        e.stopPropagation();
                         setAddingCategory(false);
                       }
                     }}
                     placeholder="Category name..."
                     autoFocus
-                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+                    className="w-full h-8 bg-slate-900 border border-slate-800 rounded-lg px-2.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 theme-caret"
                   />
                   <ColorSwatches value={newCatColor} onChange={setNewCatColor} />
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -772,7 +1138,7 @@ export const TagRegistryModal: React.FC<TagRegistryModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setAddingCategory(false)}
-                      className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-slate-400 hover:text-white"
+                      className="h-7 px-2.5 rounded-lg text-[11px] font-semibold text-slate-400 hover:text-slate-100 hover:bg-slate-800/70 transition-colors cursor-pointer"
                     >
                       Cancel
                     </button>
@@ -780,246 +1146,22 @@ export const TagRegistryModal: React.FC<TagRegistryModalProps> = ({
                       type="button"
                       onClick={handleAddCategory}
                       disabled={!newCatName.trim()}
-                      className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white transition-colors"
+                      className="h-7 px-3 rounded-lg text-[11px] font-semibold bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white transition-colors cursor-pointer"
                     >
-                      Add Category
+                      Add
                     </button>
                   </div>
                 </div>
               )}
 
-              {visibleCategories.map((cat, catIdx) => {
-                const style = TAG_COLOR_STYLES[cat.color] || TAG_COLOR_STYLES.indigo;
-                const childCount = draftTags.filter((t) => t.categoryId === cat.id).length;
-                const isSelected = selectedBucket === cat.id;
-                const isEditing = editingCatId === cat.id;
-                const isDemoting = demotingCatId === cat.id;
-                const isConfirmingDelete = confirmDeleteCatId === cat.id;
-                const isDropOver = dragOverBucket === cat.id;
-
-                return (
-                  <div
-                    key={cat.id}
-                    data-registry-cat-id={cat.id}
-                    onClick={() => {
-                      if (draggingTagId) return;
-                      setSelectedBucket(cat.id);
-                    }}
-                    onDragOver={(e) => {
-                      if (!draggingTagId) return;
-                      e.preventDefault();
-                      e.dataTransfer.dropEffect = 'move';
-                      if (dragOverBucket !== cat.id) setDragOverBucket(cat.id);
-                    }}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      handleDropOnBucket(cat.id, e.dataTransfer.getData('text/plain'));
-                    }}
-                    className={cn(
-                      'rounded-xl border p-2 transition-all cursor-pointer select-none',
-                      isSelected
-                        ? 'bg-indigo-500/10 border-indigo-500/50'
-                        : 'bg-slate-800/40 border-slate-800 hover:border-slate-700',
-                      isDropOver && 'ring-2 ring-indigo-400 border-indigo-400 bg-indigo-500/15',
-                      cat.archived && 'opacity-70'
-                    )}
-                  >
-                    <div className="flex items-start gap-2">
-                      <span className={cn('w-2.5 h-2.5 rounded-full shrink-0 mt-1', style.dot)} />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1">
-                          <span className="text-xs font-bold text-slate-100 truncate">{cat.name}</span>
-                          {cat.isSleep && (
-                            <span className="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/30 text-[9px] font-black uppercase text-cyan-300">
-                              Sleep
-                            </span>
-                          )}
-                          {cat.countsAsProductive && (
-                            <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[9px] font-black uppercase text-emerald-300">
-                              Productive
-                            </span>
-                          )}
-                          {cat.archived && (
-                            <span className="px-1.5 py-0.5 rounded bg-slate-700 border border-slate-600 text-[9px] font-black uppercase text-slate-400">
-                              Archived
-                            </span>
-                          )}
-                        </div>
-                        <div
-                          className="mt-0.5 text-[10px] font-medium text-slate-500 flex flex-wrap items-center gap-1"
-                          title={usageTooltip(cat.id)}
-                        >
-                          <span>{childCount} tag{childCount === 1 ? '' : 's'}</span>
-                          <span>·</span>
-                          <span>{usageTotal(cat.id)} uses</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div
-                      className="mt-1.5 flex flex-wrap items-center gap-1"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <IconButton title="Move category up" onClick={() => moveCategory(cat.id, -1)} disabled={catIdx === 0 || !!searchQuery}>
-                        <ArrowUp size={12} />
-                      </IconButton>
-                      <IconButton
-                        title="Move category down"
-                        onClick={() => moveCategory(cat.id, 1)}
-                        disabled={catIdx === draftCategories.length - 1 || !!searchQuery}
-                      >
-                        <ArrowDown size={12} />
-                      </IconButton>
-                      <IconButton title="Edit category" onClick={() => (isEditing ? setEditingCatId(null) : startEditCategory(cat))}>
-                        <Edit2 size={12} />
-                      </IconButton>
-                      <IconButton title={cat.archived ? 'Restore category' : 'Archive category'} onClick={() => toggleCategoryArchive(cat.id)}>
-                        {cat.archived ? <RotateCcw size={12} /> : <Archive size={12} />}
-                      </IconButton>
-                      <IconButton title="Demote to level-2 tag" onClick={() => beginDemoteCategory(cat)}>
-                        <ChevronDown size={13} />
-                      </IconButton>
-                      <IconButton
-                        danger
-                        title={isConfirmingDelete ? 'Cancel delete' : 'Delete category'}
-                        onClick={() => {
-                          if (cat.isSleep) {
-                            setError(`Cannot delete "${cat.name}": the Sleep category is required for sleep tracking.`);
-                            setConfirmDeleteCatId(null);
-                            return;
-                          }
-                          setConfirmDeleteCatId(isConfirmingDelete ? null : cat.id);
-                          setEditingCatId(null);
-                          setDemotingCatId(null);
-                        }}
-                      >
-                        <Trash2 size={12} />
-                      </IconButton>
-                    </div>
-
-                    {isEditing && (
-                      <div
-                        className="mt-2 pt-2 border-t border-slate-700/60 space-y-2"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <input
-                          type="text"
-                          value={editCatName}
-                          onChange={(e) => setEditCatName(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              handleSaveCategoryEdit(cat.id);
-                            } else if (e.key === 'Escape') {
-                              setEditingCatId(null);
-                            }
-                          }}
-                          placeholder="Category name"
-                          autoFocus
-                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
-                        />
-                        <ColorSwatches value={editCatColor} onChange={setEditCatColor} />
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <FlagToggle
-                            active={editCatProductive}
-                            onClick={() => {
-                              setEditCatProductive((v) => {
-                                if (!v) setEditCatSleep(false);
-                                return !v;
-                              });
-                            }}
-                            label="Productive"
-                          />
-                          <FlagToggle
-                            active={editCatSleep}
-                            onClick={() => {
-                              setEditCatSleep((v) => {
-                                if (!v) setEditCatProductive(false);
-                                return !v;
-                              });
-                            }}
-                            label="Sleep"
-                          />
-                        </div>
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setEditingCatId(null)}
-                            className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-slate-400 hover:text-white"
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleSaveCategoryEdit(cat.id)}
-                            disabled={!editCatName.trim()}
-                            className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white transition-colors"
-                          >
-                            Save
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {isDemoting && (
-                      <div
-                        className="mt-2 pt-2 border-t border-slate-700/60"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
-                          Demote to tag under...
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {draftCategories
-                            .filter((c) => c.id !== cat.id)
-                            .map((target) => (
-                              <button
-                                key={target.id}
-                                type="button"
-                                onClick={() => handleDemoteCategory(cat, target.id)}
-                                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-slate-700 bg-slate-900/70 text-[11px] font-bold text-slate-300 hover:border-indigo-500/60 hover:text-white transition-colors"
-                              >
-                                <span className={cn('w-2 h-2 rounded-full', (TAG_COLOR_STYLES[target.color] || TAG_COLOR_STYLES.indigo).dot)} />
-                                {target.name}
-                              </button>
-                            ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {isConfirmingDelete && (
-                      <div
-                        className="mt-2 pt-2 border-t border-slate-700/60"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <p className="text-[11px] text-rose-300 leading-snug mb-2">
-                          Delete category "{cat.name}"? Its {childCount} tag{childCount === 1 ? '' : 's'} will move to "{fallbackNameForDelete(cat.id)}" and references to this category will be cleared.
-                        </p>
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteCatId(null)}
-                            className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-slate-400 hover:text-white"
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteCategory(cat.id)}
-                            disabled={draftCategories.length <= 1}
-                            className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white transition-colors"
-                          >
-                            Delete Category
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+              <div className="divide-y divide-slate-800/50">
+                {activeVisibleCategories.map(renderCategoryRow)}
+              </div>
 
               {visibleCategories.length === 0 && searchQuery && (
-                <p className="text-[11px] text-slate-500 italic px-2 py-1.5">No categories match your search.</p>
+                <p className="text-xs text-slate-500 px-4 py-5 text-center">
+                  No matching categories
+                </p>
               )}
 
               {/* Uncategorized bucket */}
@@ -1035,35 +1177,75 @@ export const TagRegistryModal: React.FC<TagRegistryModalProps> = ({
                   e.dataTransfer.dropEffect = 'move';
                   if (dragOverBucket !== UNCATEGORIZED) setDragOverBucket(UNCATEGORIZED);
                 }}
+                onDragLeave={() => {
+                  if (dragOverBucket === UNCATEGORIZED) setDragOverBucket(null);
+                }}
                 onDrop={(e) => {
                   e.preventDefault();
                   handleDropOnBucket(UNCATEGORIZED, e.dataTransfer.getData('text/plain'));
                 }}
                 className={cn(
-                  'rounded-xl border border-dashed p-2 cursor-pointer select-none transition-all',
-                  selectedBucket === UNCATEGORIZED
-                    ? 'bg-indigo-500/10 border-indigo-500/50'
-                    : 'bg-slate-900/40 border-slate-700 hover:border-slate-600',
-                  dragOverBucket === UNCATEGORIZED && 'ring-2 ring-indigo-400 border-indigo-400 bg-indigo-500/15'
+                  'border-t border-slate-800/80 border-l-2 px-3.5 py-2.5 flex items-center justify-between gap-2 cursor-pointer select-none transition-colors',
+                  dragOverBucket === UNCATEGORIZED
+                    ? 'border-l-indigo-500 bg-indigo-500/15'
+                    : selectedBucket === UNCATEGORIZED
+                      ? 'border-l-indigo-500 bg-indigo-500/10'
+                      : 'border-l-transparent hover:bg-slate-800/45'
                 )}
               >
-                <div className="flex items-center gap-2">
-                  <FolderOpen size={13} className="text-slate-500 shrink-0" />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-bold text-slate-300 truncate">Uncategorized</div>
-                    <div
-                      className="text-[10px] font-medium text-slate-500"
-                      title={hasUncategorizedTags ? 'Legacy tags without a valid category' : 'Drop tags here to unlink them from a category'}
-                    >
-                      {draftTags.filter(isUncategorizedTag).length} tag{draftTags.filter(isUncategorizedTag).length === 1 ? '' : 's'}
-                    </div>
-                  </div>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <FolderOpen size={13.5} className="text-slate-500 shrink-0" />
+                  <span
+                    className={cn(
+                      'text-[13px] truncate',
+                      selectedBucket === UNCATEGORIZED
+                        ? 'font-semibold text-slate-100'
+                        : 'font-medium text-slate-400'
+                    )}
+                  >
+                    Uncategorized
+                  </span>
                 </div>
+                <span
+                  className="text-[11px] font-medium text-slate-500 tabular-nums pr-1"
+                  title={
+                    uncategorizedCount > 0
+                      ? 'Tags without a parent category'
+                      : 'Drop tags here to unlink from a category'
+                  }
+                >
+                  {uncategorizedCount}
+                </span>
               </div>
+
+              {/* Collapsible Archived Categories */}
+              {archivedVisibleCategories.length > 0 && (
+                <div className="border-t border-slate-800/80">
+                  <button
+                    type="button"
+                    onClick={() => setShowArchivedCats((v) => !v)}
+                    className="w-full px-3.5 py-2 flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-500 hover:text-slate-300 transition-colors cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      {showArchivedCats || searchQuery ? (
+                        <ChevronDown size={12} />
+                      ) : (
+                        <ChevronRight size={12} />
+                      )}
+                      Archived ({archivedVisibleCategories.length})
+                    </span>
+                  </button>
+                  {(showArchivedCats || Boolean(searchQuery)) && (
+                    <div className="divide-y divide-slate-800/50">
+                      {archivedVisibleCategories.map(renderCategoryRow)}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Right: tags */}
+          {/* Right pane: Tags */}
           <div
             className="flex flex-col min-h-0"
             onDragOver={(e) => {
@@ -1077,37 +1259,37 @@ export const TagRegistryModal: React.FC<TagRegistryModalProps> = ({
               handleDropOnBucket(selectedBucket, e.dataTransfer.getData('text/plain'));
             }}
           >
-            <div className="px-3.5 py-2.5 border-b border-slate-800/70 flex items-center justify-between gap-2 shrink-0">
-              <div className="min-w-0">
-                <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 flex items-center gap-1.5">
-                  <TagIcon size={12} className="text-indigo-400 shrink-0" />
-                  <span className="truncate">
-                    {searchQuery ? 'Search Results' : `Tags · ${selectedLabel}`}
-                  </span>
-                </span>
-                {searchQuery && (
-                  <span className="block text-[10px] font-medium text-slate-500 mt-0.5">
-                    {visibleTags.length} matching tag{visibleTags.length === 1 ? '' : 's'} across all categories
-                  </span>
+            <div className="px-4 h-10 border-b border-slate-800/70 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                {!searchQuery && selectedCategory && (
+                  <span
+                    className={cn(
+                      'w-2 h-2 rounded-full shrink-0',
+                      (TAG_COLOR_STYLES[selectedCategory.color] || TAG_COLOR_STYLES.indigo).dot
+                    )}
+                  />
                 )}
+                <span className="text-xs font-semibold text-slate-200 truncate">
+                  {searchQuery ? 'Search Results' : selectedLabel}
+                </span>
+                <span className="text-[11px] font-medium text-slate-500 tabular-nums shrink-0">
+                  {visibleTags.length}
+                </span>
               </div>
               <button
                 type="button"
                 onClick={startAddTag}
-                className="flex items-center gap-1 text-[11px] font-bold text-indigo-400 hover:text-indigo-300 transition-colors px-2 py-1 rounded-lg hover:bg-indigo-500/10 shrink-0"
+                className="inline-flex items-center gap-1 text-xs font-semibold ld-indigo hover:bg-indigo-500/10 px-2 py-1 rounded-md transition-colors cursor-pointer shrink-0"
               >
-                <Plus size={12} />
+                <Plus size={12.5} strokeWidth={2.25} />
                 New Tag
               </button>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-1.5">
+            <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar">
               {addingTag && (
-                <div className="rounded-xl border border-indigo-500/40 bg-slate-800/80 p-2.5 space-y-2">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                    New tag in {selectedBucket === UNCATEGORIZED ? 'Uncategorized' : selectedLabel}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
+                <div className="px-4 py-3 border-b border-slate-800 bg-slate-950/50 space-y-2.5">
+                  <div className="flex items-center gap-2">
                     <input
                       type="text"
                       value={newTagName}
@@ -1117,26 +1299,28 @@ export const TagRegistryModal: React.FC<TagRegistryModalProps> = ({
                           e.preventDefault();
                           handleAddTag();
                         } else if (e.key === 'Escape') {
+                          e.stopPropagation();
                           setAddingTag(false);
                         }
                       }}
-                      placeholder="Tag name..."
+                      placeholder={`New tag in ${selectedBucket === UNCATEGORIZED ? 'Uncategorized' : selectedLabel}...`}
                       autoFocus
-                      className="flex-1 min-w-[140px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+                      className="flex-1 min-w-0 h-8 bg-slate-900 border border-slate-800 rounded-lg px-2.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 theme-caret"
                     />
                     <button
                       type="button"
                       onClick={handleAddTag}
                       disabled={!newTagName.trim()}
-                      className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white transition-colors"
+                      className="h-8 px-3 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white transition-colors cursor-pointer shrink-0"
                     >
-                      Add Tag
+                      Add
                     </button>
                     <button
                       type="button"
                       onClick={() => setAddingTag(false)}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-white"
+                      className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-100 hover:bg-slate-800/70 transition-colors cursor-pointer shrink-0"
                       title="Cancel"
+                      aria-label="Cancel adding tag"
                     >
                       <X size={14} />
                     </button>
@@ -1146,313 +1330,503 @@ export const TagRegistryModal: React.FC<TagRegistryModalProps> = ({
               )}
 
               {visibleTags.length === 0 && !addingTag && (
-                <div className="rounded-xl border border-dashed border-slate-800 bg-slate-900/30 px-3 py-6 text-center">
-                  <p className="text-xs font-bold text-slate-400">
+                <div className="px-6 py-12 text-center">
+                  <p className="text-xs font-semibold text-slate-400">
                     {searchQuery
-                      ? 'No tags match your search.'
+                      ? 'No matching tags'
                       : selectedBucket === UNCATEGORIZED
-                        ? 'No uncategorized tags.'
-                        : `No tags in ${selectedLabel} yet.`}
+                        ? 'No uncategorized tags'
+                        : `No tags in ${selectedLabel}`}
                   </p>
                   <p className="text-[11px] text-slate-500 mt-1">
-                    Use "New Tag" to add one, or drag a tag here.
+                    {searchQuery
+                      ? 'Try a different keyword or category name.'
+                      : 'Click New Tag above, or drag a tag onto any category.'}
                   </p>
                 </div>
               )}
 
-              {visibleTags.map((tag, tagIdx) => {
-                const style = TAG_COLOR_STYLES[tag.color] || TAG_COLOR_STYLES.indigo;
-                const isEditing = editingTagId === tag.id;
-                const isMoving = movingTagId === tag.id;
-                const isConfirmingDelete = confirmDeleteTagId === tag.id;
-                const canDrag = !isEditing;
-                const showCategoryMeta = !!searchQuery || selectedBucket === UNCATEGORIZED;
+              <div className="divide-y divide-slate-800/50">
+                {visibleTags.map((tag) => {
+                  const style = TAG_COLOR_STYLES[tag.color] || TAG_COLOR_STYLES.indigo;
+                  const isEditing = editingTagId === tag.id;
+                  const isMoving = movingTagId === tag.id;
+                  const isConfirmingDelete = confirmDeleteTagId === tag.id;
+                  const canDrag = !isEditing;
+                  const showCategoryMeta = !!searchQuery || selectedBucket === UNCATEGORIZED;
+                  const uses = usageTotal(tag.id);
+                  const isMenuOpen = openMenu?.kind === 'tag' && openMenu.id === tag.id;
 
-                return (
-                  <div
-                    key={tag.id}
-                    data-registry-tag-id={tag.id}
-                    draggable={canDrag}
-                    onDragStart={(e) => {
-                      if (!canDrag) return;
-                      setDraggingTagId(tag.id);
-                      e.dataTransfer.setData('text/plain', tag.id);
-                      e.dataTransfer.effectAllowed = 'move';
-                    }}
-                    onDragEnd={() => {
-                      setDraggingTagId(null);
-                      setDragOverBucket(null);
-                    }}
-                    className={cn(
-                      'rounded-xl border p-2.5 bg-slate-800/40 border-slate-800 transition-all',
-                      draggingTagId === tag.id && 'opacity-50',
-                      tag.archived && 'opacity-70'
-                    )}
-                  >
-                    <div className="flex items-start gap-2">
-                      <span
-                        className={cn(
-                          'mt-0.5 shrink-0 text-slate-600',
-                          canDrag ? 'cursor-grab active:cursor-grabbing' : 'opacity-30'
-                        )}
-                        title={canDrag ? 'Drag to a category' : undefined}
-                      >
-                        <GripVertical size={14} />
-                      </span>
-                      <span className={cn('w-2.5 h-2.5 rounded-full shrink-0 mt-1', style.dot)} />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-xs font-bold text-slate-100 break-words">{tag.name}</span>
-                          {tag.archived && (
-                            <span className="px-1.5 py-0.5 rounded bg-slate-700 border border-slate-600 text-[9px] font-black uppercase text-slate-400">
-                              Archived
-                            </span>
+                  return (
+                    <div
+                      key={tag.id}
+                      data-registry-tag-id={tag.id}
+                      draggable={canDrag}
+                      onDragStart={(e) => {
+                        if (!canDrag) return;
+                        setOpenMenu(null);
+                        setDraggingTagId(tag.id);
+                        e.dataTransfer.setData('text/plain', tag.id);
+                        e.dataTransfer.effectAllowed = 'move';
+                      }}
+                      onDragEnd={() => {
+                        setDraggingTagId(null);
+                        setDragOverBucket(null);
+                      }}
+                      className={cn(
+                        'group transition-colors',
+                        draggingTagId === tag.id ? 'opacity-40' : 'hover:bg-slate-800/35',
+                        tag.archived && 'opacity-70'
+                      )}
+                    >
+                      <div className="px-4 py-2.5 flex items-center gap-2.5">
+                        <span
+                          className={cn(
+                            'shrink-0 text-slate-600 transition-colors',
+                            canDrag
+                              ? 'cursor-grab active:cursor-grabbing group-hover:text-slate-400'
+                              : 'opacity-25'
                           )}
-                          {showCategoryMeta && (
-                            <span className="px-1.5 py-0.5 rounded bg-slate-900/70 border border-slate-700 text-[9px] font-bold text-slate-400">
-                              {isUncategorizedTag(tag) ? 'Uncategorized' : categoryNameFor(tag.categoryId)}
-                            </span>
-                          )}
-                        </div>
-                        <div
-                          className="mt-0.5 text-[10px] font-medium text-slate-500 flex flex-wrap items-center gap-1"
-                          title={usageTooltip(tag.id)}
+                          title={canDrag ? 'Drag onto a category' : undefined}
                         >
-                          <span>{usageTotal(tag.id)} use{usageTotal(tag.id) === 1 ? '' : 's'}</span>
+                          <GripVertical size={13.5} />
+                        </span>
+                        <span className={cn('w-2.5 h-2.5 rounded-full shrink-0', style.dot)} />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-baseline gap-1.5 min-w-0">
+                            <span className="text-[13px] font-semibold text-slate-100 truncate leading-snug">
+                              {tag.name}
+                            </span>
+                            {showCategoryMeta && (
+                              <span className="text-[11px] font-medium text-slate-500 truncate shrink-0">
+                                ·{' '}
+                                {isUncategorizedTag(tag)
+                                  ? 'Uncategorized'
+                                  : categoryNameFor(tag.categoryId)}
+                              </span>
+                            )}
+                            {tag.archived && (
+                              <span className="text-[10.5px] font-medium text-slate-500 italic shrink-0">
+                                Archived
+                              </span>
+                            )}
+                          </div>
                           {Array.isArray(tag.keywords) && tag.keywords.length > 0 && (
-                            <>
-                              <span>·</span>
-                              <span>{tag.keywords.length} keyword{tag.keywords.length === 1 ? '' : 's'}</span>
-                            </>
+                            <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                              {tag.keywords.join(', ')}
+                            </p>
                           )}
                         </div>
-                      </div>
-                    </div>
 
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                      <IconButton
-                        title={searchQuery ? 'Clear search to reorder' : 'Move tag up'}
-                        onClick={() => reorderTag(tag.id, -1)}
-                        disabled={!!searchQuery || tagIdx === 0}
-                      >
-                        <ArrowUp size={12} />
-                      </IconButton>
-                      <IconButton
-                        title={searchQuery ? 'Clear search to reorder' : 'Move tag down'}
-                        onClick={() => reorderTag(tag.id, 1)}
-                        disabled={!!searchQuery || tagIdx === visibleTags.length - 1}
-                      >
-                        <ArrowDown size={12} />
-                      </IconButton>
-                      <IconButton title="Edit tag" onClick={() => (isEditing ? setEditingTagId(null) : startEditTag(tag))}>
-                        <Edit2 size={12} />
-                      </IconButton>
-                      <IconButton title="Move to another category" onClick={() => setMovingTagId(isMoving ? null : tag.id)}>
-                        <FolderInput size={12} />
-                      </IconButton>
-                      <IconButton title="Promote to level-1 category" onClick={() => promoteTag(tag)}>
-                        <Layers size={12} />
-                      </IconButton>
-                      <IconButton title={tag.archived ? 'Restore tag' : 'Archive tag'} onClick={() => toggleTagArchive(tag.id)}>
-                        {tag.archived ? <RotateCcw size={12} /> : <Archive size={12} />}
-                      </IconButton>
-                      <IconButton
-                        danger
-                        title={isConfirmingDelete ? 'Cancel delete' : 'Delete tag'}
-                        onClick={() => {
-                          setConfirmDeleteTagId(isConfirmingDelete ? null : tag.id);
-                          setEditingTagId(null);
-                          setMovingTagId(null);
-                        }}
-                      >
-                        <Trash2 size={12} />
-                      </IconButton>
-                    </div>
-
-                    {isMoving && (
-                      <div className="mt-2 pt-2 border-t border-slate-700/60">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
-                          Move to...
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {draftCategories.map((cat) => {
-                            const isCurrent = tag.categoryId === cat.id && !isUncategorizedTag(tag);
-                            return (
-                              <button
-                                key={cat.id}
-                                type="button"
-                                disabled={isCurrent}
-                                onClick={() => handleMoveTag(tag.id, cat.id)}
-                                className={cn(
-                                  'inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-bold transition-colors',
-                                  isCurrent
-                                    ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200 cursor-default'
-                                    : 'border-slate-700 bg-slate-900/70 text-slate-300 hover:border-indigo-500/60 hover:text-white'
-                                )}
-                              >
-                                {isCurrent && <Check size={11} />}
-                                <span className={cn('w-2 h-2 rounded-full', (TAG_COLOR_STYLES[cat.color] || TAG_COLOR_STYLES.indigo).dot)} />
-                                {cat.name}
-                              </button>
-                            );
-                          })}
+                        <div className="flex items-center gap-1 shrink-0">
+                          {uses > 0 && (
+                            <span
+                              className="text-[11px] font-medium text-slate-500 tabular-nums pr-1"
+                              title={usageTooltip(tag.id)}
+                            >
+                              {uses}
+                            </span>
+                          )}
                           <button
                             type="button"
-                            disabled={isUncategorizedTag(tag)}
-                            onClick={() => handleMoveTag(tag.id, UNCATEGORIZED)}
+                            onClick={() => (isEditing ? setEditingTagId(null) : startEditTag(tag))}
+                            title="Edit tag"
+                            aria-label={`Edit ${tag.name}`}
                             className={cn(
-                              'inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-bold transition-colors',
-                              isUncategorizedTag(tag)
-                                ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200 cursor-default'
-                                : 'border-slate-700 bg-slate-900/70 text-slate-300 hover:border-indigo-500/60 hover:text-white'
+                              'w-7 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer',
+                              isEditing
+                                ? 'bg-indigo-500/15 ld-indigo'
+                                : 'text-slate-500 hover:text-slate-100 hover:bg-slate-800/80'
                             )}
                           >
-                            {isUncategorizedTag(tag) && <Check size={11} />}
-                            Uncategorized
+                            <Pencil size={12.5} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) =>
+                              setOpenMenu(
+                                isMenuOpen
+                                  ? null
+                                  : { kind: 'tag', id: tag.id, anchor: e.currentTarget }
+                              )
+                            }
+                            title="More actions"
+                            aria-label={`More actions for ${tag.name}`}
+                            aria-expanded={isMenuOpen}
+                            className={cn(
+                              'w-7 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer',
+                              isMenuOpen
+                                ? 'bg-slate-800 text-slate-100'
+                                : 'text-slate-500 hover:text-slate-100 hover:bg-slate-800/80'
+                            )}
+                          >
+                            <MoreHorizontal size={14} />
                           </button>
                         </div>
                       </div>
-                    )}
 
-                    {isEditing && (
-                      <div className="mt-2 pt-2 border-t border-slate-700/60 space-y-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <input
-                            type="text"
-                            value={editTagName}
-                            onChange={(e) => setEditTagName(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                handleSaveTagEdit(tag.id);
-                              } else if (e.key === 'Escape') {
-                                setEditingTagId(null);
-                              }
-                            }}
-                            placeholder="Tag name"
-                            autoFocus
-                            className="flex-1 min-w-[160px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
-                          />
-                          <ColorSwatches value={editTagColor} onChange={setEditTagColor} />
-                        </div>
-                        <div>
-                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                            Parent category
+                      {isMoving && (
+                        <div className="px-4 pb-3 pt-2.5 border-t border-slate-800/70 bg-slate-950/45 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold text-slate-400">
+                              Move "{tag.name}" to
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setMovingTagId(null)}
+                              className="text-slate-500 hover:text-slate-100 p-0.5 rounded cursor-pointer"
+                              aria-label="Cancel move"
+                            >
+                              <X size={12} />
+                            </button>
                           </div>
                           <div className="flex flex-wrap gap-1.5">
                             {draftCategories.map((cat) => {
-                              const active = editTagCategoryId === cat.id;
+                              const isCurrent = tag.categoryId === cat.id && !isUncategorizedTag(tag);
                               return (
                                 <button
                                   key={cat.id}
                                   type="button"
-                                  onClick={() => setEditTagCategoryId(cat.id)}
+                                  disabled={isCurrent}
+                                  onClick={() => handleMoveTag(tag.id, cat.id)}
                                   className={cn(
-                                    'inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-bold transition-colors',
-                                    active
-                                      ? 'border-indigo-500/60 bg-indigo-500/20 text-white'
-                                      : 'border-slate-700 bg-slate-900/70 text-slate-400 hover:text-slate-200'
+                                    'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors',
+                                    isCurrent
+                                      ? 'border-indigo-500/40 bg-indigo-500/12 ld-indigo cursor-default'
+                                      : 'border-slate-800 bg-slate-900 text-slate-200 hover:border-indigo-500/60 hover:text-slate-100 cursor-pointer'
                                   )}
                                 >
-                                  <span className={cn('w-2 h-2 rounded-full', (TAG_COLOR_STYLES[cat.color] || TAG_COLOR_STYLES.indigo).dot)} />
+                                  {isCurrent && <Check size={11} />}
+                                  <span
+                                    className={cn(
+                                      'w-2 h-2 rounded-full',
+                                      (TAG_COLOR_STYLES[cat.color] || TAG_COLOR_STYLES.indigo).dot
+                                    )}
+                                  />
                                   {cat.name}
                                 </button>
                               );
                             })}
                             <button
                               type="button"
-                              onClick={() => setEditTagCategoryId(UNCATEGORIZED)}
+                              disabled={isUncategorizedTag(tag)}
+                              onClick={() => handleMoveTag(tag.id, UNCATEGORIZED)}
                               className={cn(
-                                'inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-bold transition-colors',
-                                editTagCategoryId === UNCATEGORIZED
-                                  ? 'border-indigo-500/60 bg-indigo-500/20 text-white'
-                                  : 'border-slate-700 bg-slate-900/70 text-slate-400 hover:text-slate-200'
+                                'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors',
+                                isUncategorizedTag(tag)
+                                  ? 'border-indigo-500/40 bg-indigo-500/12 ld-indigo cursor-default'
+                                  : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-indigo-500/60 hover:text-slate-100 cursor-pointer'
                               )}
                             >
+                              {isUncategorizedTag(tag) && <Check size={11} />}
                               Uncategorized
                             </button>
                           </div>
                         </div>
-                        <input
-                          type="text"
-                          value={editTagKeywords}
-                          onChange={(e) => setEditTagKeywords(e.target.value)}
-                          placeholder="Keywords for Ledger auto-tagging (comma separated)"
-                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500"
-                        />
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setEditingTagId(null)}
-                            className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-slate-400 hover:text-white"
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleSaveTagEdit(tag.id)}
-                            disabled={!editTagName.trim()}
-                            className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white transition-colors"
-                          >
-                            Save
-                          </button>
-                        </div>
-                      </div>
-                    )}
+                      )}
 
-                    {isConfirmingDelete && (
-                      <div className="mt-2 pt-2 border-t border-slate-700/60">
-                        <p className="text-[11px] text-rose-300 leading-snug mb-2">
-                          Delete tag "{tag.name}"? It will be removed from every task, Agenda item, session and Ledger entry.
-                        </p>
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteTagId(null)}
-                            className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-slate-400 hover:text-white"
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteTag(tag.id)}
-                            className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-rose-600 hover:bg-rose-500 text-white transition-colors"
-                          >
-                            Delete Tag
-                          </button>
+                      {isEditing && (
+                        <div className="px-4 pb-3 pt-2.5 border-t border-slate-800/70 bg-slate-950/45 space-y-2.5">
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            <input
+                              type="text"
+                              value={editTagName}
+                              onChange={(e) => setEditTagName(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleSaveTagEdit(tag.id);
+                                } else if (e.key === 'Escape') {
+                                  e.stopPropagation();
+                                  setEditingTagId(null);
+                                }
+                              }}
+                              placeholder="Tag name"
+                              autoFocus
+                              className="flex-1 min-w-[160px] h-8 bg-slate-900 border border-slate-800 rounded-lg px-2.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 theme-caret"
+                            />
+                            <ColorSwatches value={editTagColor} onChange={setEditTagColor} />
+                          </div>
+                          <div>
+                            <div className="text-[10.5px] font-semibold text-slate-500 mb-1.5">
+                              Parent category
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {draftCategories.map((cat) => {
+                                const active = editTagCategoryId === cat.id;
+                                return (
+                                  <button
+                                    key={cat.id}
+                                    type="button"
+                                    onClick={() => setEditTagCategoryId(cat.id)}
+                                    className={cn(
+                                      'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer',
+                                      active
+                                        ? 'border-indigo-500/40 bg-indigo-500/12 ld-indigo font-semibold'
+                                        : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-100 hover:border-slate-700'
+                                    )}
+                                  >
+                                    <span
+                                      className={cn(
+                                        'w-2 h-2 rounded-full',
+                                        (TAG_COLOR_STYLES[cat.color] || TAG_COLOR_STYLES.indigo).dot
+                                      )}
+                                    />
+                                    {cat.name}
+                                  </button>
+                                );
+                              })}
+                              <button
+                                type="button"
+                                onClick={() => setEditTagCategoryId(UNCATEGORIZED)}
+                                className={cn(
+                                  'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer',
+                                  editTagCategoryId === UNCATEGORIZED
+                                    ? 'border-indigo-500/40 bg-indigo-500/12 ld-indigo font-semibold'
+                                    : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-100 hover:border-slate-700'
+                                )}
+                              >
+                                Uncategorized
+                              </button>
+                            </div>
+                          </div>
+                          <input
+                            type="text"
+                            value={editTagKeywords}
+                            onChange={(e) => setEditTagKeywords(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleSaveTagEdit(tag.id);
+                              } else if (e.key === 'Escape') {
+                                e.stopPropagation();
+                                setEditingTagId(null);
+                              }
+                            }}
+                            placeholder="Auto-tag keywords (comma separated)..."
+                            className="w-full h-8 bg-slate-900 border border-slate-800 rounded-lg px-2.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 theme-caret"
+                          />
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setEditingTagId(null)}
+                              className="h-7 px-2.5 rounded-lg text-[11px] font-semibold text-slate-400 hover:text-slate-100 hover:bg-slate-800/70 transition-colors cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleSaveTagEdit(tag.id)}
+                              disabled={!editTagName.trim()}
+                              className="h-7 px-3 rounded-lg text-[11px] font-semibold bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white transition-colors cursor-pointer"
+                            >
+                              Save
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+                      )}
+
+                      {isConfirmingDelete && (
+                        <div className="px-4 pb-3 pt-2.5 border-t border-slate-800/70 bg-rose-500/[0.06] space-y-2">
+                          <p className="text-[11px] ld-rose leading-relaxed">
+                            Delete tag "{tag.name}"? It will be removed from all tasks, Agenda
+                            items, sessions, and Ledger entries.
+                          </p>
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteTagId(null)}
+                              className="h-7 px-2.5 rounded-lg text-[11px] font-semibold text-slate-400 hover:text-slate-100 hover:bg-slate-800/70 transition-colors cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteTag(tag.id)}
+                              className="h-7 px-3 rounded-lg text-[11px] font-semibold bg-rose-600 hover:bg-rose-500 text-white transition-colors cursor-pointer"
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>
 
         {/* Footer */}
-        <div className="px-4 sm:px-6 py-3 border-t border-slate-800 bg-slate-900/80 flex flex-wrap items-center justify-between gap-2 shrink-0">
-          <span className="text-[11px] text-slate-500 leading-snug">
-            Changes to tasks, Agenda, sessions and Ledger apply when you save.
-          </span>
-          <div className="flex items-center gap-2 ml-auto">
+        <div className="px-5 py-3 border-t border-slate-800 flex items-center justify-between gap-3 shrink-0">
+          <div className="min-w-0">
+            {hasChanges && (
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+                <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 shrink-0" />
+                Unsaved changes
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={onClose}
-              className="px-3.5 py-2 rounded-xl text-xs font-bold text-slate-300 bg-slate-800 hover:bg-slate-700 border border-slate-700 transition-colors"
+              className="h-8 px-3.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-slate-100 hover:bg-slate-800/70 transition-colors cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="button"
               onClick={handleSave}
-              className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-500 shadow-lg shadow-indigo-500/20 transition-colors"
+              className="h-8 px-4 rounded-lg text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 transition-colors cursor-pointer"
             >
               Save Changes
             </button>
           </div>
         </div>
       </div>
+
+      {/* Row Overflow Menu (PopoverPortal) */}
+      {openMenu && (menuCat || menuTag) && (
+        <PopoverPortal
+          anchorElement={openMenu.anchor}
+          onRequestClose={() => setOpenMenu(null)}
+          preferPlacement="below"
+          zIndexClassName="z-[10040]"
+          showArrow={false}
+        >
+          <div
+            data-floating-picker="true"
+            className="w-44 rounded-xl bg-slate-900 border border-slate-800 shadow-2xl py-1 overflow-hidden"
+          >
+            {menuCat && (
+              <>
+                <MenuItem
+                  icon={<ArrowUp size={13} />}
+                  label="Move Up"
+                  disabled={menuCatIdx <= 0 || Boolean(searchQuery)}
+                  onClick={() => {
+                    moveCategory(menuCat.id, -1);
+                    setOpenMenu(null);
+                  }}
+                />
+                <MenuItem
+                  icon={<ArrowDown size={13} />}
+                  label="Move Down"
+                  disabled={menuCatIdx < 0 || menuCatIdx >= draftCategories.length - 1 || Boolean(searchQuery)}
+                  onClick={() => {
+                    moveCategory(menuCat.id, 1);
+                    setOpenMenu(null);
+                  }}
+                />
+                <div className="my-1 border-t border-slate-800/80" />
+                <MenuItem
+                  icon={<ChevronDown size={13} />}
+                  label="Demote to Tag"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    beginDemoteCategory(menuCat);
+                  }}
+                />
+                <MenuItem
+                  icon={menuCat.archived ? <RotateCcw size={13} /> : <Archive size={13} />}
+                  label={menuCat.archived ? 'Restore' : 'Archive'}
+                  onClick={() => {
+                    setOpenMenu(null);
+                    toggleCategoryArchive(menuCat.id);
+                  }}
+                />
+                <div className="my-1 border-t border-slate-800/80" />
+                <MenuItem
+                  icon={<Trash2 size={13} />}
+                  label="Delete Category"
+                  danger
+                  onClick={() => {
+                    setOpenMenu(null);
+                    if (menuCat.isSleep) {
+                      setError(
+                        `Cannot delete "${menuCat.name}": the Sleep category is required for sleep tracking.`
+                      );
+                      setConfirmDeleteCatId(null);
+                      return;
+                    }
+                    setConfirmDeleteCatId(menuCat.id);
+                    setEditingCatId(null);
+                    setDemotingCatId(null);
+                  }}
+                />
+              </>
+            )}
+
+            {menuTag && (
+              <>
+                <MenuItem
+                  icon={<ArrowUp size={13} />}
+                  label="Move Up"
+                  disabled={menuTagVisibleIdx <= 0 || Boolean(searchQuery)}
+                  onClick={() => {
+                    reorderTag(menuTag.id, -1);
+                    setOpenMenu(null);
+                  }}
+                />
+                <MenuItem
+                  icon={<ArrowDown size={13} />}
+                  label="Move Down"
+                  disabled={
+                    menuTagVisibleIdx < 0 ||
+                    menuTagVisibleIdx >= visibleTags.length - 1 ||
+                    Boolean(searchQuery)
+                  }
+                  onClick={() => {
+                    reorderTag(menuTag.id, 1);
+                    setOpenMenu(null);
+                  }}
+                />
+                <div className="my-1 border-t border-slate-800/80" />
+                <MenuItem
+                  icon={<FolderInput size={13} />}
+                  label="Move to Category..."
+                  onClick={() => {
+                    setOpenMenu(null);
+                    setMovingTagId(movingTagId === menuTag.id ? null : menuTag.id);
+                    setEditingTagId(null);
+                    setConfirmDeleteTagId(null);
+                  }}
+                />
+                <MenuItem
+                  icon={<Layers size={13} />}
+                  label="Promote to Category"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    promoteTag(menuTag);
+                  }}
+                />
+                <MenuItem
+                  icon={menuTag.archived ? <RotateCcw size={13} /> : <Archive size={13} />}
+                  label={menuTag.archived ? 'Restore' : 'Archive'}
+                  onClick={() => {
+                    setOpenMenu(null);
+                    toggleTagArchive(menuTag.id);
+                  }}
+                />
+                <div className="my-1 border-t border-slate-800/80" />
+                <MenuItem
+                  icon={<Trash2 size={13} />}
+                  label="Delete Tag"
+                  danger
+                  onClick={() => {
+                    setOpenMenu(null);
+                    setConfirmDeleteTagId(menuTag.id);
+                    setEditingTagId(null);
+                    setMovingTagId(null);
+                  }}
+                />
+              </>
+            )}
+          </div>
+        </PopoverPortal>
+      )}
     </div>,
     document.body
   );

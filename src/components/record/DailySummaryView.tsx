@@ -23,7 +23,7 @@ import {
   SlidersHorizontal,
   Calculator,
   Clock,
-  Sparkles
+  BookOpenCheck
 } from 'lucide-react';
 import {
   computeDayLedgerStats,
@@ -684,7 +684,7 @@ export const DailySummaryView: React.FC<DailySummaryViewProps> = ({ state, dunge
                 {todayLedgerStats.outputs.length > 0 && (
                   <div className="space-y-1.5">
                     <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
-                      <Sparkles size={11} className="ld-indigo" />
+                      <BookOpenCheck size={11} className="ld-indigo" />
                       Today&apos;s Outputs
                     </div>
                     <div className="flex flex-wrap gap-1.5">

@@ -4,7 +4,6 @@ import {
   ChevronRight,
   Plus,
   Search,
-  Tag as TagIcon,
   X,
 } from 'lucide-react';
 import type { LedgerCategory, Tag, TagColor } from '../../types';
@@ -168,16 +167,17 @@ export const CategoryTagCascaderPanel: React.FC<CategoryTagCascaderPanelProps> =
 
   return (
     <div
+      data-floating-picker={embedded ? undefined : 'true'}
       className={cn(
         embedded
           ? 'w-full rounded-xl bg-slate-950/60 border border-slate-800 p-2 space-y-2 overflow-hidden'
-          : 'w-[388px] max-w-[calc(100vw-24px)] rounded-2xl bg-slate-900 border border-slate-700/80 shadow-2xl p-3 space-y-2.5 overflow-hidden'
+          : 'w-[368px] max-w-[calc(100vw-24px)] rounded-xl bg-slate-900 border border-slate-800 shadow-2xl p-2.5 space-y-2 overflow-hidden'
       )}
     >
       {/* Top Search + Clear Row */}
       <div className="flex items-center gap-1.5 shrink-0">
-        <div className="flex-1 min-w-0 flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-slate-950/70 border border-slate-700/80 focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 transition-all">
-          <Search size={12.5} className="ld-indigo shrink-0" />
+        <div className="flex-1 min-w-0 flex items-center gap-2 h-8 px-2.5 rounded-lg bg-slate-950/65 border border-slate-800 focus-within:border-indigo-500 transition-colors">
+          <Search size={12.5} className="text-slate-500 shrink-0" />
           <input
             type="text"
             value={tagSearch}
@@ -190,7 +190,7 @@ export const CategoryTagCascaderPanel: React.FC<CategoryTagCascaderPanelProps> =
             <button
               type="button"
               onClick={() => setTagSearch('')}
-              className="text-slate-400 hover:text-slate-100 cursor-pointer shrink-0"
+              className="text-slate-500 hover:text-slate-100 cursor-pointer shrink-0 transition-colors"
               aria-label="Clear search"
             >
               <X size={12} />
@@ -204,10 +204,10 @@ export const CategoryTagCascaderPanel: React.FC<CategoryTagCascaderPanelProps> =
             onDone?.();
           }}
           className={cn(
-            'px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition-colors cursor-pointer shrink-0',
+            'h-8 px-2.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer shrink-0',
             !selectedCategoryId && !selectedTagId
               ? 'bg-indigo-600 text-white'
-              : 'bg-indigo-500/12 ld-indigo hover:bg-indigo-500/20'
+              : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/70'
           )}
         >
           None
@@ -220,7 +220,7 @@ export const CategoryTagCascaderPanel: React.FC<CategoryTagCascaderPanelProps> =
           'grid grid-rows-[minmax(0,1fr)] gap-0 border-t border-slate-800/80 pt-2 overflow-hidden',
           embedded
             ? 'grid-cols-[114px_minmax(0,1fr)] h-[196px]'
-            : 'grid-cols-[148px_minmax(0,1fr)] h-[248px]'
+            : 'grid-cols-[142px_minmax(0,1fr)] h-[244px]'
         )}
       >
         {/* Column 1: Categories */}
@@ -230,7 +230,7 @@ export const CategoryTagCascaderPanel: React.FC<CategoryTagCascaderPanelProps> =
             embedded ? 'pr-1.5' : 'pr-2'
           )}
         >
-          <div className="px-1.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500 shrink-0">
+          <div className="px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500 shrink-0">
             Category
           </div>
           <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar space-y-0.5 pr-0.5">
@@ -249,34 +249,34 @@ export const CategoryTagCascaderPanel: React.FC<CategoryTagCascaderPanelProps> =
                     handlePickCategory(c.id);
                   }}
                   className={cn(
-                    'w-full flex items-center justify-between gap-1 px-1.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer',
+                    'w-full flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg text-left transition-colors cursor-pointer',
                     isPanelOpen
-                      ? 'bg-indigo-500/15 text-slate-100'
-                      : 'hover:bg-slate-800/65 text-slate-200'
+                      ? 'bg-indigo-500/12 text-slate-100'
+                      : 'hover:bg-slate-800/60 text-slate-300 hover:text-slate-100'
                   )}
                 >
-                  <span className="flex items-center gap-1.5 min-w-0">
+                  <span className="flex items-center gap-2 min-w-0">
                     <span className={cn('w-2 h-2 rounded-full shrink-0', st.dot)} />
                     <span
                       className={cn(
-                        'text-xs truncate leading-[1.35]',
-                        isPanelOpen || isBoundCat ? 'font-bold text-slate-100' : 'font-medium'
+                        'text-xs truncate leading-snug',
+                        isPanelOpen || isBoundCat ? 'font-semibold text-slate-100' : 'font-medium'
                       )}
                     >
                       {c.name}
                     </span>
                   </span>
-                  <span className="flex items-center gap-0.5 shrink-0">
+                  <span className="flex items-center gap-1 shrink-0">
                     {isBoundCat && !isPanelOpen && (
-                      <Check size={10.5} className="ld-indigo" strokeWidth={3} />
+                      <Check size={11} className="ld-indigo" strokeWidth={2.75} />
                     )}
                     {!embedded && tagCount > 0 && (
-                      <span className="text-[10px] font-semibold text-slate-500 tabular-nums">
+                      <span className="text-[10px] font-medium text-slate-500 tabular-nums">
                         {tagCount}
                       </span>
                     )}
                     <ChevronRight
-                      size={11.5}
+                      size={11}
                       className={cn(
                         'transition-colors',
                         isPanelOpen ? 'ld-indigo' : 'text-slate-600'
@@ -299,33 +299,33 @@ export const CategoryTagCascaderPanel: React.FC<CategoryTagCascaderPanelProps> =
                     setIsCreatingTag(false);
                   }}
                   className={cn(
-                    'w-full flex items-center justify-between gap-1 px-1.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer mt-1 border-t border-slate-800/60 pt-2',
+                    'w-full flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg text-left transition-colors cursor-pointer mt-1 border-t border-slate-800/70 pt-2',
                     resolvedPanelCatId === '__unlinked__'
-                      ? 'bg-indigo-500/15 text-slate-100'
-                      : 'hover:bg-slate-800/65 text-slate-400'
+                      ? 'bg-indigo-500/12 text-slate-100'
+                      : 'hover:bg-slate-800/60 text-slate-400 hover:text-slate-100'
                   )}
                 >
-                  <span className="flex items-center gap-1.5 min-w-0">
+                  <span className="flex items-center gap-2 min-w-0">
                     <span className="w-2 h-2 rounded-full bg-slate-500 shrink-0" />
                     <span
                       className={cn(
-                        'text-xs truncate leading-[1.35]',
+                        'text-xs truncate leading-snug',
                         resolvedPanelCatId === '__unlinked__'
-                          ? 'font-bold text-slate-100'
+                          ? 'font-semibold text-slate-100'
                           : 'font-medium'
                       )}
                     >
                       Other
                     </span>
                   </span>
-                  <span className="flex items-center gap-0.5 shrink-0">
+                  <span className="flex items-center gap-1 shrink-0">
                     {!embedded && (
-                      <span className="text-[10px] font-semibold text-slate-500 tabular-nums">
+                      <span className="text-[10px] font-medium text-slate-500 tabular-nums">
                         {unlinkedTags.length}
                       </span>
                     )}
                     <ChevronRight
-                      size={11.5}
+                      size={11}
                       className={cn(
                         resolvedPanelCatId === '__unlinked__' ? 'ld-indigo' : 'text-slate-600'
                       )}
@@ -335,7 +335,7 @@ export const CategoryTagCascaderPanel: React.FC<CategoryTagCascaderPanelProps> =
               )}
 
             {filteredCategories.length === 0 && unlinkedTags.length === 0 && (
-              <div className="py-4 px-2 text-center text-[11px] text-slate-500">
+              <div className="py-5 px-2 text-center text-[11px] text-slate-500">
                 No categories
               </div>
             )}
@@ -349,8 +349,8 @@ export const CategoryTagCascaderPanel: React.FC<CategoryTagCascaderPanelProps> =
             embedded ? 'pl-2' : 'pl-2.5'
           )}
         >
-          <div className="flex items-center justify-between gap-1.5 px-1 pb-1 shrink-0">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 truncate">
+          <div className="flex items-center justify-between gap-1.5 px-1.5 pb-1.5 shrink-0">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 truncate">
               {panelCategoryObj
                 ? `${panelCategoryObj.name} · Tag`
                 : resolvedPanelCatId === '__unlinked__'
@@ -365,10 +365,10 @@ export const CategoryTagCascaderPanel: React.FC<CategoryTagCascaderPanelProps> =
                   onDone?.();
                 }}
                 className={cn(
-                  'text-[10px] font-bold px-1.5 py-0.5 rounded transition-colors cursor-pointer shrink-0',
+                  'text-[10px] font-semibold px-1.5 py-0.5 rounded-md transition-colors cursor-pointer shrink-0',
                   selectedCategoryId === panelCategoryObj.id && !selectedTagId
                     ? 'bg-indigo-600 text-white'
-                    : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/80'
+                    : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/70'
                 )}
                 title={`Use ${panelCategoryObj.name} without a specific tag`}
               >
@@ -403,48 +403,40 @@ export const CategoryTagCascaderPanel: React.FC<CategoryTagCascaderPanelProps> =
                     }
                   }}
                   className={cn(
-                    'w-full flex items-center justify-between gap-1.5 px-1.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer',
+                    'w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-left transition-colors cursor-pointer',
                     isSel
-                      ? 'bg-indigo-500/15 text-slate-100'
-                      : 'hover:bg-slate-800/65 text-slate-100'
+                      ? 'bg-indigo-500/12 text-slate-100'
+                      : 'hover:bg-slate-800/60 text-slate-200 hover:text-slate-100'
                   )}
                 >
-                  <span className="flex items-center gap-1.5 min-w-0">
+                  <span className="flex items-center gap-2 min-w-0">
                     <span
-                      className={cn(
-                        'w-3.5 h-3.5 rounded-[4px] border flex items-center justify-center shrink-0 transition-colors',
-                        isSel
-                          ? 'bg-indigo-600 border-indigo-600 text-white'
-                          : 'border-slate-600/80 bg-transparent'
-                      )}
-                    >
-                      {isSel && <Check size={9.5} strokeWidth={3} />}
-                    </span>
-                    <TagIcon
-                      size={12.5}
-                      style={{ color: st.hex, fill: st.hex }}
-                      className="shrink-0"
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: st.hex }}
                     />
                     <span
                       className={cn(
-                        'text-xs truncate leading-[1.35] text-slate-100',
-                        isSel ? 'font-bold' : 'font-medium'
+                        'text-xs truncate leading-snug',
+                        isSel ? 'font-semibold text-slate-100' : 'font-medium'
                       )}
                     >
                       {t.name}
                     </span>
                   </span>
-                  {hintCat && (
-                    <span className="text-[10px] font-medium text-slate-500 shrink-0 truncate max-w-[56px]">
-                      {hintCat.name}
-                    </span>
-                  )}
+                  <span className="flex items-center gap-1.5 shrink-0">
+                    {hintCat && (
+                      <span className="text-[10px] font-medium text-slate-500 truncate max-w-[56px]">
+                        {hintCat.name}
+                      </span>
+                    )}
+                    {isSel && <Check size={12} className="ld-indigo shrink-0" strokeWidth={2.75} />}
+                  </span>
                 </button>
               );
             })}
 
             {rightPanelTags.length === 0 && (
-              <div className="py-5 px-2 text-center text-[11px] text-slate-500">
+              <div className="py-6 px-2 text-center text-[11px] text-slate-500">
                 {normalizedTagSearch
                   ? 'No matching tags'
                   : panelCategoryObj
@@ -467,9 +459,9 @@ export const CategoryTagCascaderPanel: React.FC<CategoryTagCascaderPanelProps> =
                     }
                     setIsCreatingTag(true);
                   }}
-                  className="w-full px-2 py-1.5 rounded-lg border border-slate-700/80 hover:border-indigo-500/60 bg-slate-950/40 hover:bg-slate-800/70 text-[11px] font-bold text-slate-100 flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                  className="w-full h-7 px-2 rounded-lg text-[11px] font-semibold text-slate-400 hover:text-slate-100 hover:bg-slate-800/70 flex items-center justify-center gap-1 transition-colors cursor-pointer"
                 >
-                  <Plus size={11.5} strokeWidth={2.5} className="shrink-0" />
+                  <Plus size={12} strokeWidth={2.25} className="shrink-0 ld-indigo" />
                   <span className="truncate">
                     {tagSearch.trim()
                       ? `Create "${tagSearch.trim()}"`
@@ -481,7 +473,7 @@ export const CategoryTagCascaderPanel: React.FC<CategoryTagCascaderPanelProps> =
                   </span>
                 </button>
               ) : (
-                <div className="space-y-2 p-2 rounded-xl bg-slate-950/60 border border-slate-800">
+                <div className="space-y-2 p-2 rounded-lg bg-slate-950/60 border border-slate-800">
                   <input
                     type="text"
                     value={newTagName}
@@ -491,7 +483,7 @@ export const CategoryTagCascaderPanel: React.FC<CategoryTagCascaderPanelProps> =
                       if (e.key === 'Escape') setIsCreatingTag(false);
                     }}
                     placeholder="New tag name..."
-                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 theme-caret"
+                    className="w-full h-7 bg-slate-900 border border-slate-800 rounded-md px-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 theme-caret"
                     autoFocus
                   />
                   <div className="flex items-center gap-1.5 flex-wrap">
@@ -507,7 +499,7 @@ export const CategoryTagCascaderPanel: React.FC<CategoryTagCascaderPanelProps> =
                             'w-3.5 h-3.5 rounded-full transition-transform cursor-pointer',
                             newTagColor === col
                               ? 'scale-115 ring-2 ring-offset-1 ring-offset-slate-900 ring-indigo-500'
-                              : 'opacity-75 hover:opacity-100'
+                              : 'opacity-70 hover:opacity-100'
                           )}
                           aria-label={s.label}
                         />
@@ -522,7 +514,7 @@ export const CategoryTagCascaderPanel: React.FC<CategoryTagCascaderPanelProps> =
                       <button
                         type="button"
                         onClick={() => setIsCreatingTag(false)}
-                        className="px-1.5 py-0.5 rounded text-[11px] font-semibold text-slate-400 hover:text-slate-100 cursor-pointer"
+                        className="px-2 py-0.5 rounded-md text-[11px] font-medium text-slate-400 hover:text-slate-100 cursor-pointer"
                       >
                         Cancel
                       </button>
@@ -530,7 +522,7 @@ export const CategoryTagCascaderPanel: React.FC<CategoryTagCascaderPanelProps> =
                         type="button"
                         disabled={!newTagName.trim()}
                         onClick={handleConfirmCreateTag}
-                        className="px-2 py-0.5 rounded-md bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer"
+                        className="px-2.5 py-0.5 rounded-md bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-[11px] font-semibold cursor-pointer"
                       >
                         Create
                       </button>

@@ -1,6 +1,6 @@
-export const APP_VERSION = 'v1.8.7';
-export const LAST_UPDATE_DATE = '2026-12-24';
-export const LAST_UPDATE_TIME = '20:14:53';
+export const APP_VERSION = 'v1.9.6';
+export const LAST_UPDATE_DATE = '2026-12-25';
+export const LAST_UPDATE_TIME = '20:45:00';
 
 export interface ReleaseLog {
   version: string;
@@ -11,6 +11,98 @@ export interface ReleaseLog {
 }
 
 export const RELEASE_HISTORY: ReleaseLog[] = [
+  {
+    version: 'v1.9.6',
+    date: '2026-12-25',
+    time: '20:45:00',
+    title: 'Version 1.9.6 - Performance Boost & Ledger/Timer Workflow Polish',
+    items: [
+      { category: 'Performance', description: 'Debounced full-state cloud dirty-checks with safe unload flush, switched Ledger List inline text editing to local drafts with Undo support, narrowed timer store subscriptions, eliminated per-second localStorage writes and redundant 4x/sec header renders, and pre-filtered Ledger Calendar entries to the visible date window.' },
+      { category: 'Ledger Live Control', description: 'Clicking any live timer entry in Ledger Calendar, List, or the 24h ribbon now opens a quick-control popover to edit live Goal / Think / Output notes or pause/resume/finish the timer in place.' },
+      { category: 'Stopwatch Rest & Locate', description: 'Added an optional Stopwatch Rest soft reminder (chime & notification at target minutes without stopping Rest) in Explore Timer Settings, plus a Locate in List action on Calendar blocks with smooth auto-scroll highlight.' }
+    ]
+  },
+  {
+    version: 'v1.9.5',
+    date: '2026-12-25',
+    time: '20:10:00',
+    title: 'Version 1.9.5 - Stopwatch Loop & Cycle Controls',
+    items: [
+      { category: 'Stopwatch Loop', description: 'Enabled Loop and Loop Cycles (∞ or 2+ times) settings for Stopwatch mode alongside Pomodoro Countdown, with a matching Loop progress readout inside the Stopwatch ring.' },
+      { category: 'Rest Behavior', description: 'When Loop is off (or the final Loop cycle completes), finishing Stopwatch Rest automatically stops to idle instead of starting another Stopwatch; only active Loop cycles chain Rest directly into the next Stopwatch.' }
+    ]
+  },
+  {
+    version: 'v1.9.4',
+    date: '2026-12-25',
+    time: '19:45:00',
+    title: 'Version 1.9.4 - Wider Ledger Horizontal Axis & Live Timer Entry',
+    items: [
+      { category: 'Ledger Layout', description: 'Unlocked full viewport width on the Ledger tab, expanded Calendar base column widths across Day / 3 Days / Week views, and raised the horizontal timeline zoom ceiling to 4x.' },
+      { category: 'Live Timer Sync', description: 'Displayed actively running, paused, and resting timers (Stopwatch, Pomodoro Countdown, and Rest) as real-time live entries across Ledger Calendar, List, and the 24h ribbon without polluting saved history or duplicating entries on Stop.' }
+    ]
+  },
+  {
+    version: 'v1.9.3',
+    date: '2026-12-25',
+    time: '19:15:00',
+    title: 'Version 1.9.3 - Ledger Calendar/List & Session Sync Fixes',
+    items: [
+      { category: 'Ledger Views', description: 'Fixed Calendar block editor save race where metadata edits could be overwritten by time updates, aligned Calendar default day axis with configured day reset hour, recomputed settlementDate on List time edits, and kept zero-duration/future-open entries visible on Calendar.' },
+      { category: 'Session Sync', description: 'Centralized Ledger-to-Session synchronization in global state, automatically mirrored Backfill sessions into Ledger, synced Focus-to-Rest/Pause switches, splits, merges, and Ledger Undo snapshots cleanly with Session history and rewards.' }
+    ]
+  },
+  {
+    version: 'v1.9.2',
+    date: '2026-12-25',
+    time: '18:30:00',
+    title: 'Version 1.9.2 - Auto-Pause Safety Limit & Trim Recovery',
+    items: [
+      { category: 'Timer', description: 'Added a configurable Auto-Pause Safety Limit (60m / 90m / 2h / 3h / 4h / custom / Off, default 2h) in Timer Settings along with a 10-minute pre-pause chime and browser notification alert.' },
+      { category: 'Recovery', description: 'Upgraded the Timer Auto-Paused modal with end-time trimming (-15m / -30m / -1h / Cap at limit / exact time picker), optional Rest or Pause logging for the trimmed tail in Ledger, and confirmed Discard.' }
+    ]
+  },
+  {
+    version: 'v1.9.1',
+    date: '2026-12-24',
+    time: '22:45:00',
+    title: 'Version 1.9.1 - Adjustable Ledger Entry Mode (Focus / Rest / Pause)',
+    items: [
+      { category: 'Ledger', description: 'Added freely adjustable Focus / Rest / Pause mode controls in Edit & New Time Block popovers, Calendar right-click menus, Ledger List rows, List Quick-Add bar, and multi-select Bulk Actions with Undo support.' },
+      { category: 'Rewards & Stats', description: 'Switching an entry between Focus, Rest, and Pause automatically clears or enables Expedition binding and reconciles settled coins, XP, Record focus history, and awake/productive stats.' }
+    ]
+  },
+  {
+    version: 'v1.9.0',
+    date: '2026-12-24',
+    time: '22:30:00',
+    title: 'Version 1.9.0 - Ledger Interaction Upgrades',
+    items: [
+      { category: 'Undo & Shortcuts', description: 'Added a Ledger-scoped Undo stack with a floating Undo toast and Cmd/Ctrl+Z support across delete, split, merge, move, resize, and bulk actions, plus keyboard shortcuts (1/2/3 view switching, N quick-add, Tab/Enter list cell navigation).' },
+      { category: 'Calendar', description: 'Added hover Fill Gap quick creation for exact empty spans between blocks, right-click block context menus (Continue, Duplicate, Split, Merge with previous/next, Delete), and inline tag creation.' },
+      { category: 'List & Analytics', description: 'Unified all List Category/Tag pickers onto the searchable two-column cascader, added live search, No Output / Unbound review filters, multi-select bulk actions (Classify, Bind Expedition, Merge, Delete), and direct entry jump from Analytics Outputs Log.' }
+    ]
+  },
+  {
+    version: 'v1.8.9',
+    date: '2026-12-24',
+    time: '22:05:00',
+    title: 'Version 1.8.9 - Output Icon Update',
+    items: [
+      { category: 'UI Polish', description: 'Updated all Output-related icons across Ledger Calendar, Ledger List, Time Block form, and Daily Summary to Lucide BookOpenCheck.' }
+    ]
+  },
+  {
+    version: 'v1.8.8',
+    date: '2026-12-24',
+    time: '21:55:00',
+    title: 'Version 1.8.8 - Unified Ledger Modals & Minimalist Tag Registry',
+    items: [
+      { category: 'Tag Registry', description: 'Redesigned Tag Registry into a clean master-detail workspace with flat hairline-separated rows, direct inline Edit access, a compact overflow menu for secondary actions (reorder, move, promote, demote, archive, delete), and full drag-and-drop support.' },
+      { category: 'Ledger', description: 'Streamlined Edit and New Time Block popovers with an inline Start-to-End time bar, a single unified Category & Tag trigger opening the two-column cascader, icon-prefixed Output and Note fields, and a single crisp duration or Live indicator.' },
+      { category: 'UI Polish', description: 'Unified Split Mixed Interval, Category/Tag Cascader, Time Picker, and Timer Auto-Pause dialogs under one consistent rounded surface language with calibrated contrast across all six dark and light themes.' }
+    ]
+  },
   {
     version: 'v1.8.7',
     date: '2026-12-24',

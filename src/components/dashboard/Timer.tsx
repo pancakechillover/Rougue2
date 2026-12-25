@@ -9,6 +9,7 @@ import { triggerSimpleConfetti } from '../../lib/effects';
 import { createWorkerTimer } from '../../lib/workerTimer';
 import { useBackgroundKeepAlive } from '../../lib/keepAlive';
 import { generateRewardChoicesForSession } from '../../lib/rewardLogic';
+import { useShallow } from 'zustand/react/shallow';
 import { useTimerStore } from '../../hooks/useTimerStore';
 import { resolveNoteTargetSession } from '../../lib/sessionJournalSync';
 import { useDistractionButton } from '../../hooks/useLongPress';
@@ -130,7 +131,35 @@ export const Timer = React.memo<TimerProps>(({
   isRestOvertime = false,
   onClearRestOvertime,
 }) => {
-  const { timeLeft, setTimeLeft, pausedAt, distractions, _setDistractions, activeRewardSession, setActiveRewardSession, showFocusPrompt: storeFocusPrompt, setShowFocusPrompt: setStoreFocusPrompt, studyNote, setStudyNote, setLastCompletedSession } = useTimerStore();
+  const {
+    timeLeft,
+    setTimeLeft,
+    pausedAt,
+    distractions,
+    _setDistractions,
+    activeRewardSession,
+    setActiveRewardSession,
+    showFocusPrompt: storeFocusPrompt,
+    setShowFocusPrompt: setStoreFocusPrompt,
+    studyNote,
+    setStudyNote,
+    setLastCompletedSession,
+  } = useTimerStore(
+    useShallow((s) => ({
+      timeLeft: s.timeLeft,
+      setTimeLeft: s.setTimeLeft,
+      pausedAt: s.pausedAt,
+      distractions: s.distractions,
+      _setDistractions: s._setDistractions,
+      activeRewardSession: s.activeRewardSession,
+      setActiveRewardSession: s.setActiveRewardSession,
+      showFocusPrompt: s.showFocusPrompt,
+      setShowFocusPrompt: s.setShowFocusPrompt,
+      studyNote: s.studyNote,
+      setStudyNote: s.setStudyNote,
+      setLastCompletedSession: s.setLastCompletedSession,
+    }))
+  );
   const isPaused = !isActive && !isResting && pausedAt !== null;
   const [showRewards, setShowRewards] = useState<{ session: StudySession; choices: RewardCard[] } | null>(null);
   const [showFocusPrompt, setShowFocusPrompt] = useState(false);

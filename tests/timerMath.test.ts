@@ -11,10 +11,15 @@ import {
   planCountdownResume,
   planCountdownComplete,
   planStopwatchPause,
+  planStopwatchRestEnd,
   planStopwatchResume,
   planStopwatchStop,
   planCountdownToStopwatch,
   planStopwatchToCountdown,
+  resolveLongTimerAutoPauseMs,
+  shouldTriggerLongTimerWarning,
+  shouldTriggerStopwatchRestReminder,
+  planTrimmedLongTimerStop,
 } from '../src/lib/timerMath.ts';
 
 function makeStopwatch(overrides: Partial<StopwatchDraft> = {}): StopwatchDraft {
@@ -592,3 +597,190 @@ test('Stopwatch stop while paused caps focus at pauseStartMs and logs pause if >
     endMs: stopAt,
   });
 });
+
+test('resolveLongTimerAutoPauseMs handles default, off, and bounds clamping', () => {
+  assert.equal(resolveLongTimerAutoPauseMs(undefined), 120 * 60_000);
+  assert.equal(resolveLongTimerAutoPauseMs(0), null);
+  assert.equal(resolveLongTimerAutoPauseMs(5), 15 * 60_000);
+  assert.equal(resolveLongTimerAutoPauseMs(90), 90 * 60_000);
+  assert.equal(resolveLongTimerAutoPauseMs(999), 480 * 60_000);
+});
+
+test('shouldTriggerLongTimerWarning fires strictly inside the 10-minute lead window', () => {
+  const limit90 = 90 * 60_000;
+  assert.equal(shouldTriggerLongTimerWarning({ sinceBaselineMs: 79 * 60_000, limitMs: limit90 }), false);
+  assert.equal(shouldTriggerLongTimerWarning({ sinceBaselineMs: 80 * 60_000, limitMs: limit90 }), true);
+  assert.equal(shouldTriggerLongTimerWarning({ sinceBaselineMs: 89 * 60_000, limitMs: limit90 }), true);
+  // Already exceeded limit: auto-pause fires instead of pre-pause warning
+  assert.equal(shouldTriggerLongTimerWarning({ sinceBaselineMs: 90 * 60_000, limitMs: limit90 }), false);
+  assert.equal(shouldTriggerLongTimerWarning({ sinceBaselineMs: 140 * 60_000, limitMs: limit90 }), false);
+  // Short limits (< 30m) or disabled (null) skip warning
+  assert.equal(shouldTriggerLongTimerWarning({ sinceBaselineMs: 15 * 60_000, limitMs: 20 * 60_000 }), false);
+  assert.equal(shouldTriggerLongTimerWarning({ sinceBaselineMs: 80 * 60_000, limitMs: null }), false);
+});
+
+test('planTrimmedLongTimerStop trims forgotten overtime and optionally logs Rest or Pause tail', () => {
+  const startMs = 100_000_000;
+  const pausedAtMs = startMs + 180 * 60_000; // ran 3h
+  const trimmedEndMs = startMs + 75 * 60_000; // actually finished at 75m
+
+  const restTail = planTrimmedLongTimerStop({
+    startMs,
+    pausedAtMs,
+    trimmedEndMs,
+    tailMode: 'rest',
+  });
+  assert.deepEqual(restTail.focusSpan, {
+    startMs,
+    endMs: trimmedEndMs,
+    focusMinutes: 75,
+  });
+  assert.deepEqual(restTail.tailSpan, {
+    startMs: trimmedEndMs,
+    endMs: pausedAtMs,
+  });
+
+  const pauseTail = planTrimmedLongTimerStop({
+    startMs,
+    pausedAtMs,
+    trimmedEndMs,
+    tailMode: 'pause',
+  });
+  assert.equal(pauseTail.focusSpan?.focusMinutes, 75);
+  assert.deepEqual(pauseTail.tailSpan, {
+    startMs: trimmedEndMs,
+    endMs: pausedAtMs,
+  });
+
+  const noTail = planTrimmedLongTimerStop({
+    startMs,
+    pausedAtMs,
+    trimmedEndMs,
+    tailMode: 'none',
+  });
+  assert.equal(noTail.focusSpan?.focusMinutes, 75);
+  assert.equal(noTail.tailSpan, null);
+
+  // Clamping: trimming to start drops focus span (< 30s)
+  const allTrimmed = planTrimmedLongTimerStop({
+    startMs,
+    pausedAtMs,
+    trimmedEndMs: startMs - 60_000,
+    tailMode: 'rest',
+  });
+  assert.equal(allTrimmed.effectiveEndMs, startMs);
+  assert.equal(allTrimmed.focusSpan, null);
+  assert.deepEqual(allTrimmed.tailSpan, { startMs, endMs: pausedAtMs });
+});
+
+test('planStopwatchRestEnd stops after single rest when Loop is off, and chains cycles when Loop is on', () => {
+  // Loop off -> single Stopwatch + Rest, then stop
+  assert.deepEqual(
+    planStopwatchRestEnd({ isLooping: false, loopTarget: 0, loopCount: 0 }),
+    { nextLoopCount: 0, shouldStartNextStopwatch: false }
+  );
+  assert.deepEqual(
+    planStopwatchRestEnd({ isLooping: false, loopTarget: 3, loopCount: 1 }),
+    { nextLoopCount: 0, shouldStartNextStopwatch: false }
+  );
+
+  // Infinite Loop (loopTarget === 0) -> always continues and increments
+  assert.deepEqual(
+    planStopwatchRestEnd({ isLooping: true, loopTarget: 0, loopCount: 0 }),
+    { nextLoopCount: 1, shouldStartNextStopwatch: true }
+  );
+  assert.deepEqual(
+    planStopwatchRestEnd({ isLooping: true, loopTarget: 0, loopCount: 4 }),
+    { nextLoopCount: 5, shouldStartNextStopwatch: true }
+  );
+
+  // Finite Loop (loopTarget === 3) -> continues after cycles 1 & 2, stops after cycle 3
+  assert.deepEqual(
+    planStopwatchRestEnd({ isLooping: true, loopTarget: 3, loopCount: 0 }),
+    { nextLoopCount: 1, shouldStartNextStopwatch: true }
+  );
+  assert.deepEqual(
+    planStopwatchRestEnd({ isLooping: true, loopTarget: 3, loopCount: 1 }),
+    { nextLoopCount: 2, shouldStartNextStopwatch: true }
+  );
+  assert.deepEqual(
+    planStopwatchRestEnd({ isLooping: true, loopTarget: 3, loopCount: 2 }),
+    { nextLoopCount: 3, shouldStartNextStopwatch: false }
+  );
+
+  // Stale completed loopCount >= loopTarget wraps cleanly to cycle 1
+  assert.deepEqual(
+    planStopwatchRestEnd({ isLooping: true, loopTarget: 3, loopCount: 3 }),
+    { nextLoopCount: 1, shouldStartNextStopwatch: true }
+  );
+});
+
+test('shouldTriggerStopwatchRestReminder fires once at target minutes and respects toggles', () => {
+  const restStartMs = 1_000_000;
+
+  // Before threshold
+  assert.equal(
+    shouldTriggerStopwatchRestReminder({
+      isStopwatchRest: true,
+      reminderEnabled: true,
+      reminderMinutes: 5,
+      restStartMs,
+      nowMs: restStartMs + 4 * 60_000 + 59_000,
+      alreadyNotified: false,
+    }),
+    false
+  );
+
+  // At threshold
+  assert.equal(
+    shouldTriggerStopwatchRestReminder({
+      isStopwatchRest: true,
+      reminderEnabled: true,
+      reminderMinutes: 5,
+      restStartMs,
+      nowMs: restStartMs + 5 * 60_000,
+      alreadyNotified: false,
+    }),
+    true
+  );
+
+  // Already notified -> never repeats
+  assert.equal(
+    shouldTriggerStopwatchRestReminder({
+      isStopwatchRest: true,
+      reminderEnabled: true,
+      reminderMinutes: 5,
+      restStartMs,
+      nowMs: restStartMs + 10 * 60_000,
+      alreadyNotified: true,
+    }),
+    false
+  );
+
+  // Disabled or not Stopwatch Rest -> false
+  assert.equal(
+    shouldTriggerStopwatchRestReminder({
+      isStopwatchRest: true,
+      reminderEnabled: false,
+      reminderMinutes: 5,
+      restStartMs,
+      nowMs: restStartMs + 10 * 60_000,
+      alreadyNotified: false,
+    }),
+    false
+  );
+  assert.equal(
+    shouldTriggerStopwatchRestReminder({
+      isStopwatchRest: false,
+      reminderEnabled: true,
+      reminderMinutes: 5,
+      restStartMs,
+      nowMs: restStartMs + 10 * 60_000,
+      alreadyNotified: false,
+    }),
+    false
+  );
+});
+
+
+

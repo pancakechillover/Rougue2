@@ -12,6 +12,7 @@ import {
 import { cn, getDungeonProgress } from '../../lib/utils';
 import { TAG_COLOR_STYLES } from '../../lib/tags';
 import { getFreeActivityAutoTagPatch, resolveTagAndCategoryFromDungeon } from '../../lib/ledgerUtils';
+import { useShallow } from 'zustand/react/shallow';
 import { useTimerStore, type TimerMode } from '../../hooks/useTimerStore';
 import type { Dungeon, LedgerCategory, MajorDungeon, Tag, TagColor } from '../../types';
 import { TimerLoopSettings } from './TimerLoopSettings';
@@ -39,6 +40,10 @@ interface TimerSettingsProps {
   setEnableRest: (val: boolean) => void;
   flexibleRest: boolean;
   setFlexibleRest: (val: boolean) => void;
+  stopwatchRestReminderEnabled?: boolean;
+  setStopwatchRestReminderEnabled?: (val: boolean) => void;
+  stopwatchRestReminderMinutes?: number;
+  setStopwatchRestReminderMinutes?: (val: number) => void;
   isLooping: boolean;
   setIsLooping: (val: boolean) => void;
   loopTarget: number;
@@ -73,6 +78,10 @@ export const TimerSettings: React.FC<TimerSettingsProps> = ({
   setEnableRest,
   flexibleRest,
   setFlexibleRest,
+  stopwatchRestReminderEnabled = false,
+  setStopwatchRestReminderEnabled,
+  stopwatchRestReminderMinutes = 5,
+  setStopwatchRestReminderMinutes,
   isLooping,
   setIsLooping,
   loopTarget,
@@ -87,7 +96,14 @@ export const TimerSettings: React.FC<TimerSettingsProps> = ({
   addPreset,
   removePreset,
 }) => {
-  const { stopwatch, patchStopwatch, studyNote, setStudyNote } = useTimerStore();
+  const { stopwatch, patchStopwatch, studyNote, setStudyNote } = useTimerStore(
+    useShallow((s) => ({
+      stopwatch: s.stopwatch,
+      patchStopwatch: s.patchStopwatch,
+      studyNote: s.studyNote,
+      setStudyNote: s.setStudyNote,
+    }))
+  );
   const [deleteConfirm, setDeleteConfirm] = useState<{ focus: number; rest: number } | null>(null);
   const [expOpen, setExpOpen] = useState(false);
   const [tagOpen, setTagOpen] = useState(false);
@@ -476,13 +492,11 @@ export const TimerSettings: React.FC<TimerSettingsProps> = ({
                   />
                   <span>Rest</span>
                 </label>
-                {isCountdown && (
-                  <TimerLoopSettings
-                    isLooping={isLooping}
-                    setIsLooping={setIsLooping}
-                    setLoopCount={setLoopCount}
-                  />
-                )}
+                <TimerLoopSettings
+                  isLooping={isLooping}
+                  setIsLooping={setIsLooping}
+                  setLoopCount={setLoopCount}
+                />
               </div>
 
               {isCountdown && (
@@ -552,31 +566,99 @@ export const TimerSettings: React.FC<TimerSettingsProps> = ({
               </label>
             )}
 
-            {/* Loop Count Target (when Loop is enabled) */}
-            {isCountdown && isLooping && (
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-[0.14em] select-none">
-                  Loop Cycles
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <SpinnerInput
-                    allowInfinity
-                    min={2}
-                    value={loopTarget < 2 ? -1 : loopTarget}
-                    onChange={(val) => {
-                      if (typeof val === 'number' && val >= 2) {
-                        setLoopTarget(val);
-                      } else {
-                        setLoopTarget(0);
-                      }
-                      setLoopCount(0);
-                    }}
-                    className="w-20 h-7 py-0 px-2 rounded-lg text-xs leading-normal text-center bg-slate-950/50 border-slate-800/90 text-slate-100 focus:border-indigo-500/60 font-mono font-bold"
-                  />
-                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider select-none">
-                    Times
+            {/* Stopwatch Rest Soft Reminder (Stopwatch only, when Rest is enabled) */}
+            {!isCountdown && enableRest && setStopwatchRestReminderEnabled && (
+              <div className="rounded-xl bg-slate-950/35 border border-slate-800/70 px-2.5 py-2 space-y-2">
+                <label
+                  className="flex items-center justify-between gap-2.5 cursor-pointer select-none"
+                  title="Plays a gentle chime and notification once Rest reaches the target duration, without stopping Rest"
+                >
+                  <span className="flex flex-col gap-0.5 min-w-0">
+                    <span className="text-[11px] font-semibold text-slate-200 leading-none">
+                      Rest Reminder
+                    </span>
+                    <span className="text-[10px] text-slate-500 leading-tight">
+                      Gentle alert at target time; Rest keeps counting
+                    </span>
                   </span>
+                  <span
+                    className={cn(
+                      'w-8 h-[18px] rounded-full transition-colors relative shrink-0',
+                      stopwatchRestReminderEnabled ? 'bg-emerald-500' : 'bg-slate-700'
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'absolute top-[3px] left-[3px] w-3 h-3 rounded-full bg-[#ffffff] shadow-xs transition-transform',
+                        stopwatchRestReminderEnabled ? 'translate-x-[14px]' : 'translate-x-0'
+                      )}
+                    />
+                  </span>
+                  <input
+                    type="checkbox"
+                    className="hidden"
+                    checked={stopwatchRestReminderEnabled}
+                    onChange={(e) => setStopwatchRestReminderEnabled(e.target.checked)}
+                  />
+                </label>
+
+                {stopwatchRestReminderEnabled && setStopwatchRestReminderMinutes && (
+                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-800/60">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase tracking-[0.14em] select-none">
+                      Remind After
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <SpinnerInput
+                        min={1}
+                        max={120}
+                        value={stopwatchRestReminderMinutes}
+                        onChange={(val) => {
+                          const next = typeof val === 'number' ? Math.max(1, Math.min(120, Math.round(val))) : 5;
+                          setStopwatchRestReminderMinutes(next);
+                        }}
+                        className="w-16 h-7 py-0 px-2 rounded-lg text-xs leading-normal text-center bg-slate-950/60 border-slate-800/90 ld-emerald focus:border-emerald-500/60 font-mono font-bold"
+                      />
+                      <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider select-none">
+                        min
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Loop Count Target (when Loop is enabled) */}
+            {isLooping && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-[0.14em] select-none">
+                    Loop Cycles
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <SpinnerInput
+                      allowInfinity
+                      min={2}
+                      value={loopTarget < 2 ? -1 : loopTarget}
+                      onChange={(val) => {
+                        if (typeof val === 'number' && val >= 2) {
+                          setLoopTarget(val);
+                        } else {
+                          setLoopTarget(0);
+                        }
+                        setLoopCount(0);
+                      }}
+                      className="w-20 h-7 py-0 px-2 rounded-lg text-xs leading-normal text-center bg-slate-950/50 border-slate-800/90 text-slate-100 focus:border-indigo-500/60 font-mono font-bold"
+                    />
+                    <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider select-none">
+                      Times
+                    </span>
+                  </div>
                 </div>
+                {!isCountdown && !enableRest && (
+                  <p className="text-[10px] text-slate-500 leading-tight">
+                    Enable Rest to auto-start the next Stopwatch cycle after Rest.
+                  </p>
+                )}
               </div>
             )}
 

@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { Sword, Coffee, Play, Pause, RotateCcw, SkipForward, Square, Trophy, Zap, Coins, Brain, Wind, Package, PenLine } from 'lucide-react';
 import { cn, getSessionEndTime, type DungeonProgress } from '../../lib/utils';
 import { Dungeon, RewardCard, StudySession } from '../../types';
+import { useShallow } from 'zustand/react/shallow';
 import { useTimerStore } from '../../hooks/useTimerStore';
 import { resolveNoteTargetSession } from '../../lib/sessionJournalSync';
 import { useDistractionButton } from '../../hooks/useLongPress';
@@ -206,7 +207,31 @@ export const CompactTimer: React.FC<CompactTimerProps> = ({
   onStartFocus
 }) => {
   const containerRef = React.useRef<HTMLDivElement>(null);
-  const { timeLeft, distractions, _setDistractions: __setDistractions, activeRewardSession, setActiveRewardSession, showFocusPrompt, setShowFocusPrompt, studyNote, setStudyNote, stopwatch } = useTimerStore();
+  const {
+    timeLeft,
+    distractions,
+    _setDistractions: __setDistractions,
+    activeRewardSession,
+    setActiveRewardSession,
+    showFocusPrompt,
+    setShowFocusPrompt,
+    studyNote,
+    setStudyNote,
+    stopwatch,
+  } = useTimerStore(
+    useShallow((s) => ({
+      timeLeft: s.timeLeft,
+      distractions: s.distractions,
+      _setDistractions: s._setDistractions,
+      activeRewardSession: s.activeRewardSession,
+      setActiveRewardSession: s.setActiveRewardSession,
+      showFocusPrompt: s.showFocusPrompt,
+      setShowFocusPrompt: s.setShowFocusPrompt,
+      studyNote: s.studyNote,
+      setStudyNote: s.setStudyNote,
+      stopwatch: s.stopwatch,
+    }))
+  );
   const [displayTime, setDisplayTime] = React.useState(timeLeft);
   const [swNow, setSwNow] = React.useState(() => Date.now());
   const isStopwatchTimer = timerMode === 'stopwatch';
@@ -251,12 +276,21 @@ export const CompactTimer: React.FC<CompactTimerProps> = ({
   }, [timeLeft]); // Sync when main thread ticks or prop changes
 
   React.useEffect(() => {
-    if (!isStopwatchMode || !stopwatch.isRunning) return;
-    setSwNow(Date.now());
+    if (!isStopwatchMode || !stopwatch.isRunning || stopwatch.isPaused) return;
+    const now0 = Date.now();
+    setSwNow(now0);
+    let lastSec = Math.floor(getStopwatchElapsedMs(stopwatch, now0) / 1000);
     const win = containerRef.current?.ownerDocument.defaultView || window;
-    const id = win.setInterval(() => setSwNow(Date.now()), 250);
+    const id = win.setInterval(() => {
+      const now = Date.now();
+      const nextSec = Math.floor(getStopwatchElapsedMs(stopwatch, now) / 1000);
+      if (nextSec !== lastSec) {
+        lastSec = nextSec;
+        setSwNow(now);
+      }
+    }, 250);
     return () => win.clearInterval(id);
-  }, [isStopwatchMode, stopwatch.isRunning, stopwatch.isPaused, stopwatch.segmentStartMs]);
+  }, [isStopwatchMode, stopwatch.isRunning, stopwatch.isPaused, stopwatch.segmentStartMs, stopwatch.accumulatedMs]);
 
   // Handle Reward Summary Transient State for auto-pick/skip modes
   React.useEffect(() => {

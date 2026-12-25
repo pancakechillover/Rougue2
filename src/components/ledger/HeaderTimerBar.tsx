@@ -13,6 +13,7 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import type { Dungeon, LedgerCategory, MajorDungeon, Tag, TagColor } from '../../types';
+import { useShallow } from 'zustand/react/shallow';
 import { useTimerStore, type TimerMode } from '../../hooks/useTimerStore';
 import { TAG_COLOR_STYLES } from '../../lib/tags';
 import { getFreeActivityAutoTagPatch, resolveTagAndCategoryFromDungeon } from '../../lib/ledgerUtils';
@@ -42,6 +43,7 @@ interface HeaderTimerBarProps {
   onResumeStopwatch: () => void;
   onStopStopwatch: () => void;
   onStopwatchRestEnd?: () => void;
+  willStopwatchRestContinue?: boolean;
   onToggleCountdown: () => void;
   onResetCountdown: () => void;
   onSwitchTimerMode?: (mode: TimerMode) => void;
@@ -86,6 +88,7 @@ export const HeaderTimerBar: React.FC<HeaderTimerBarProps> = ({
   onResumeStopwatch,
   onStopStopwatch,
   onStopwatchRestEnd,
+  willStopwatchRestContinue = false,
   onToggleCountdown,
   onResetCountdown,
   onSwitchTimerMode,
@@ -107,7 +110,22 @@ export const HeaderTimerBar: React.FC<HeaderTimerBarProps> = ({
     patchSessionNotes,
     pauseReason,
     setPauseReason,
-  } = useTimerStore();
+  } = useTimerStore(
+    useShallow((s) => ({
+      timerMode: s.timerMode,
+      setTimerMode: s.setTimerMode,
+      stopwatch: s.stopwatch,
+      patchStopwatch: s.patchStopwatch,
+      timeLeft: s.timerMode === 'countdown' || isCountdownResting ? s.timeLeft : 0,
+      pausedAt: s.pausedAt,
+      studyNote: s.studyNote,
+      setStudyNote: s.setStudyNote,
+      sessionNotes: s.sessionNotes,
+      patchSessionNotes: s.patchSessionNotes,
+      pauseReason: s.pauseReason,
+      setPauseReason: s.setPauseReason,
+    }))
+  );
 
   const [tickNow, setTickNow] = useState(() => Date.now());
   const [openPicker, setOpenPicker] = useState<'none' | 'tag' | 'mobile'>('none');
@@ -124,10 +142,29 @@ export const HeaderTimerBar: React.FC<HeaderTimerBarProps> = ({
 
   useEffect(() => {
     if (!stopwatch.isRunning) return;
-    setTickNow(Date.now());
-    const id = window.setInterval(() => setTickNow(Date.now()), 250);
+    const now0 = Date.now();
+    setTickNow(now0);
+    let lastDisplayedSec = stopwatch.isPaused
+      ? Math.floor(getStopwatchPauseMs(stopwatch, now0) / 1000)
+      : Math.floor(getStopwatchElapsedMs(stopwatch, now0) / 1000);
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      const currentSec = stopwatch.isPaused
+        ? Math.floor(getStopwatchPauseMs(stopwatch, now) / 1000)
+        : Math.floor(getStopwatchElapsedMs(stopwatch, now) / 1000);
+      if (currentSec !== lastDisplayedSec) {
+        lastDisplayedSec = currentSec;
+        setTickNow(now);
+      }
+    }, 250);
     return () => window.clearInterval(id);
-  }, [stopwatch.isRunning, stopwatch.isPaused, stopwatch.segmentStartMs, stopwatch.pauseStartMs]);
+  }, [
+    stopwatch.isRunning,
+    stopwatch.isPaused,
+    stopwatch.segmentStartMs,
+    stopwatch.pauseStartMs,
+    stopwatch.accumulatedMs,
+  ]);
 
   // Active Expedition: Countdown uses currentDungeon; Stopwatch uses stopwatch.expeditionId
   const boundDungeon = useMemo(() => {
@@ -440,13 +477,31 @@ export const HeaderTimerBar: React.FC<HeaderTimerBarProps> = ({
             onClick={handleTogglePlayPause}
             className={cn(
               'w-7 h-7 sm:w-6 sm:h-6 rounded-full flex items-center justify-center border transition-all active:scale-95 shrink-0 cursor-pointer',
-              isActiveModeRunning && !isActiveModePaused
+              isStopwatchResting
+                ? 'bg-emerald-600 border-emerald-500 text-white shadow-sm'
+                : isActiveModeRunning && !isActiveModePaused
                 ? 'bg-slate-900 border-indigo-500/55 ld-indigo'
                 : 'bg-indigo-600 border-indigo-500 text-white shadow-sm'
             )}
-            aria-label={isActiveModeRunning && !isActiveModePaused ? 'Pause' : isCountdownOvertime ? 'Start Focus' : isStopwatchResting ? 'Start Task' : 'Start'}
+            aria-label={
+              isStopwatchResting
+                ? willStopwatchRestContinue
+                  ? 'Start Next Task'
+                  : 'Finish Rest'
+                : isActiveModeRunning && !isActiveModePaused
+                ? 'Pause'
+                : isCountdownOvertime
+                ? 'Start Focus'
+                : 'Start'
+            }
           >
-            {isActiveModeRunning && !isActiveModePaused ? (
+            {isStopwatchResting ? (
+              willStopwatchRestContinue ? (
+                <Play size={11} className="fill-current ml-0.5" />
+              ) : (
+                <Square size={9} className="fill-current" />
+              )
+            ) : isActiveModeRunning && !isActiveModePaused ? (
               <Pause size={11} />
             ) : (
               <Play size={11} className="fill-current ml-0.5" />
@@ -716,7 +771,9 @@ export const HeaderTimerBar: React.FC<HeaderTimerBarProps> = ({
                 onClick={handleTogglePlayPause}
                 className={cn(
                   'w-6 h-6 rounded-full flex items-center justify-center transition-all active:scale-95 cursor-pointer shrink-0',
-                  showPauseControl
+                  isStopwatchResting
+                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm'
+                    : showPauseControl
                     ? 'border border-indigo-500/55 bg-indigo-500/12 hover:bg-indigo-500/22 ld-indigo'
                     : 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm'
                 )}
@@ -728,13 +785,27 @@ export const HeaderTimerBar: React.FC<HeaderTimerBarProps> = ({
                       ? 'Start Next Focus'
                       : 'Start Pomodoro Countdown'
                     : isStopwatchResting
-                    ? 'Start Next Task'
+                    ? willStopwatchRestContinue
+                      ? 'Start Next Task'
+                      : 'Finish Rest'
                     : 'Start Stopwatch'
                 }
-                aria-label={showPauseControl ? 'Pause' : isCountdownOvertime ? 'Start Focus' : isStopwatchResting ? 'Start Task' : 'Start'}
+                aria-label={
+                  showPauseControl
+                    ? 'Pause'
+                    : isCountdownOvertime
+                    ? 'Start Focus'
+                    : isStopwatchResting
+                    ? willStopwatchRestContinue
+                      ? 'Start Next Task'
+                      : 'Finish Rest'
+                    : 'Start'
+                }
               >
                 {showPauseControl ? (
                   <Pause size={11} />
+                ) : isStopwatchResting && !willStopwatchRestContinue ? (
+                  <Square size={9} className="fill-current" />
                 ) : (
                   <Play size={11} className="fill-current ml-0.5" />
                 )}

@@ -373,6 +373,10 @@ export interface AppState {
   heatmapScaleMax?: number; // 0-8 or 0-16 for heatmap max range
   timerBannerShortcuts?: string[];
   requireFocusConfirmation?: boolean;
+  /** Auto-pause safety limit in focused minutes (0 disables; undefined defaults to 120m). */
+  longTimerAutoPauseMinutes?: number;
+  /** Play a chime / notification 10 minutes before auto-pause and when auto-pause fires (default true). */
+  longTimerCheckInAlert?: boolean;
   defaultOpenEndedDungeon?: boolean;
   /**
    * Gold per focused minute. Whole numbers only; rest minutes never earn gold.

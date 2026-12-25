@@ -8,6 +8,7 @@ import type {
   TimeSettings,
 } from '../types';
 import { getEffectiveDungeonTagIds } from './tags';
+import { getLedgerEntryKind } from './ledgerRewards';
 import { getSessionEndTime, getSessionStartTime, getSettlementDay } from './utils';
 
 export interface SessionLedgerSyncContext {
@@ -225,7 +226,8 @@ export function getSessionUpdatesFromLedgerChange(
 
   const ledgerTimeChanged =
     instantChanged(prevEntry.startedAt, nextEntry.startedAt) ||
-    instantChanged(prevEntry.endedAt, nextEntry.endedAt);
+    instantChanged(prevEntry.endedAt, nextEntry.endedAt) ||
+    prevEntry.settlementDate !== nextEntry.settlementDate;
   if (ledgerTimeChanged) {
     const currentStart = getSessionStartTime(session);
     const currentEnd = getSessionEndTime(session);
@@ -235,6 +237,13 @@ export function getSessionUpdatesFromLedgerChange(
     if (nextEntry.endedAt && instantChanged(nextEntry.endedAt, currentEnd)) {
       setUpdate('endTime', nextEntry.endedAt);
       setUpdate('timestamp', nextEntry.endedAt);
+    }
+    if (
+      nextEntry.settlementDate &&
+      prevEntry.settlementDate !== nextEntry.settlementDate &&
+      session.assignedDateStr !== nextEntry.settlementDate
+    ) {
+      setUpdate('assignedDateStr', nextEntry.settlementDate);
     }
   }
 
@@ -307,4 +316,153 @@ export function removeLinkedLedgerEntries(
     return true;
   });
   return removed ? next : entries;
+}
+
+export interface LedgerToSessionSyncPlan {
+  /** Linked entries were deleted outright -> delete sessions & reverse rewards + dungeon time. */
+  hardDeleteSessionIds: string[];
+  /** Linked entries switched to Rest/Pause -> delete sessions & reverse dungeon time, skip reward reversal (Ledger settlement already clawed back). */
+  detachReverseDungeonSessionIds: string[];
+  /** Linked entries were split into segments -> remove obsolete monolithic session without reversing rewards or dungeon time. */
+  detachKeepDungeonSessionIds: string[];
+  /** Linked focus entries edited in place -> mirror field updates back to sessions. */
+  updatesBySession: Map<string, Partial<StudySession>>;
+}
+
+/**
+ * Computes all Session mutations needed when `ledgerEntries` transitions from
+ * `prevEntries` to `nextEntries`. Pure and loop-safe so it can run globally in
+ * `useGameState` regardless of which tab/view modified Ledger.
+ */
+export function planLedgerToSessionSync(
+  prevEntries: LedgerEntry[],
+  nextEntries: LedgerEntry[],
+  history: StudySession[],
+  ctx: SessionLedgerSyncContext
+): LedgerToSessionSyncPlan {
+  const hardDeleteSet = new Set<string>();
+  const detachReverseDungeonSet = new Set<string>();
+  const detachKeepDungeonSet = new Set<string>();
+  const updatesBySession = new Map<string, Partial<StudySession>>();
+
+  if (prevEntries === nextEntries) {
+    return {
+      hardDeleteSessionIds: [],
+      detachReverseDungeonSessionIds: [],
+      detachKeepDungeonSessionIds: [],
+      updatesBySession,
+    };
+  }
+
+  const nextById = new Map(nextEntries.map((entry) => [entry.id, entry]));
+  const nextLinkedIds = new Set<string>();
+  for (const entry of nextEntries) {
+    if (entry.linkedSessionId) nextLinkedIds.add(entry.linkedSessionId);
+  }
+  const sessionById = new Map(history.map((session) => [session.id, session]));
+
+  for (const prevEntry of prevEntries) {
+    const linkedId = prevEntry.linkedSessionId;
+    if (!linkedId || !sessionById.has(linkedId)) continue;
+
+    const nextEntry = nextById.get(prevEntry.id);
+    if (!nextEntry) {
+      if (!nextLinkedIds.has(linkedId)) {
+        hardDeleteSet.add(linkedId);
+      }
+      continue;
+    }
+
+    const nextKind = getLedgerEntryKind(nextEntry);
+    if (nextKind !== 'focus') {
+      if (!nextLinkedIds.has(linkedId)) {
+        detachReverseDungeonSet.add(linkedId);
+      }
+      continue;
+    }
+
+    if (!nextEntry.linkedSessionId || nextEntry.linkedSessionId !== linkedId) {
+      if (!nextLinkedIds.has(linkedId)) {
+        detachKeepDungeonSet.add(linkedId);
+      }
+      continue;
+    }
+
+    const session = sessionById.get(linkedId)!;
+    const updates = getSessionUpdatesFromLedgerChange(prevEntry, nextEntry, session, ctx);
+    if (!updates) continue;
+    const existing = updatesBySession.get(linkedId);
+    updatesBySession.set(linkedId, existing ? { ...existing, ...updates } : updates);
+  }
+
+  for (const id of hardDeleteSet) {
+    detachReverseDungeonSet.delete(id);
+    detachKeepDungeonSet.delete(id);
+    updatesBySession.delete(id);
+  }
+  for (const id of detachReverseDungeonSet) {
+    detachKeepDungeonSet.delete(id);
+    updatesBySession.delete(id);
+  }
+  for (const id of detachKeepDungeonSet) {
+    updatesBySession.delete(id);
+  }
+
+  return {
+    hardDeleteSessionIds: Array.from(hardDeleteSet),
+    detachReverseDungeonSessionIds: Array.from(detachReverseDungeonSet),
+    detachKeepDungeonSessionIds: Array.from(detachKeepDungeonSet),
+    updatesBySession,
+  };
+}
+
+/**
+ * Builds a linked LedgerEntry for a newly created StudySession (e.g. Backfill
+ * from Recent Sessions) so Session and Ledger stay in lockstep.
+ */
+export function buildLedgerEntryFromSession(
+  session: StudySession,
+  ctx: SessionLedgerSyncContext,
+  idGenerator: (prefix?: string) => string
+): LedgerEntry | null {
+  const startIso = getSessionStartTime(session);
+  const endIso = getSessionEndTime(session);
+  const startMs = new Date(startIso).getTime();
+  const endMs = new Date(endIso).getTime();
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return null;
+
+  const dungeonId = normalizeDungeonRef(session.dungeonId);
+  const dungeonName = findDungeonName(dungeonId, ctx);
+  const firstTagRef = (session.tags || []).find((id) => Boolean(id));
+  let cls = classifyFromTagRef(firstTagRef, ctx);
+  if (!cls.categoryId && !cls.tagId && dungeonId) {
+    const effectiveRef = getEffectiveDungeonTagIds(dungeonId, ctx.dungeons, ctx.majorDungeons)[0];
+    if (effectiveRef) cls = classifyFromTagRef(effectiveRef, ctx);
+  }
+
+  const parsedNote = parseSessionNoteToLedgerFields(session.note);
+  const settlementDate =
+    session.assignedDateStr || getSettlementDay(new Date(startMs), ctx.timeSettings);
+  const mins = Math.max(0, Math.round((endMs - startMs) / 60_000));
+
+  return {
+    id: idGenerator('bf'),
+    settlementDate,
+    startedAt: new Date(startMs).toISOString(),
+    endedAt: new Date(endMs).toISOString(),
+    event: dungeonName?.trim() || session.activityName?.trim() || 'Focus Session',
+    categoryId: cls.categoryId,
+    tagId: cls.tagId,
+    dungeonId,
+    goal: parsedNote.goal,
+    note: parsedNote.note,
+    output: parsedNote.output,
+    location: session.location?.trim() || undefined,
+    source: session.source === 'stopwatch' ? 'stopwatch' : 'legacy_session',
+    linkedSessionId: session.id,
+    settledDungeonId: dungeonId,
+    settledMinutes: dungeonId ? mins : 0,
+    settledCoins: session.coinsEarned || 0,
+    settledXp: session.xpEarned || 0,
+  };
 }

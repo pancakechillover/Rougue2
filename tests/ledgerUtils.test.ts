@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   applyStartOfDaySleepEntry,
   buildInitialLedgerDefaults,
+  buildLiveTimerLedgerEntries,
   buildPointIso,
   closeOpenEntriesBeforeWake,
   computeCategoryTagBreakdown,
@@ -10,6 +11,7 @@ import {
   getEntryDurationMinutes,
   getLeisureCategoryId,
   insertPointEntry,
+  isLiveTimerLedgerEntry,
   LEDGER_CAT_IDS,
   mergeImportedLedgerEntries,
   parseClockInput,
@@ -86,6 +88,22 @@ test('insertPointEntry auto-chains previous entry and updatePointStartTime rippl
   const rippled = updatePointStartTime(list, list[1].id, t2Updated);
   assert.equal(getEntryDurationMinutes(rippled[0]), 75);
   assert.equal(getEntryDurationMinutes(rippled[1]), 75);
+
+  // Moving start time across a settlement day boundary updates settlementDate
+  const nightOwlSettings = {
+    morning: { start: 4, end: 12 },
+    afternoon: { start: 12, end: 18 },
+    night: { start: 18, end: 4 },
+  };
+  const crossDayIso = new Date(2026, 11, 16, 5, 30, 0, 0).toISOString();
+  const shifted = updatePointStartTime(list, list[2].id, crossDayIso, nightOwlSettings);
+  const shiftedEntry = shifted.find((e) => e.id === list[2].id)!;
+  assert.equal(shiftedEntry.settlementDate, '2026-12-16');
+
+  // Moving start time to 02:30 (before 04:00 reset) stays on 2026-12-15
+  const preResetIso = new Date(2026, 11, 16, 2, 30, 0, 0).toISOString();
+  const stayed = updatePointStartTime(shifted, list[2].id, preResetIso, nightOwlSettings);
+  assert.equal(stayed.find((e) => e.id === list[2].id)?.settlementDate, '2026-12-15');
 });
 
 test('splitLedgerEntry splits a mixed block into two estimated contiguous segments', () => {
@@ -535,3 +553,178 @@ test('insertPointEntry closes an open entry from a previous settlement day at it
   assert.equal(closed.endedAt, new Date(2026, 11, 11, 8, 0).toISOString());
   assert.equal(getEntryDurationMinutes(closed), 600);
 });
+
+test('buildLiveTimerLedgerEntries emits live virtual entries for Stopwatch, Countdown, Pause, and Rest', () => {
+  const { ledgerCategories, tags } = buildInitialLedgerDefaults([]);
+  const nowMs = new Date(2026, 11, 25, 15, 30, 0, 0).getTime();
+  const baseStopwatch = {
+    isRunning: false,
+    isPaused: false,
+    segmentStartMs: null,
+    pauseStartMs: null,
+    pauseEvent: '',
+    event: '',
+    categoryId: null,
+    tagId: undefined,
+    expeditionId: null,
+    uncommittedMs: 0,
+  };
+  const dungeons = [
+    {
+      id: 'd1',
+      name: 'Thesis Chapter 3',
+      tagIds: [tags[0].id],
+    },
+  ] as any[];
+
+  // Idle -> empty
+  const idle = buildLiveTimerLedgerEntries({
+    timerMode: 'stopwatch',
+    isTimerActive: false,
+    isResting: false,
+    isRestOvertime: false,
+    activeRestStartMs: null,
+    stopwatch: baseStopwatch,
+    runStartTime: null,
+    pausedAt: null,
+    dungeons,
+    majorDungeons: [],
+    tags,
+    categories: ledgerCategories,
+    nowMs,
+  });
+  assert.equal(idle.length, 0);
+
+  // Stopwatch running with bound expedition + uncommitted time + notes
+  const swRunning = buildLiveTimerLedgerEntries({
+    timerMode: 'stopwatch',
+    isTimerActive: false,
+    isResting: false,
+    isRestOvertime: false,
+    activeRestStartMs: null,
+    stopwatch: {
+      ...baseStopwatch,
+      isRunning: true,
+      segmentStartMs: nowMs - 10 * 60_000,
+      uncommittedMs: 5 * 60_000,
+      expeditionId: 'd1',
+    },
+    runStartTime: null,
+    pausedAt: null,
+    sessionNotes: { goal: 'Finish intro', think: 'Keep it crisp', output: '2 pages' },
+    dungeons,
+    majorDungeons: [],
+    tags,
+    categories: ledgerCategories,
+    nowMs,
+  });
+  assert.equal(swRunning.length, 1);
+  assert.equal(isLiveTimerLedgerEntry(swRunning[0]), true);
+  assert.equal(swRunning[0].event, 'Thesis Chapter 3');
+  assert.equal(swRunning[0].dungeonId, 'd1');
+  assert.equal(swRunning[0].endedAt, undefined);
+  assert.equal(swRunning[0].startedAt, new Date(nowMs - 15 * 60_000).toISOString());
+  assert.equal(swRunning[0].output, '2 pages');
+
+  // Stopwatch paused -> uncommitted focus + live pause
+  const swPaused = buildLiveTimerLedgerEntries({
+    timerMode: 'stopwatch',
+    isTimerActive: false,
+    isResting: false,
+    isRestOvertime: false,
+    activeRestStartMs: null,
+    stopwatch: {
+      ...baseStopwatch,
+      isRunning: true,
+      isPaused: true,
+      pauseStartMs: nowMs - 3 * 60_000,
+      uncommittedMs: 20 * 60_000,
+      event: 'Reading Papers',
+      categoryId: LEDGER_CAT_IDS.study,
+    },
+    runStartTime: null,
+    pausedAt: null,
+    pauseReason: 'Coffee refill',
+    dungeons,
+    majorDungeons: [],
+    tags,
+    categories: ledgerCategories,
+    nowMs,
+  });
+  assert.equal(swPaused.length, 2);
+  assert.ok(swPaused.every((e) => isLiveTimerLedgerEntry(e)));
+  assert.equal(swPaused[0].event, 'Reading Papers');
+  assert.equal(swPaused[0].endedAt, new Date(nowMs - 3 * 60_000).toISOString());
+  assert.equal(swPaused[1].isPause, true);
+  assert.equal(swPaused[1].event, 'Coffee refill');
+  assert.equal(swPaused[1].endedAt, undefined);
+
+  // Countdown running & paused
+  const cdRunning = buildLiveTimerLedgerEntries({
+    timerMode: 'countdown',
+    isTimerActive: true,
+    isResting: false,
+    isRestOvertime: false,
+    activeRestStartMs: null,
+    stopwatch: baseStopwatch,
+    runStartTime: nowMs - 12 * 60_000,
+    pausedAt: null,
+    currentDungeonId: 'd1',
+    dungeons,
+    majorDungeons: [],
+    tags,
+    categories: ledgerCategories,
+    nowMs,
+  });
+  assert.equal(cdRunning.length, 1);
+  assert.equal(cdRunning[0].source, 'countdown');
+  assert.equal(cdRunning[0].event, 'Thesis Chapter 3');
+  assert.equal(cdRunning[0].endedAt, undefined);
+
+  const cdPaused = buildLiveTimerLedgerEntries({
+    timerMode: 'countdown',
+    isTimerActive: false,
+    isResting: false,
+    isRestOvertime: false,
+    activeRestStartMs: null,
+    stopwatch: baseStopwatch,
+    runStartTime: nowMs - 18 * 60_000,
+    pausedAt: nowMs - 2 * 60_000,
+    currentDungeonId: null,
+    studyNote: 'Drafting slides',
+    dungeons,
+    majorDungeons: [],
+    tags,
+    categories: ledgerCategories,
+    nowMs,
+  });
+  assert.equal(cdPaused.length, 2);
+  assert.equal(cdPaused[0].event, 'Drafting slides');
+  assert.equal(cdPaused[0].endedAt, new Date(nowMs - 2 * 60_000).toISOString());
+  assert.equal(cdPaused[1].isPause, true);
+  assert.equal(cdPaused[1].endedAt, undefined);
+
+  // Active Rest
+  const rest = buildLiveTimerLedgerEntries({
+    timerMode: 'countdown',
+    isTimerActive: true,
+    isResting: true,
+    isRestOvertime: false,
+    activeRestStartMs: nowMs - 4 * 60_000,
+    stopwatch: baseStopwatch,
+    runStartTime: null,
+    pausedAt: null,
+    dungeons,
+    majorDungeons: [],
+    tags,
+    categories: ledgerCategories,
+    nowMs,
+  });
+  assert.equal(rest.length, 1);
+  assert.equal(rest[0].source, 'rest');
+  assert.equal(rest[0].event, 'Rest');
+  assert.equal(rest[0].categoryId, LEDGER_CAT_IDS.leisure);
+  assert.equal(rest[0].endedAt, undefined);
+  assert.equal(isLiveTimerLedgerEntry('normal_id'), false);
+});
+

@@ -22,6 +22,46 @@ export interface LedgerSettlementReconciliation {
 const normalizeDungeonRef = (dungeonId?: string | null): string | undefined =>
   dungeonId && dungeonId !== 'free_study' ? dungeonId : undefined;
 
+export type LedgerEntryKind = 'focus' | 'rest' | 'pause';
+
+export function getLedgerEntryKind(
+  entry: Pick<LedgerEntry, 'isPause' | 'source'>
+): LedgerEntryKind {
+  if (entry.isPause || entry.source === 'pause') return 'pause';
+  if (entry.source === 'rest') return 'rest';
+  return 'focus';
+}
+
+export function buildLedgerEntryKindPatch(
+  entry: Pick<LedgerEntry, 'isPause' | 'source' | 'dungeonId' | 'linkedSessionId'>,
+  kind: LedgerEntryKind
+): Partial<LedgerEntry> {
+  if (kind === 'pause') {
+    return {
+      isPause: true,
+      source: 'pause',
+      dungeonId: undefined,
+      linkedSessionId: undefined,
+    };
+  }
+  if (kind === 'rest') {
+    return {
+      isPause: undefined,
+      source: 'rest',
+      dungeonId: undefined,
+      linkedSessionId: undefined,
+    };
+  }
+  const nextSource =
+    !entry.source || entry.source === 'rest' || entry.source === 'pause'
+      ? 'point'
+      : entry.source;
+  return {
+    isPause: undefined,
+    source: nextSource,
+  };
+}
+
 export function isLedgerEntrySleep(entry: LedgerEntry, categories: LedgerCategory[]): boolean {
   if (!entry.categoryId) return false;
   return Boolean(categories.find((c) => c.id === entry.categoryId)?.isSleep);
@@ -31,8 +71,7 @@ export function isLedgerEntryBindingAllowed(
   entry: Pick<LedgerEntry, 'isPause' | 'source' | 'categoryId'>,
   categories: LedgerCategory[]
 ): boolean {
-  if (entry.isPause) return false;
-  if (entry.source === 'rest') return false;
+  if (getLedgerEntryKind(entry) !== 'focus') return false;
   if (entry.categoryId) {
     const category = categories.find((c) => c.id === entry.categoryId);
     if (category?.isSleep) return false;

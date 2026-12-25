@@ -208,7 +208,6 @@ export const useTimerStore = create<TimerStore>((set, get) => ({
   stopwatch: loadStopwatch(),
   setTimeLeft: (time) => {
     if (get().timeLeft === time) return;
-    localStorage.setItem('timer_timeLeft', time.toString());
     set({ timeLeft: time });
   },
   setRemainingMs: (ms) => {
@@ -216,6 +215,7 @@ export const useTimerStore = create<TimerStore>((set, get) => ({
     if (get().remainingMs === next) return;
     if (next !== null) {
       localStorage.setItem('timer_remainingMs', next.toString());
+      localStorage.setItem('timer_timeLeft', Math.ceil(next / 1000).toString());
       set({ remainingMs: next });
     } else {
       localStorage.removeItem('timer_remainingMs');
@@ -230,6 +230,9 @@ export const useTimerStore = create<TimerStore>((set, get) => ({
       set({ runStartTime: next });
     } else {
       localStorage.removeItem('timer_runStartTime');
+      try {
+        localStorage.setItem('timer_timeLeft', get().timeLeft.toString());
+      } catch {}
       set({ runStartTime: null });
     }
   },
@@ -238,6 +241,9 @@ export const useTimerStore = create<TimerStore>((set, get) => ({
     if (get().pausedAt === next) return;
     if (next !== null) {
       localStorage.setItem('timer_pausedAt', next.toString());
+      try {
+        localStorage.setItem('timer_timeLeft', get().timeLeft.toString());
+      } catch {}
       set({ pausedAt: next });
     } else {
       localStorage.removeItem('timer_pausedAt');
@@ -316,3 +322,14 @@ export const useTimerStore = create<TimerStore>((set, get) => ({
       return { stopwatch: next };
     }),
 }));
+
+if (typeof window !== 'undefined') {
+  const flushTimeLeft = () => {
+    try {
+      localStorage.setItem('timer_timeLeft', useTimerStore.getState().timeLeft.toString());
+    } catch {}
+  };
+  window.addEventListener('pagehide', flushTimeLeft);
+  window.addEventListener('beforeunload', flushTimeLeft);
+}
+

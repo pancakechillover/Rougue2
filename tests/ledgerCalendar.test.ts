@@ -4,8 +4,13 @@ import {
   buildCalendarColumnsAndSummary,
   computeHourlyProductivityProfile,
   createCalendarIntervalEntry,
+  duplicateCalendarEntry,
+  filterEntriesForCalendarWindow,
+  findAdjacentCalendarBlocks,
+  findCalendarGapAtMinute,
   getCalendarDays,
   layoutOverlapBlocks,
+  mergeLedgerEntries,
   moveCalendarEntry,
   shiftCalendarAnchor,
   updateCalendarEntryRange,
@@ -283,3 +288,237 @@ test('computeHourlyProductivityProfile clamps past open entries and skips pause 
   const total = profile.reduce((sum, b) => sum + b.totalMinutes, 0);
   assert.equal(total, 600);
 });
+
+test('mergeLedgerEntries spans earliest start to latest end and deduplicates notes & outputs', () => {
+  const e1 = makeEntry({
+    id: 'm1',
+    startedAt: new Date(2026, 11, 10, 9, 0, 0, 0).toISOString(),
+    endedAt: new Date(2026, 11, 10, 9, 45, 0, 0).toISOString(),
+    event: 'Deep Reading',
+    note: 'Chapter 1',
+    output: 'Finished Ch.1',
+  });
+  const e2 = makeEntry({
+    id: 'm2',
+    startedAt: new Date(2026, 11, 10, 9, 45, 0, 0).toISOString(),
+    endedAt: new Date(2026, 11, 10, 10, 30, 0, 0).toISOString(),
+    event: 'Deep Reading',
+    note: 'chapter 1',
+    output: 'Summary notes',
+  });
+  const e3 = makeEntry({
+    id: 'm3',
+    startedAt: new Date(2026, 11, 10, 11, 0, 0, 0).toISOString(),
+    endedAt: new Date(2026, 11, 10, 12, 0, 0, 0).toISOString(),
+    event: 'Lunch',
+  });
+
+  const { entries, merged } = mergeLedgerEntries([e3, e2, e1], ['m2', 'm1']);
+  assert.ok(merged);
+  assert.equal(entries.length, 2);
+  assert.equal(merged.startedAt, e1.startedAt);
+  assert.equal(merged.endedAt, e2.endedAt);
+  assert.equal(merged.note, 'Chapter 1');
+  assert.equal(merged.output, 'Finished Ch.1; Summary notes');
+
+  // Preserves live open end when last target is live
+  const live = makeEntry({
+    id: 'live1',
+    startedAt: new Date(2026, 11, 10, 12, 0, 0, 0).toISOString(),
+    endedAt: undefined,
+    event: 'Afternoon Focus',
+  });
+  const liveMerge = mergeLedgerEntries([e3, live], ['m3', 'live1']);
+  assert.ok(liveMerge.merged);
+  assert.equal(liveMerge.merged.endedAt, undefined);
+});
+
+test('duplicateCalendarEntry creates a copy immediately after target end', () => {
+  const e1 = makeEntry({
+    id: 'd1',
+    startedAt: new Date(2026, 11, 10, 14, 0, 0, 0).toISOString(),
+    endedAt: new Date(2026, 11, 10, 14, 45, 0, 0).toISOString(),
+    event: 'Problem Set',
+    output: 'Solved 3 problems',
+    note: 'Linear algebra',
+  });
+  const { entries, created } = duplicateCalendarEntry([e1], 'd1');
+  assert.ok(created);
+  assert.equal(entries.length, 2);
+  assert.equal(new Date(created.startedAt).getHours(), 14);
+  assert.equal(new Date(created.startedAt).getMinutes(), 45);
+  assert.equal(new Date(created.endedAt!).getHours(), 15);
+  assert.equal(new Date(created.endedAt!).getMinutes(), 30);
+  assert.equal(created.output, undefined);
+  assert.equal(created.note, 'Linear algebra');
+});
+
+test('findCalendarGapAtMinute detects exact bounded gap, open neighbors, and returns null inside blocks', () => {
+  const blocks = [
+    { startMin: 9 * 60, endMin: 10 * 60 },
+    { startMin: 10 * 60 + 40, endMin: 12 * 60 },
+  ];
+
+  // Inside existing block -> null
+  assert.equal(findCalendarGapAtMinute(blocks, 9 * 60 + 30), null);
+
+  // Between two blocks -> exact [10:00, 10:40]
+  const bounded = findCalendarGapAtMinute(blocks, 10 * 60 + 20);
+  assert.deepEqual(bounded, { startMin: 10 * 60, endMin: 10 * 60 + 40, boundedBoth: true });
+
+  // After last block -> [12:00, 13:00]
+  const after = findCalendarGapAtMinute(blocks, 12 * 60 + 30, { fallbackDurationMin: 60 });
+  assert.deepEqual(after, { startMin: 12 * 60, endMin: 13 * 60, boundedBoth: false });
+
+  // Empty column -> snapped 60m slot
+  const empty = findCalendarGapAtMinute([], 8 * 60 + 22, { snapStepMin: 15, fallbackDurationMin: 60 });
+  assert.deepEqual(empty, { startMin: 8 * 60 + 15, endMin: 9 * 60 + 15, boundedBoth: false });
+});
+
+test('findAdjacentCalendarBlocks identifies immediately previous and next blocks within threshold', () => {
+  const view = buildCalendarColumnsAndSummary(
+    [
+      makeEntry({
+        id: 'b1',
+        startedAt: new Date(2026, 11, 10, 9, 0, 0, 0).toISOString(),
+        endedAt: new Date(2026, 11, 10, 10, 0, 0, 0).toISOString(),
+      }),
+      makeEntry({
+        id: 'b2',
+        startedAt: new Date(2026, 11, 10, 10, 5, 0, 0).toISOString(),
+        endedAt: new Date(2026, 11, 10, 11, 0, 0, 0).toISOString(),
+      }),
+      makeEntry({
+        id: 'b3',
+        startedAt: new Date(2026, 11, 10, 12, 0, 0, 0).toISOString(),
+        endedAt: new Date(2026, 11, 10, 13, 0, 0, 0).toISOString(),
+      }),
+    ],
+    DEFAULT_LEDGER_CATEGORIES,
+    ['2026-12-10'],
+    '2026-12-10',
+    60
+  );
+  const colBlocks = view.columns[0].blocks;
+  const adjB2 = findAdjacentCalendarBlocks(colBlocks, 'b2', 15);
+  assert.equal(adjB2.prev?.entry.id, 'b1');
+  assert.equal(adjB2.next, null);
+});
+
+test('zero-duration and future-started open entries stay visible on Calendar without inflating totals', () => {
+  const zeroPoint = makeEntry({
+    id: 'zero_1',
+    startedAt: new Date(2026, 11, 10, 14, 0, 0, 0).toISOString(),
+    endedAt: new Date(2026, 11, 10, 14, 0, 0, 0).toISOString(),
+    event: 'Instant Point',
+  });
+  const futureOpen = makeEntry({
+    id: 'future_1',
+    startedAt: new Date(2026, 11, 10, 19, 0, 0, 0).toISOString(),
+    endedAt: undefined,
+    event: 'Planned Dinner',
+  });
+  const nowMs = new Date(2026, 11, 10, 18, 0, 0, 0).getTime();
+  const view = buildCalendarColumnsAndSummary(
+    [zeroPoint, futureOpen],
+    DEFAULT_LEDGER_CATEGORIES,
+    ['2026-12-10'],
+    '2026-12-10',
+    60,
+    nowMs,
+    0
+  );
+  assert.equal(view.columns[0].blocks.length, 2);
+  assert.equal(view.columns[0].totalMinutes, 0);
+  assert.equal(view.summary.totalMinutes, 0);
+});
+
+test('mergeLedgerEntries prefers a linked focus entry as primary over an unlinked entry', () => {
+  const manual = makeEntry({
+    id: 'manual_1',
+    startedAt: new Date(2026, 11, 10, 9, 0, 0, 0).toISOString(),
+    endedAt: new Date(2026, 11, 10, 9, 30, 0, 0).toISOString(),
+    event: 'Prep',
+    source: 'point',
+  });
+  const linked = makeEntry({
+    id: 'timer_1',
+    startedAt: new Date(2026, 11, 10, 9, 30, 0, 0).toISOString(),
+    endedAt: new Date(2026, 11, 10, 10, 30, 0, 0).toISOString(),
+    event: 'Deep Focus',
+    source: 'stopwatch',
+    linkedSessionId: 'sess_keep',
+  });
+
+  const res = mergeLedgerEntries([manual, linked], ['manual_1', 'timer_1']);
+  assert.ok(res.merged);
+  assert.equal(res.merged.id, 'timer_1');
+  assert.equal(res.merged.linkedSessionId, 'sess_keep');
+  assert.equal(res.merged.startedAt, manual.startedAt);
+  assert.equal(res.merged.endedAt, linked.endedAt);
+});
+
+test('filterEntriesForCalendarWindow prunes outside entries while preserving overlaps, live entries, and pinned drags', () => {
+  const beforeWindow = makeEntry({
+    id: 'before',
+    settlementDate: '2026-12-08',
+    startedAt: new Date(2026, 11, 8, 10, 0, 0, 0).toISOString(),
+    endedAt: new Date(2026, 11, 8, 11, 0, 0, 0).toISOString(),
+  });
+  const crossingStart = makeEntry({
+    id: 'cross_start',
+    settlementDate: '2026-12-09',
+    startedAt: new Date(2026, 11, 9, 23, 0, 0, 0).toISOString(),
+    endedAt: new Date(2026, 11, 10, 1, 0, 0, 0).toISOString(),
+  });
+  const inside = makeEntry({
+    id: 'inside',
+    settlementDate: '2026-12-10',
+    startedAt: new Date(2026, 11, 10, 14, 0, 0, 0).toISOString(),
+    endedAt: new Date(2026, 11, 10, 15, 0, 0, 0).toISOString(),
+  });
+  const afterWindow = makeEntry({
+    id: 'after',
+    settlementDate: '2026-12-12',
+    startedAt: new Date(2026, 11, 12, 9, 0, 0, 0).toISOString(),
+    endedAt: new Date(2026, 11, 12, 10, 0, 0, 0).toISOString(),
+  });
+  const pastOpen = makeEntry({
+    id: 'past_open',
+    settlementDate: '2026-12-08',
+    startedAt: new Date(2026, 11, 8, 22, 0, 0, 0).toISOString(),
+    endedAt: undefined,
+  });
+  const liveToday = makeEntry({
+    id: 'live_today',
+    settlementDate: '2026-12-10',
+    startedAt: new Date(2026, 11, 10, 16, 0, 0, 0).toISOString(),
+    endedAt: undefined,
+  });
+
+  const pruned = filterEntriesForCalendarWindow(
+    [beforeWindow, crossingStart, inside, afterWindow, pastOpen, liveToday],
+    ['2026-12-10'],
+    0,
+    '2026-12-10'
+  );
+  assert.deepEqual(
+    pruned.map((e) => e.id),
+    ['cross_start', 'inside', 'live_today']
+  );
+
+  // Pinned entry outside the window is preserved for active drag previews
+  const withPinned = filterEntriesForCalendarWindow(
+    [beforeWindow, inside, afterWindow],
+    ['2026-12-10'],
+    0,
+    '2026-12-10',
+    new Set(['before'])
+  );
+  assert.deepEqual(
+    withPinned.map((e) => e.id),
+    ['before', 'inside']
+  );
+});
+
+

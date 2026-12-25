@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { LedgerCategory, LedgerEntry, StudySession } from '../src/types';
 import {
+  buildLedgerEntryKindPatch,
   calculateLedgerReward,
   getLedgerEligibilityTarget,
+  getLedgerEntryKind,
   isLedgerEntryBindingAllowed,
   isLedgerEntryExpeditionFocus,
   migrateLedgerSettlement,
@@ -12,6 +14,7 @@ import {
 } from '../src/lib/ledgerRewards';
 import { splitLedgerEntryIntoParts } from '../src/lib/ledgerUtils';
 import { buildRecordFocusHistory } from '../src/lib/recordFocus';
+import { createCalendarIntervalEntry, duplicateCalendarEntry } from '../src/lib/ledgerCalendar';
 
 const categories: LedgerCategory[] = [
   { id: 'cat_work', name: 'Work', color: 'indigo', order: 0 },
@@ -285,3 +288,79 @@ test('Record focus history includes only Expedition-bound non-pause/rest/sleep L
   assert.equal(manualOut.coinsEarned, 60);
   assert.equal(manualOut.focusDuration, 60);
 });
+
+test('switching entry kind between Focus, Rest, and Pause updates binding and reconciles rewards', () => {
+  const focusEntry = baseEntry({
+    id: 'k1',
+    source: 'stopwatch',
+    dungeonId: 'd_thesis',
+    settledDungeonId: 'd_thesis',
+    settledMinutes: 60,
+    settledCoins: 60,
+    settledXp: 60,
+  });
+
+  assert.equal(getLedgerEntryKind(focusEntry), 'focus');
+
+  // Switch Focus -> Rest: clears dungeonId and claws back settled coins/XP
+  const asRest: LedgerEntry = {
+    ...focusEntry,
+    ...buildLedgerEntryKindPatch(focusEntry, 'rest'),
+  };
+  assert.equal(getLedgerEntryKind(asRest), 'rest');
+  assert.equal(asRest.isPause, undefined);
+  assert.equal(asRest.source, 'rest');
+  assert.equal(asRest.dungeonId, undefined);
+  assert.equal(isLedgerEntryBindingAllowed(asRest, categories), false);
+  const restRecon = reconcileLedgerSettlement([focusEntry], [asRest], categories, settings);
+  assert.equal(restRecon.coinsDelta, -60);
+  assert.equal(restRecon.xpDelta, -60);
+  const settledRest = restRecon.entries[0];
+
+  // Switch Rest -> Pause: marks isPause + source pause, stays ineligible
+  const asPause: LedgerEntry = {
+    ...settledRest,
+    ...buildLedgerEntryKindPatch(settledRest, 'pause'),
+  };
+  assert.equal(getLedgerEntryKind(asPause), 'pause');
+  assert.equal(asPause.isPause, true);
+  assert.equal(asPause.source, 'pause');
+  assert.equal(isLedgerEntryBindingAllowed(asPause, categories), false);
+
+  // Switch Pause -> Focus and re-bind: becomes eligible and re-pays coins/XP
+  const backToFocus: LedgerEntry = {
+    ...asPause,
+    ...buildLedgerEntryKindPatch(asPause, 'focus'),
+    dungeonId: 'd_thesis',
+  };
+  assert.equal(getLedgerEntryKind(backToFocus), 'focus');
+  assert.equal(backToFocus.isPause, undefined);
+  assert.equal(backToFocus.source, 'point');
+  assert.equal(isLedgerEntryBindingAllowed(backToFocus, categories), true);
+  const focusRecon = reconcileLedgerSettlement([settledRest], [backToFocus], categories, settings);
+  assert.equal(focusRecon.coinsDelta, 60);
+  assert.equal(focusRecon.xpDelta, 60);
+});
+
+test('createCalendarIntervalEntry and duplicateCalendarEntry preserve Rest/Pause entry kinds', () => {
+  const startMs = new Date('2026-12-22T09:00:00.000Z').getTime();
+  const endMs = new Date('2026-12-22T09:30:00.000Z').getTime();
+  const { entries, created } = createCalendarIntervalEntry([], {
+    startMs,
+    endMs,
+    event: 'Tea Break',
+    categoryId: 'cat_rest',
+    dungeonId: 'd_thesis',
+    entryKind: 'rest',
+  });
+  assert.equal(getLedgerEntryKind(created), 'rest');
+  assert.equal(created.source, 'rest');
+  assert.equal(created.isPause, undefined);
+  assert.equal(created.dungeonId, undefined);
+
+  const dup = duplicateCalendarEntry(entries, created.id);
+  assert.ok(dup.created);
+  assert.equal(getLedgerEntryKind(dup.created), 'rest');
+  assert.equal(dup.created.source, 'rest');
+});
+

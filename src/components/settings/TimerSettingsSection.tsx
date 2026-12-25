@@ -1,8 +1,13 @@
 import { RewardCard } from '../../types';
 import { INITIAL_REWARD_POOL } from '../../constants';
-import { Sparkles, Timer as TimerIcon, Package, Gift, Target, Sword, Eye, History, PictureInPicture, Maximize, Smartphone, Monitor, MinusCircle, Play, PanelTop } from 'lucide-react';
+import { Sparkles, Timer as TimerIcon, Package, Gift, Target, Sword, Eye, History, PictureInPicture, Maximize, Smartphone, Monitor, MinusCircle, Play, PanelTop, ShieldAlert, Bell } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { DEFAULT_CHEST_INTERVAL_MINUTES, MIN_CHEST_INTERVAL_MINUTES, getChestDrawCount } from '../../lib/rewardLogic';
+import {
+  DEFAULT_LONG_TIMER_AUTO_PAUSE_MINUTES,
+  MAX_LONG_TIMER_AUTO_PAUSE_MINUTES,
+  MIN_LONG_TIMER_AUTO_PAUSE_MINUTES,
+} from '../../lib/timerMath';
 import { SpinnerInput } from '../common/SpinnerInput';
 
 // Helper to convert VAPID key
@@ -25,6 +30,12 @@ export const TimerSettingsSection = ({
 }) => {
   const chestInterval = state.rewardChestIntervalMinutes || DEFAULT_CHEST_INTERVAL_MINUTES;
   const chestsPer90 = getChestDrawCount(90, chestInterval);
+  const autoPauseMinutes =
+    state.longTimerAutoPauseMinutes === undefined
+      ? DEFAULT_LONG_TIMER_AUTO_PAUSE_MINUTES
+      : state.longTimerAutoPauseMinutes;
+  const autoPauseEnabled = autoPauseMinutes > 0;
+  const checkInAlertEnabled = state.longTimerCheckInAlert !== false;
 
   return (
     <div className="space-y-10">
@@ -159,6 +170,117 @@ export const TimerSettingsSection = ({
               />
             </button>
           </div>
+        </div>
+
+        {/* Auto-Pause Safety Limit */}
+        <div id="setting-auto-pause-limit" className="flex flex-col gap-4 p-4 bg-slate-900/50 rounded-2xl border border-slate-800 mt-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className={cn("p-2 rounded-xl shrink-0", autoPauseEnabled ? "bg-amber-500/10 text-amber-500" : "bg-slate-800 text-slate-500")}>
+                <ShieldAlert size={20} />
+              </div>
+              <div className="min-w-0">
+                <div className="font-bold text-slate-100">Auto-Pause Safety Limit</div>
+                <div className="text-xs text-slate-500">
+                  Automatically pause a forgotten timer after continuous focus and open the trim recovery prompt
+                </div>
+              </div>
+            </div>
+            {autoPauseEnabled && (
+              <div className="flex items-center gap-1.5 shrink-0">
+                <SpinnerInput
+                  value={autoPauseMinutes}
+                  min={MIN_LONG_TIMER_AUTO_PAUSE_MINUTES}
+                  max={MAX_LONG_TIMER_AUTO_PAUSE_MINUTES}
+                  step={15}
+                  onChange={(val) =>
+                    setState((prev) => ({
+                      ...prev,
+                      longTimerAutoPauseMinutes: Math.min(
+                        MAX_LONG_TIMER_AUTO_PAUSE_MINUTES,
+                        Math.max(
+                          MIN_LONG_TIMER_AUTO_PAUSE_MINUTES,
+                          Math.round(Number(val) || DEFAULT_LONG_TIMER_AUTO_PAUSE_MINUTES)
+                        )
+                      ),
+                    }))
+                  }
+                  className="w-20"
+                />
+                <span className="text-xs font-bold text-slate-500">min</span>
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 pt-3 border-t border-slate-800/50">
+            {[
+              { value: 60, label: '60m' },
+              { value: 90, label: '90m' },
+              { value: 120, label: '2h' },
+              { value: 180, label: '3h' },
+              { value: 240, label: '4h' },
+              { value: 0, label: 'Off' },
+            ].map((preset) => {
+              const selected = autoPauseMinutes === preset.value;
+              return (
+                <button
+                  key={preset.value}
+                  type="button"
+                  onClick={() =>
+                    setState((prev) => ({ ...prev, longTimerAutoPauseMinutes: preset.value }))
+                  }
+                  className={cn(
+                    "h-8 rounded-lg border text-xs font-semibold transition-colors cursor-pointer",
+                    selected
+                      ? "bg-indigo-600 border-indigo-500 text-white shadow-xs"
+                      : "bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-100 hover:border-slate-700"
+                  )}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {autoPauseEnabled && (
+            <div className="flex items-center justify-between gap-3 pt-3 border-t border-slate-800/50">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Bell
+                  size={15}
+                  className={cn("shrink-0", checkInAlertEnabled ? "text-amber-500" : "text-slate-500")}
+                />
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-slate-100">Pre-Pause Reminder & Alert</div>
+                  <div className="text-[11px] text-slate-500">
+                    Chime and notify 10 minutes before auto-pause (when limit ≥ 30m) and when auto-pause triggers
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={checkInAlertEnabled}
+                aria-label="Pre-Pause Reminder and Alert"
+                onClick={() =>
+                  setState((prev) => ({
+                    ...prev,
+                    longTimerCheckInAlert: prev.longTimerCheckInAlert === false ? true : false,
+                  }))
+                }
+                className={cn(
+                  "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer",
+                  checkInAlertEnabled ? "bg-indigo-500" : "bg-slate-700"
+                )}
+              >
+                <span
+                  className={cn(
+                    "inline-block h-4 w-4 transform rounded-full bg-white transition-transform",
+                    checkInAlertEnabled ? "translate-x-6" : "translate-x-1"
+                  )}
+                />
+              </button>
+            </div>
+          )}
         </div>
 
         <div id="setting-skip-victory" className="flex flex-col gap-4 p-4 bg-slate-900/50 rounded-2xl border border-slate-800 mt-4">

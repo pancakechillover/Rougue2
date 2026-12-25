@@ -9,6 +9,7 @@ import {
   Wind,
   Zap,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { useTimerStore } from '../../hooks/useTimerStore';
 import { useDistractionButton } from '../../hooks/useLongPress';
 import { getStopwatchElapsedMs, getStopwatchPauseMs } from '../../lib/timerMath';
@@ -19,6 +20,10 @@ interface StopwatchPanelProps {
   isFullscreen?: boolean;
   isResting?: boolean;
   restStartMs?: number | null;
+  isLooping?: boolean;
+  loopTarget?: number;
+  loopCount?: number;
+  willContinueAfterRest?: boolean;
   onEndRest?: () => void;
   onResetRest?: () => void;
   onStart: () => void;
@@ -62,6 +67,10 @@ export const StopwatchPanel: React.FC<StopwatchPanelProps> = ({
   isFullscreen = false,
   isResting = false,
   restStartMs = null,
+  isLooping = false,
+  loopTarget = 0,
+  loopCount = 0,
+  willContinueAfterRest = false,
   onEndRest,
   onResetRest,
   onStart,
@@ -69,7 +78,15 @@ export const StopwatchPanel: React.FC<StopwatchPanelProps> = ({
   onResume,
   onStop,
 }) => {
-  const { stopwatch, patchStopwatch, distractions, _setDistractions, setPauseReason } = useTimerStore();
+  const { stopwatch, patchStopwatch, distractions, _setDistractions, setPauseReason } = useTimerStore(
+    useShallow((s) => ({
+      stopwatch: s.stopwatch,
+      patchStopwatch: s.patchStopwatch,
+      distractions: s.distractions,
+      _setDistractions: s._setDistractions,
+      setPauseReason: s.setPauseReason,
+    }))
+  );
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const internalDistraction = useDistractionButton('internal', 'click');
@@ -79,7 +96,8 @@ export const StopwatchPanel: React.FC<StopwatchPanelProps> = ({
   useEffect(() => {
     if (!stopwatch.isRunning && !isResting) return;
     setNowMs(Date.now());
-    const id = window.setInterval(() => setNowMs(Date.now()), 250);
+    const intervalMs = stopwatch.isPaused && !isResting ? 1000 : 250;
+    const id = window.setInterval(() => setNowMs(Date.now()), intervalMs);
     return () => window.clearInterval(id);
   }, [stopwatch.isRunning, stopwatch.isPaused, stopwatch.segmentStartMs, stopwatch.pauseStartMs, isResting, restStartMs]);
 
@@ -115,8 +133,8 @@ export const StopwatchPanel: React.FC<StopwatchPanelProps> = ({
   };
 
   const handleReset = () => {
-    if (isResting) {
-      onResetRest?.();
+    if (onResetRest) {
+      onResetRest();
       return;
     }
     patchStopwatch({
@@ -179,6 +197,14 @@ export const StopwatchPanel: React.FC<StopwatchPanelProps> = ({
               />
             )}
           </svg>
+
+          <div className="absolute inset-x-0 top-[18%] sm:top-[20%] flex flex-col items-center justify-end z-10 pointer-events-none pb-1">
+            {isLooping && (
+              <span className="text-[10px] sm:text-[11px] font-bold tracking-wider text-slate-400 tabular-nums">
+                Loop {loopCount} / {loopTarget > 0 ? loopTarget : '∞'}
+              </span>
+            )}
+          </div>
 
           {/* Center Monospace Clock + Status */}
           <div className="absolute inset-0 flex flex-col items-center justify-center px-6">
@@ -255,7 +281,9 @@ export const StopwatchPanel: React.FC<StopwatchPanelProps> = ({
           )}
           title={
             isResting
-              ? 'Start Task'
+              ? willContinueAfterRest
+                ? 'Start Next Task'
+                : 'Finish Rest'
               : !stopwatch.isRunning
               ? 'Start'
               : stopwatch.isPaused
@@ -264,7 +292,9 @@ export const StopwatchPanel: React.FC<StopwatchPanelProps> = ({
           }
           aria-label={
             isResting
-              ? 'Start Task'
+              ? willContinueAfterRest
+                ? 'Start Next Task'
+                : 'Finish Rest'
               : !stopwatch.isRunning
               ? 'Start'
               : stopwatch.isPaused
@@ -272,7 +302,9 @@ export const StopwatchPanel: React.FC<StopwatchPanelProps> = ({
               : 'Pause'
           }
         >
-          {isActivelyRunning ? (
+          {isResting && !willContinueAfterRest ? (
+            <Square size={isFullscreen ? 26 : 22} fill="currentColor" />
+          ) : isActivelyRunning ? (
             <Pause size={isFullscreen ? 32 : 28} fill="currentColor" />
           ) : (
             <Play size={isFullscreen ? 32 : 28} fill="currentColor" className="ml-1" />
@@ -285,7 +317,15 @@ export const StopwatchPanel: React.FC<StopwatchPanelProps> = ({
           onClick={isResting ? onEndRest : onStop}
           disabled={!isResting && !stopwatch.isRunning}
           className="w-12 h-12 rounded-full bg-slate-900/80 text-slate-400 hover:text-slate-100 hover:border-slate-700 border border-slate-800 flex items-center justify-center transition-all cursor-pointer active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:text-slate-400 disabled:hover:border-slate-800"
-          title={isResting ? 'Finish Rest' : stopwatch.isRunning ? 'Finish & Save' : 'Finish (Start timer first)'}
+          title={
+            isResting
+              ? willContinueAfterRest
+                ? 'Finish Rest & Next Task'
+                : 'Finish Rest'
+              : stopwatch.isRunning
+              ? 'Finish & Save'
+              : 'Finish (Start timer first)'
+          }
           aria-label={isResting ? 'Finish Rest' : 'Finish Session'}
         >
           <Square size={16} fill="currentColor" />
